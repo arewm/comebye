@@ -478,6 +478,18 @@ type HostStatus struct {
 	// NoAgents marks a host that runs no agents by design (a hub-only
 	// hub): the app says "no agents here" instead of an empty count.
 	NoAgents bool `json:"no_agents,omitempty"`
+	// Role is what a peer said it is for (fleet.RoleHeader): "provisioner"
+	// for the peer that creates and stops worker VMs; "" for a host.
+	Role string `json:"role,omitempty"`
+	// PartOf names the host this one belongs to: a provisioner with no
+	// agents is part of its hub, and the app shows it inside the hub's entry
+	// instead of as a host of its own. The list still carries it, so a
+	// rollout or an API client sees every instance.
+	PartOf string `json:"part_of,omitempty"`
+	// PartIssues, on the hub's own entry, says what is wrong with the parts
+	// folded into it (a provisioner down, or on another version), so the hub
+	// entry says so.
+	PartIssues []string `json:"part_issues,omitempty"`
 	// RepoDamage lists the host's repositories whose object store git reports
 	// as damaged (see gitfetch.Health). A peer reports its own; the hub keeps it.
 	RepoDamage []RepoDamage `json:"repo_damage,omitempty"`

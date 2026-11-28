@@ -76,6 +76,10 @@ func TestHubOnlyServesAndItsStateDirRestores(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Hosts) != 1 || !got.Hosts[0].NoAgents || !got.Hosts[0].Local || len(got.Agents) != 0 {
 		t.Fatalf("agents = %d %s", w.Code, w.Body)
 	}
+	// A hub with no herdr is not a provisioner: no role, so a hub above it would list it.
+	if r := w.Header().Get(fleet.RoleHeader); r != "" {
+		t.Errorf("a hub-only hub says role %q", r)
+	}
 
 	// To-dos and the board work with no herdr.
 	w = do(s, "POST", "/api/todos", userHdr, `{"question":"keep the old VAPID key?","kind":"decision","waiting":"csb-vm/w1:p1"}`)

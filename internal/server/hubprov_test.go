@@ -36,6 +36,13 @@ func TestHerdrlessPeerAnswersProvisionerRoutesAndReportsNoAgents(t *testing.T) {
 	if rec.Code != 200 || rec.Header().Get(fleet.NoAgentsHeader) != "1" {
 		t.Fatalf("preflight = %d %s (no-agents header %q)", rec.Code, rec.Body, rec.Header().Get(fleet.NoAgentsHeader))
 	}
+	// It says it is the provisioner, on every API answer, so the hub folds it into its own entry.
+	if got := rec.Header().Get(fleet.RoleHeader); got != fleet.RoleProvisioner {
+		t.Fatalf("role header = %q, want %q", got, fleet.RoleProvisioner)
+	}
+	if got := do(s, "GET", "/api/agents", userHdr, "").Header().Get(fleet.RoleHeader); got != fleet.RoleProvisioner {
+		t.Fatalf("role header on /api/agents = %q", got)
+	}
 	rec = do(s, "GET", "/api/provisioner/hosts?refresh=1", hubCall, "")
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"kv1"`) {
 		t.Fatalf("hosts = %d %s", rec.Code, rec.Body)

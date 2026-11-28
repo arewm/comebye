@@ -162,6 +162,11 @@ func (s *Server) guard(a access, next http.HandlerFunc) http.HandlerFunc {
 		if s.cfg.HubOnly {
 			h.Set("X-Comebye-No-Agents", "1")
 		}
+		// A provisioner says so, so the hub shows it inside its own entry
+		// (it creates and stops the worker VMs) rather than as a host.
+		if s.cfg.Provision.Tool != nil {
+			h.Set(fleet.RoleHeader, fleet.RoleProvisioner)
+		}
 		// API responses are never sniffed or stored. A handler that wants
 		// revalidation instead (transcripts, with an ETag) overrides
 		// Cache-Control.

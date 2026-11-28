@@ -378,6 +378,9 @@ Host  (server.browserHost)  Drops LastSeen, which changes with every peer ping a
   version_mismatch bool
   agents int
   no_agents bool
+  role str
+  part_of str
+  part_issues [str]
   repo_damage [RepoDamage]
   tmp Usage?
   test_runs [TestRun]

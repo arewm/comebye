@@ -104,6 +104,9 @@ type browserHost struct {
 	VersionMismatch bool               `json:"version_mismatch,omitempty"`
 	Agents          int                `json:"agents"`
 	NoAgents        bool               `json:"no_agents,omitempty"`
+	Role            string             `json:"role,omitempty"`
+	PartOf          string             `json:"part_of,omitempty"`
+	PartIssues      []string           `json:"part_issues,omitempty"`
 	RepoDamage      []state.RepoDamage `json:"repo_damage,omitempty"`
 	Tmp             *scratch.Usage     `json:"tmp,omitempty"`
 	TestRuns        []state.TestRun    `json:"test_runs,omitempty"`
@@ -158,7 +161,7 @@ func (s *Server) ownerIDOf(a herdr.AgentInfo) string {
 func slimHosts(hosts []state.HostStatus) []browserHost {
 	out := make([]browserHost, len(hosts))
 	for i, h := range hosts {
-		out[i] = browserHost{Name: h.Name, Local: h.Local, Status: h.Status, Error: h.Error, Class: h.Class, Since: h.Since, Addr: h.Addr, Version: h.Version, VersionMismatch: h.VersionMismatch, Agents: h.Agents, NoAgents: h.NoAgents, RepoDamage: h.RepoDamage, Tmp: h.Tmp, TestRuns: h.TestRuns, TestHistory: h.TestHistory}
+		out[i] = browserHost{Name: h.Name, Local: h.Local, Status: h.Status, Error: h.Error, Class: h.Class, Since: h.Since, Addr: h.Addr, Version: h.Version, VersionMismatch: h.VersionMismatch, Agents: h.Agents, NoAgents: h.NoAgents, Role: h.Role, PartOf: h.PartOf, PartIssues: h.PartIssues, RepoDamage: h.RepoDamage, Tmp: h.Tmp, TestRuns: h.TestRuns, TestHistory: h.TestHistory}
 	}
 	return out
 }

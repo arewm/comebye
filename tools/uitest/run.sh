@@ -322,7 +322,8 @@ if want changed; then FAKE_SOCK="$tmp/h.sock" COMEBYE_BIN="$tmp/comebye" node ch
 # for the worker tool: a default provisioner and the Add host wizard with its live spot price (provision); hosts built from the app, their spend
 # and Destroy… (provhosts); the same for a KubeVirt worker (provkubevirt); Start on a stopped worker with the tool's
 # progress (wake); one provisioner with two worker configs (multiconfig); the Start banner and a send that starts the
-# host (wakeuse); the launch picker and the rollout confirm on a stopped worker (wakepolish).
+# host (wakeuse); the launch picker and the rollout confirm on a stopped worker (wakepolish); the provisioner shown inside
+# the hub's entry (provfold).
 if want fleetjourney; then FAKE_SOCK="$tmp/h.sock" COMEBYE_BIN="$tmp/comebye" node fleetjourney.mjs "$out" || rc=1 ; fi
 # The Usage screen: a hub and a peer, each with fixture session files (counts only), a ledger, and a coordinator.
 if want usage; then FAKE_HERDR="$tmp/fake-herdr" COMEBYE_BIN="$tmp/comebye" node usage.mjs "$out" || rc=1 ; fi

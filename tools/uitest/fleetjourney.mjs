@@ -12,4 +12,4 @@
 import { journey } from "./journey.mjs";
 
 const [out] = process.argv.slice(2);
-await journey("fleetjourney", ["provision", "provhosts", "provkubevirt", "wake", "multiconfig", "wakeuse", "wakepolish"].map((part) => ({ part, argv: [out] })));
+await journey("fleetjourney", ["provision", "provhosts", "provkubevirt", "wake", "multiconfig", "wakeuse", "wakepolish", "provfold"].map((part) => ({ part, argv: [out] })));

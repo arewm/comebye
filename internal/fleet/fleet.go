@@ -294,6 +294,12 @@ func (f *Fleet) Hosts() []state.HostStatus {
 	for _, p := range f.peerList() {
 		hs := p.hostStatus()
 		hs.VersionMismatch = f.opts.Version != "" && hs.Version != "" && hs.Version != f.opts.Version
+		if partOfHub(hs) {
+			hs.PartOf = f.localName
+			if is := partIssue(hs, f.opts.Version); is != "" {
+				out[0].PartIssues = append(out[0].PartIssues, is)
+			}
+		}
 		out = append(out, hs)
 	}
 	return out
@@ -374,6 +380,7 @@ type peer struct {
 	lastSeen  time.Time
 	version   string // X-Comebye-Version of the last answer ("" = unknown)
 	noAgents  bool   // the peer said (NoAgentsHeader) it runs no herdr: no agents by design
+	role      string // what the peer said it is for (RoleHeader): RoleProvisioner or ""
 	agents    []herdr.AgentInfo
 	tracker   *state.Tracker
 	checked   bool   // the peer's push setting was checked
@@ -417,7 +424,7 @@ func validStatus(s herdr.AgentStatus) bool {
 func (p *peer) hostStatus() state.HostStatus {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	hs := state.HostStatus{Name: p.name, Status: p.status, Agents: len(p.agents), NoAgents: p.noAgents, Class: p.class, Addr: p.addr, Version: p.version, RepoDamage: p.repoDamage, Tmp: p.tmp}
+	hs := state.HostStatus{Name: p.name, Status: p.status, Agents: len(p.agents), NoAgents: p.noAgents, Role: p.role, Class: p.class, Addr: p.addr, Version: p.version, RepoDamage: p.repoDamage, Tmp: p.tmp}
 	hs.TestRuns = testruns.Clip(p.testRuns, time.Now())
 	hs.TestHistory = p.testDone
 	if p.status != StatusOK {
@@ -480,6 +487,7 @@ func (p *peer) attempt(fn func(base *url.URL) (*http.Response, error)) (*http.Re
 			// A peer too old to send the header reads as unknown.
 			p.version = cleanVersion(resp.Header.Get(VersionHeader))
 			p.noAgents = resp.Header.Get(NoAgentsHeader) == "1"
+			p.role = cleanRole(resp.Header.Get(RoleHeader))
 			p.mu.Unlock()
 			if first {
 				p.f.opts.Logf("peer %s: using %s (address %d of %d)", p.name, host, i+1, len(p.addrs))
@@ -497,6 +505,42 @@ const VersionHeader = "X-Comebye-Version"
 // NoAgentsHeader is "1" on every API response of an instance with no herdr
 // (-hub-only): a hub-only peer such as the in-cluster provisioner.
 const NoAgentsHeader = "X-Comebye-No-Agents"
+
+// RoleHeader says what an instance is for, on every API response of one that
+// is more than a host: RoleProvisioner on the peer that creates and stops
+// worker VMs (-provision-config). An older peer sends none.
+const RoleHeader = "X-Comebye-Role"
+
+// RoleProvisioner is the RoleHeader of a provisioner.
+const RoleProvisioner = "provisioner"
+
+// cleanRole keeps only a role this version knows; anything else is no role,
+// so the peer is listed as a host of its own.
+func cleanRole(v string) string {
+	if strings.TrimSpace(v) == RoleProvisioner {
+		return RoleProvisioner
+	}
+	return ""
+}
+
+// partOfHub reports whether a peer is folded into the hub's entry: a
+// provisioner that hosts no agents. One that hosts agents is a host too, and
+// one that does not say what it is (an older peer) stays a host of its own.
+func partOfHub(hs state.HostStatus) bool {
+	return hs.Role == RoleProvisioner && hs.NoAgents
+}
+
+// partIssue is what the hub's entry says about a part of it that needs
+// attention, or "".
+func partIssue(hs state.HostStatus, hubVersion string) string {
+	switch {
+	case hs.Status == StatusDown:
+		return fmt.Sprintf("the %s %s is down", hs.Role, hs.Name)
+	case hs.VersionMismatch:
+		return fmt.Sprintf("the %s %s runs %s, the hub %s", hs.Role, hs.Name, hs.Version, hubVersion)
+	}
+	return ""
+}
 
 // cleanVersion bounds what a peer reports about itself.
 func cleanVersion(v string) string {

@@ -502,7 +502,7 @@ func TestAppHasAStopButtonForRunningWorkers(t *testing.T) {
 		`data-sp-yes=`,
 		`Its disks are kept, and Start brings it back`,
 		`/api/provision/jobs/\$\{encodeURIComponent\(j\.id\)\}`,
-		`const html = head \+ wsec \+ ssec \+ reach \+ body;`,
+		`const html = head \+ partsSec\(h\) \+ wsec \+ ssec \+ reach \+ body;`,
 	} {
 		if !regexp.MustCompile(re).Match(src) {
 			t.Errorf("app.js does not match %s", re)

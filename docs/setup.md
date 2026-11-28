@@ -528,7 +528,8 @@ comebye -hub-only -addr 127.0.0.1:8741 -host-name hub \
 ledger is the point of a hub-only hub). With `-hub` and `-ledger=false` it is a
 **peer with no herdr**: not a hub (no `-hub-mode`), it answers only its hub's
 calls (the provisioner routes, health, peer calls), reports 0 agents, and the
-hub lists it as "no agents here". The in-cluster provisioner pod uses this;
+hub lists it as "no agents here" (a provisioner is shown inside the hub's entry instead: see
+[workers](workers.md#the-in-cluster-provisioner)). The in-cluster provisioner pod uses this;
 agent routes there answer 409 `no_herdr`. On a hub, everything that is not about a pane on this machine works as
 on any hub:
 

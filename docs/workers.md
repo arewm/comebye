@@ -907,8 +907,16 @@ host is unchanged. AWS and GCP stay on the host that has those logins; this pod 
 
 The pod runs `-hub-only -ledger=false -hub=…`: a peer with no herdr (see [the setup
 guide](setup.md#a-hub-with-no-herdr-containers-kubernetes)). It answers the hub's provisioner,
-health and peer calls and reports 0 agents, which the hub shows as "no agents here", not as a
-broken host. Agent routes on it answer 409 `no_herdr`.
+health and peer calls and reports 0 agents. Agent routes on it answer 409 `no_herdr`.
+
+The app shows it **inside the hub's entry**, not as a host of its own: every API answer of a
+provisioner carries `X-Comebye-Role: provisioner`, and the hub marks a provisioner with no agents
+`part_of` itself in its host list (`/api/agents`, the `agents` event). The hub's card says "With its
+provisioner", or what is wrong with it ("the provisioner … is down", or that it runs another
+version: `part_issues` on the hub's own entry), and the hub's page lists it with what it does, its
+status, version and last seen. The list still carries it as an instance, so rollouts, `comebye peer
+list` and `/api/peers` see it as before. A provisioner too old to send the header, or one that also
+hosts agents, is listed as a host of its own.
 
 ### Start and Stop from the app
 

@@ -2549,7 +2549,8 @@
     .pr-st.down { background: var(--red); }
     .pr-st.connecting { background: var(--orange); }
     .pr-meta { color: var(--muted); font-size: var(--fs-13); overflow-wrap: anywhere; }
-    .pr-meta .warn { color: var(--orange); }
+    .pr-meta .warn, .pr-meta.warn { color: var(--orange); }
+    .pr-st.warn { background: var(--orange); }
     .pr-bar { flex: none; padding: var(--sp-10) max(var(--sp-12), env(safe-area-inset-right, 0px)) var(--sp-10) max(var(--sp-12), env(safe-area-inset-left, 0px)); border-bottom: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
     .pr-bar h2 { margin: 0; font-size: var(--fs-16); font-weight: 650; overflow-wrap: anywhere; display: flex; align-items: center; gap: var(--sp-8); }
     .pr-sec { padding: var(--sp-14) max(var(--sp-12), env(safe-area-inset-right, 0px)) 0 max(var(--sp-12), env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: var(--sp-8); min-width: 0; }

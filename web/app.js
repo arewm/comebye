@@ -719,7 +719,7 @@ function noteOf(a) {
 function subLine(a) {
   const { repo, branch } = repoLabel(a);
   const kindEl = a.agent ? `<span class="kind">· ${esc(a.agent)}</span>` : "";
-  const hostEl = multiHost() && a.host ? `<span class="host-chip">${esc(a.host)}</span>` : "";
+  const hostEl = multiListed() && a.host ? `<span class="host-chip">${esc(a.host)}</span>` : "";
   const repoEl = `<span class="repo">${esc(repo)}</span>`;
   const chip = branch ? `<span class="wt-chip">⑂ ${esc(branch)}</span>` : "";
   const d = repoDamageOf(a);
@@ -945,7 +945,18 @@ function isLocal(a) {
   return !a.host || !state.localHost || a.host === state.localHost;
 }
 
+// multiHost: this hub has peers (the Peers screen, prices and releases follow it). multiListed: more than one host is
+// listed, so the host filter, the launch picker and the host chips on agents are worth showing.
 function multiHost() { return state.hosts.length > 1; }
+function multiListed() { return listedHosts().length > 1; }
+
+// The hub's provisioner (the peer that creates and stops worker VMs) is part of the hub: the hub says so (part_of),
+// and the app shows it inside the hub's entry, not as a host of its own. state.hosts still holds every instance.
+function isPart(h) { return !!h.part_of && (state.hosts || []).some((x) => x.name === h.part_of && x !== h); }
+function listedHosts() { return (state.hosts || []).filter((h) => !isPart(h)); }
+function partsOf(name) { return (state.hosts || []).filter((h) => h.part_of === name && isPart(h)); }
+const PART_DOES = { provisioner: "creates and stops worker VMs" };
+function partLabel(p) { return p.role ? p.role.charAt(0).toUpperCase() + p.role.slice(1) : "Part"; }
 
 // agentPath is the API base for one agent.
 function agentPath(a) {
@@ -1482,7 +1493,7 @@ function setHostFilter(sel) {
 function hostSel() {
   if (state.hostFilter === null) state.hostFilter = loadHostFilter();
   state.hostFilter = normHostFilter(state.hostFilter);
-  if (!multiHost()) return [];
+  if (!multiListed()) return [];
   return state.hostFilter.filter((n) => state.hosts.some((h) => h.name === n));
 }
 const hostIn = (name) => { const s = hostSel(); return !s.length || s.includes(name); };
@@ -1555,7 +1566,7 @@ const GROUP_STATUS = [["Needs you", (a) => a.agent_status === "blocked"], ["Work
   ["Done", (a) => a.agent_status === "done" || a.agent_status === "idle"]];
 const GROUP_MODES = [
   { key: "project", label: "Project", pins: true, groups: (list) => projectGroups(list) },
-  { key: "host", label: "Host", pins: true, show: () => multiHost(), groups: (list) => hostGroups(list) },
+  { key: "host", label: "Host", pins: true, show: () => multiListed(), groups: (list) => hostGroups(list) },
   // Coordinator heads its own group, so the Coordinators section is not pinned above; a waiting agent is still pinned on a desktop.
   { key: "coordinator", label: "Coordinator", pins: true, pinCoords: false, show: () => hasCoordinatorView(), groups: (list) => coordinatorGroups(list) },
   { key: "status", label: "Status", pins: false, groups: (list) => statusGroups(list) },
@@ -1750,7 +1761,7 @@ function hostFacts(h) {
 }
 function renderHostFilter() {
   const nav = $("host-filter");
-  if (!multiHost()) { nav.hidden = true; nav.innerHTML = ""; if (hp.open) toggleHostPicker(false); return; }
+  if (!multiListed()) { nav.hidden = true; nav.innerHTML = ""; if (hp.open) toggleHostPicker(false); return; }
   const sel = hostSel(), narrow = sel.length > 0;
   const need = state.agents.some((a) => a.agent_status === "blocked");
   const outside = narrow ? state.agents.filter((a) => a.agent_status === "blocked" && !hostIn(a.host)).length : 0;
@@ -1772,7 +1783,7 @@ function renderHostPicker() {
   const list = $("hp-list"), sel = hostSel(), q = hp.q.trim().toLowerCase();
   const fid = document.activeElement && list.contains(document.activeElement) ? document.activeElement.dataset.host : null;
   const local = state.hosts.find((x) => x.local);
-  const rows = state.hosts.map((h) => {
+  const rows = listedHosts().map((h) => {
     const f = hostFacts(h), on = sel.includes(h.name);
     const ver = h.version_mismatch && h.version
       ? `<span class="ver" title="${esc(h.name)} runs ${esc(h.version)}${local && local.version ? `; this hub runs ${esc(local.version)}` : ""}">${esc(h.version)}</span>` : "";
@@ -1788,9 +1799,9 @@ function renderHostPicker() {
   });
   const all = `<button type="button" class="hp-row hp-all" role="checkbox" aria-checked="${!sel.length}" data-host="">` +
     `<span class="hp-box" aria-hidden="true"></span><span class="hp-name">All hosts</span><span class="n">${state.agents.length}</span></button>`;
-  const none = q && !state.hosts.some((h) => h.name.toLowerCase().includes(q));
+  const none = q && !listedHosts().some((h) => h.name.toLowerCase().includes(q));
   list.innerHTML = (q ? "" : all) + rows.join("") + (none ? '<div class="hp-none">No host matches</div>' : "");
-  $("hp-q").hidden = state.hosts.length < 8;
+  $("hp-q").hidden = listedHosts().length < 8;
   if (fid !== null) { const r = [...list.querySelectorAll(".hp-row")].find((x) => x.dataset.host === fid && !x.disabled && !x.hidden); if (r) r.focus({ preventScroll: true }); }
 }
 function toggleHostPick(name) {
@@ -1802,7 +1813,7 @@ function toggleHostPicker(show) {
   const pop = $("hp-pop");
   const open = show ?? pop.hidden;
   if (open === !pop.hidden) return;
-  if (open && !multiHost()) return;
+  if (open && !multiListed()) return;
   hp.open = open;
   pop.hidden = !open;
   if (open) {
@@ -2722,7 +2733,7 @@ function renderListRows() {
   // Peers the hub cannot reach right now: one collapsed row each, saying
   // what broke (dns, tcp, tls, http) and since when - the hub's health
   // probe keeps the diagnosis fresh - instead of a bare error.
-  const downRows = state.hosts.filter((h) => !h.local && h.status !== "ok" &&
+  const downRows = listedHosts().filter((h) => !h.local && h.status !== "ok" &&
     hostIn(h.name)).map((h) => {
     const since = h.since ? Date.parse(h.since) : NaN;
     let what;
@@ -6729,7 +6740,7 @@ function archRowHTML(r) {
   const a = r.archive, id = esc(r.id), name = esc(r.name || r.id), busy = arch.busy.has(r.id) ? " disabled" : "";
   const left = a.left || [];
   const chips = (r.purpose ? `<span class="chip line">${esc(r.purpose)}</span>` : "") + (left.length ? `<span class="chip yellow">${left.length} left</span>` : "") +
-    (multiHost() && r.host ? `<span class="host-chip">${esc(r.host)}</span>` : "");
+    (multiListed() && r.host ? `<span class="host-chip">${esc(r.host)}</span>` : "");
   const where = [r.project, r.branch].filter(Boolean).map(esc).join(" · ");
   const when = a.at ? `archived ${esc(fmtAgo(Date.parse(a.at)))} ago` : "archived";
   const commits = a.unmerged > 0 ? `${a.unmerged} commit${a.unmerged === 1 ? "" : "s"} not merged${a.unpushed > 0 ? `, ${a.unpushed} on no remote` : a.unpushed === 0 ? ", pushed" : ""}.`
@@ -7018,7 +7029,7 @@ function reviewItemHTML(it) {
   const res = review.results.get(it.id);
   const done = res && res.ok;
   const st = it.live && it.live.present ? (AGENT_STATUSES.has(it.live.agent_status) ? it.live.agent_status : "unknown") : "";
-  const host = multiHost() && it.host ? `<span class="host-chip">${esc(it.host)}</span>` : "";
+  const host = multiListed() && it.host ? `<span class="host-chip">${esc(it.host)}</span>` : "";
   const branch = it.branch ? `<span class="wt-chip">⑂ ${esc(it.branch)}</span>` : "";
   const status = st ? `<span class="status ${esc(st)}">${esc(st)}</span>` : '<span class="status">gone</span>';
   const where = [it.repo, it.worktree].filter(Boolean).map(esc).join(" · ");
@@ -7179,7 +7190,7 @@ function renderReviewAuto() {
   const dis = review.busy ? " disabled" : "";
   const sessions = rows.map((a) => {
     const name = esc(a.name || a.entry_id);
-    const host = multiHost() && a.host ? `<span class="host-chip">${esc(a.host)}</span>` : "";
+    const host = multiListed() && a.host ? `<span class="host-chip">${esc(a.host)}</span>` : "";
     const branch = a.branch ? `<span class="wt-chip">⑂ ${esc(a.branch)}</span>` : "";
     const when = a.at ? esc(askAge(a.at)) : "";
     const how = [a.reason, a.landed].filter(Boolean).map(esc).join(" · ");
@@ -10389,20 +10400,45 @@ function peerDefaultText(name) {
   return "default: " + k + (m && m.model ? " · " + m.model : "");
 }
 
+// partsLine: the hub card's line for what is part of it ("with its provisioner"), or what is wrong with it.
+function partsLine(h) {
+  const parts = partsOf(h.name);
+  if (!parts.length) return "";
+  const issues = h.part_issues || [];
+  if (issues.length) return `<span class="pr-meta pr-part warn" data-part-issue>${esc(issues.join("; ").replace(/^./, (c) => c.toUpperCase()))}</span>`;
+  return `<span class="pr-meta pr-part">With its ${esc(parts.map((p) => p.role || "part").join(", "))} · ${esc(parts.map((p) => peerStatusText(p).toLowerCase()).join(", "))}</span>`;
+}
+// partsSec: the hub's page shows each part of it, with its health, version, last seen and what it does.
+function partsSec(h) {
+  const parts = partsOf(h.name);
+  if (!parts.length) return "";
+  return parts.map((p) => {
+    const st = peerStatusOf(p), seen = p.last_seen || (prs.info[p.name] || {}).last_seen;
+    const rows = [
+      ["Name", esc(p.name)],
+      ["Does", esc(PART_DOES[p.role] || "a part of this hub")],
+      ["Status", `${esc(peerStatusText(p))}${p.since && st !== "ok" ? " since " + esc(fmtWhen(p.since)) : ""}${p.error ? ' <span class="warn">' + esc(p.error) + "</span>" : ""}`],
+      ["Version", `${esc(p.version || "unknown")}${p.version_mismatch ? ` <span class="warn">(the hub runs ${esc(h.version || prs.hubVersion || "another version")})</span>` : ""}`],
+    ];
+    if (seen) rows.push(["Last seen", esc(fmtWhen(seen))]);
+    return `<div class="pr-sec pr-partsec" data-part="${esc(p.name)}"><h3>${esc(partLabel(p))}</h3><dl class="pr-kv">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl></div>`;
+  }).join("");
+}
+
 function renderPeersList() {
   const r = prs.route;
-  const hosts = state.hosts || [];
+  const hosts = listedHosts();
   $("pr-count").textContent = hosts.length ? `${hosts.length} host${hosts.length === 1 ? "" : "s"}` : "";
   if (!hosts.length) { $("pr-items").innerHTML = agentsSrc.at ? '<div class="pr-empty">No hosts.</div>' : srcWaitHtml(agentsSrc); return; }
   const html = hosts.map((h) => {
-    const st = peerStatusOf(h);
+    const st = peerStatusOf(h) === "ok" && (h.part_issues || []).length ? "warn" : peerStatusOf(h); // a part of it needs attention
     const mis = h.version_mismatch ? ` · <span class="warn">differs from the hub (${esc(prs.hubVersion || "?")})</span>` : "";
     const def = peerDefaultText(h.name);
     const old = prs.cfg[h.name] && prs.cfg[h.name].state === "old" ? " · <span class=\"warn\">needs an upgrade for settings</span>" : "";
     return `<a class="pr-card${r.name === h.name ? " current" : ""}" href="${esc(peerHash(h.name))}" data-name="${esc(h.name)}">
       <span class="pr-name"><span class="pr-st ${esc(st)}" aria-hidden="true"></span>${esc(h.name)}${h.local ? ' <span class="pr-meta">(this host)</span>' : ""}${hostNeedsSignin(h.name) ? '<span class="pr-need" role="img" aria-label="an agent here is signed out" title="An agent on this host is signed out"></span>' : ""}</span>
       <span class="pr-meta">${esc(peerStatusText(h))} · ${esc(h.version || "version unknown")}${mis} · ${h.no_agents ? "no agents here" : (h.agents || 0) + " agent" + (h.agents === 1 ? "" : "s")}</span>
-      ${wakeOf(h) ? `<span class="pr-meta">${esc(wakeWhat(wakeOf(h)))}</span>` : ""}${def || old ? `<span class="pr-meta">${esc(def)}${old}</span>` : ""}${phHost(h.name) && !phHost(h.name).adopted ? `<span class="pr-meta pr-spend">built from the app · ${esc(phSpendText(phHost(h.name)))}</span>` : ""}</a>${wakeOf(h) ? `<div class="wk-line" data-wk-for="${esc(h.name)}">${wakeAction(h, wakeOf(h))}</div>` : ""}${runsHtml(h)}${histHtml(h)}`;
+      ${partsLine(h)}${wakeOf(h) ? `<span class="pr-meta">${esc(wakeWhat(wakeOf(h)))}</span>` : ""}${def || old ? `<span class="pr-meta">${esc(def)}${old}</span>` : ""}${phHost(h.name) && !phHost(h.name).adopted ? `<span class="pr-meta pr-spend">built from the app · ${esc(phSpendText(phHost(h.name)))}</span>` : ""}</a>${wakeOf(h) ? `<div class="wk-line" data-wk-for="${esc(h.name)}">${wakeAction(h, wakeOf(h))}</div>` : ""}${runsHtml(h)}${histHtml(h)}`;
   }).join("");
   const nudge = rls.data && rls.data.needs_you && rls.data.todo
     ? `<a class="pr-nudge" href="${RELEASES_HASH}">${esc(rls.data.todo.release.version)} needs you: ${esc(rls.data.needs_text || "see the Releases tab")} →</a>` : "";
@@ -10692,6 +10728,7 @@ function renderPeerView() {
     ["Agents", h.no_agents ? "none by design (no herdr here)" : String(h.agents || 0)],
   ];
   if (h.last_seen && !h.local) rows.push(["Last seen", esc(fmtWhen(h.last_seen))]);
+  if ((h.part_issues || []).length) rows.push(["Needs attention", `<span class="warn">${esc(h.part_issues.join("; ").replace(/^./, (c) => c.toUpperCase()))}</span>`]);
   if (info) {
     rows.push(["Address", (info.urls || []).map(esc).join("<br>")]);
     rows.push(["Source", info.source === "static" ? "Static: set in the hub's -peers, changed by editing its environment" : "Added" + (info.added_by ? " by " + esc(info.added_by) : "") + (info.added_at ? " " + esc(fmtWhen(info.added_at)) : "")]);
@@ -10721,7 +10758,7 @@ function renderPeerView() {
   const wsec = wx ? `<div class="pr-sec wk-sec"><h3>${esc(wakeChip(wx))}</h3><div class="pr-note">${esc(wakeWhat(wx))}</div>${wakeAction(h, wx)}</div>` : "";
   const sx = wx ? null : stopOf(h); // a running provisioned worker: Stop, where a stopped one has Start
   const ssec = sx ? `<div class="pr-sec wk-sec"><h3>Running</h3><div class="pr-note">${esc([sx.provider || (sx.kind !== "openshell" ? sx.kind : ""), sx.type, phVia(h.name) ? "via " + phVia(h.name) : ""].filter(Boolean).join(" · "))}</div>${stopAction(h)}</div>` : "";
-  const html = head + wsec + ssec + reach + body;
+  const html = head + partsSec(h) + wsec + ssec + reach + body;
   if (view._html === html) return;
   view._html = html;
   const typed = document.getElementById("si-code"), typedV = typed && view.contains(typed) ? typed.value : "";
@@ -13107,7 +13144,7 @@ function renderDetail() {
   } else {
     sub = (a.cwd || a.pane_id) + (a.agent ? " · " + a.agent : "");
   }
-  if (multiHost() && a.host) sub = a.host + " · " + sub;
+  if (multiListed() && a.host) sub = a.host + " · " + sub;
   $("d-subtitle").textContent = sub;
   const ue = ledgerEntry(a), uc = $("d-usage");
   uc.innerHTML = ue ? usageChipHtml(ue.id, true) : "";
@@ -16459,9 +16496,9 @@ function syncLaunch() {
 
 function renderLaunchHosts() {
   const nav = $("ln-hosts");
-  if (!multiHost()) { nav.hidden = true; nav.innerHTML = ""; return; }
+  if (!multiListed()) { nav.hidden = true; nav.innerHTML = ""; return; }
   if (state.hosts.some((h) => !h.local && h.status !== "ok")) phEnsure(); // is a down host stopped? (the tag and Start follow)
-  patchHTML(nav, state.hosts.map((h) => { // patched: a poll keeps each chip the same element (a tap on one lands)
+  patchHTML(nav, listedHosts().map((h) => { // patched: a poll keeps each chip the same element (a tap on one lands)
     const wx = wakeOf(h); // a stopped worker can be picked: launching starts it (issue #66)
     const down = !h.local && h.status !== "ok" && !wx;
     const off = down || h.no_agents; // a hub-only hub starts nothing itself

@@ -28,6 +28,8 @@ type fakePeer struct {
 	hosts    []state.HostStatus
 	silent   bool   // accept event streams but never write
 	version  string // X-Comebye-Version to send ("" = like a peer too old to send it)
+	noAgents bool   // send NoAgentsHeader
+	role     string // RoleHeader to send ("" = none, like an older peer)
 	pushOn   bool
 	streams  map[chan string]struct{}
 	requests []recorded
@@ -60,6 +62,12 @@ func (fp *fakePeer) serve(w http.ResponseWriter, r *http.Request) {
 	fp.mu.Lock()
 	if fp.version != "" {
 		w.Header().Set(VersionHeader, fp.version)
+	}
+	if fp.noAgents {
+		w.Header().Set(NoAgentsHeader, "1")
+	}
+	if fp.role != "" {
+		w.Header().Set(RoleHeader, fp.role)
 	}
 	fp.mu.Unlock()
 	switch {
@@ -785,5 +793,76 @@ func TestProxyHostSignin(t *testing.T) {
 	}
 	if n := len(fp.requestsTo("")); n != before {
 		t.Errorf("refused calls reached the peer: %d requests", n-before)
+	}
+}
+
+// A provisioner with no agents is folded into the hub's entry (PartOf), told
+// by the role it announces; a no-agents peer that announces none, or a
+// provisioner that hosts agents, stays a host of its own. Every one of them is
+// still in the list.
+func TestHostsFoldsTheProvisionerIntoTheHub(t *testing.T) {
+	prov := newFakePeer(t)
+	prov.version, prov.noAgents, prov.role = "v1.2.0", true, RoleProvisioner
+	old := newFakePeer(t) // a provisioner too old to say so
+	old.version, old.noAgents = "v1.2.0", true
+	busy := newFakePeer(t, agent("wS:p1", "fixer", herdr.StatusIdle)) // a provisioner that also hosts agents
+	busy.version, busy.role = "v1.2.0", RoleProvisioner
+	odd := newFakePeer(t) // a role this version does not know
+	odd.version, odd.noAgents, odd.role = "v1.2.0", true, "mystery"
+	opts := fastOpts(nil)
+	opts.Version = "v1.2.0"
+	f := startFleet(t, opts,
+		Peer{Name: "prov", URLs: []*url.URL{prov.url()}},
+		Peer{Name: "old", URLs: []*url.URL{old.url()}},
+		Peer{Name: "busy", URLs: []*url.URL{busy.url()}},
+		Peer{Name: "odd", URLs: []*url.URL{odd.url()}})
+	waitFor(t, "all up", func() bool {
+		for _, n := range []string{"prov", "old", "busy", "odd"} {
+			if hostByName(f, n).Status != StatusOK {
+				return false
+			}
+		}
+		return true
+	})
+	hs := f.Hosts()
+	if len(hs) != 5 {
+		t.Fatalf("hosts = %d, want the hub and all four peers", len(hs))
+	}
+	if h := hostByName(f, "prov"); h.PartOf != "desk" || h.Role != RoleProvisioner || !h.NoAgents {
+		t.Errorf("prov = %+v, want part of desk", h)
+	}
+	for _, n := range []string{"old", "busy", "odd"} {
+		if h := hostByName(f, n); h.PartOf != "" {
+			t.Errorf("%s is part of %q, want a host of its own", n, h.PartOf)
+		}
+	}
+	if h := hostByName(f, "odd"); h.Role != "" {
+		t.Errorf("odd role = %q, want none", h.Role)
+	}
+	if hs[0].PartIssues != nil {
+		t.Errorf("healthy provisioner: hub issues %q", hs[0].PartIssues)
+	}
+}
+
+// The hub's entry says when its provisioner is behind or down.
+func TestHubEntrySaysTheProvisionerIsBehindOrDown(t *testing.T) {
+	prov := newFakePeer(t)
+	prov.version, prov.noAgents, prov.role = "v1.1.0", true, RoleProvisioner
+	opts := fastOpts(nil)
+	opts.Version = "v1.2.0"
+	f := startFleet(t, opts, Peer{Name: "prov", URLs: []*url.URL{prov.url()}})
+	waitFor(t, "up", func() bool { return hostByName(f, "prov").Status == StatusOK })
+	if got := f.Hosts()[0].PartIssues; len(got) != 1 || got[0] != "the provisioner prov runs v1.1.0, the hub v1.2.0" {
+		t.Errorf("behind: issues %q", got)
+	}
+	prov.srv.CloseClientConnections()
+	prov.srv.Close()
+	waitFor(t, "down", func() bool { return hostByName(f, "prov").Status == StatusDown })
+	h := f.Hosts()
+	if got := h[0].PartIssues; len(got) != 1 || got[0] != "the provisioner prov is down" {
+		t.Errorf("down: issues %q", got)
+	}
+	if p := hostByName(f, "prov"); p.PartOf != "desk" {
+		t.Errorf("a down provisioner left the hub's entry: %+v", p)
 	}
 }
