@@ -20,8 +20,9 @@ import (
 //   - Every host with an archive set up copies its idle session files to the
 //     archive every shipEvery (`comebye archive run`). A host with no agents
 //     (a hub-only hub) has nothing to copy and skips it.
-//   - The hub (the host with the ledger) also builds the all-hosts recall
-//     index hourly (`comebye archive index --all-hosts --if-changed`), and
+//   - The hub (the host with the ledger) also keeps the all-hosts recall
+//     index (`comebye archive index --all-hosts --if-changed`) every
+//     indexEvery, and
 //     `comebye recall` on a peer reads that index over the API (recallq.go).
 //     Peers only ship: two hosts no longer build the same index.
 //   - A host set up with -archive-workers also pulls its worker VMs'
@@ -39,8 +40,19 @@ import (
 // the server is not.
 
 const (
-	shipEvery      = 5 * time.Minute // the old timer's OnCalendar=*:0/5
-	indexEvery     = time.Hour       // the hub pod's indexer sidecar
+	shipEvery = 5 * time.Minute // the old timer's OnCalendar=*:0/5
+	// indexEvery is the gated index's old cadence: the comebye-archive.timer
+	// ran `archive run && archive index --all-hosts --if-changed` every 5
+	// minutes on each host, and the app read that host's own index. The hub
+	// pod's indexer sidecar ran it hourly, which was always too slow for
+	// archive.StaleAfterGated (30 minutes): with peers now reading the hub's
+	// index, that showed as "not updating" for half of every hour. A pass that
+	// finds nothing changed only lists the store (well under a second); one
+	// that finds a change re-indexes the changed sessions (about 13 s on a
+	// desktop, 30 s on the hub). The index runs right after the copy, in the
+	// same locked round, so the two never overlap, and the next round counts
+	// from the end of this one, so a slow pass never queues another.
+	indexEvery     = 5 * time.Minute
 	workersEvery   = time.Hour       // comebye-worker-archive.timer
 	shipFirst      = 2 * time.Minute // let the server and the tailnet come up first
 	shipTimeout    = 10 * time.Minute
@@ -310,7 +322,8 @@ func oldArchiveTimers(dirs []string) []oldTimer {
 }
 
 // shipSummary is the log line for a run that worked: nothing for a copy that
-// copied nothing (every 5 minutes); an index run (hourly) always says how it went.
+// copied nothing or an index pass that found nothing changed (each every 5
+// minutes; the status page shows the index's last check); otherwise what it did.
 func shipSummary(what string, out []byte) string {
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	last := strings.TrimSpace(lines[len(lines)-1])
@@ -318,6 +331,10 @@ func shipSummary(what string, out []byte) string {
 	case "ship":
 		var files, updated int
 		if n, _ := fmt.Sscanf(last, "%d files looked at, %d updated", &files, &updated); n == 2 && updated == 0 {
+			return ""
+		}
+	case "index":
+		if strings.HasPrefix(last, "nothing changed;") {
 			return ""
 		}
 	}

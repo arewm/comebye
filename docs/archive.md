@@ -313,9 +313,12 @@ loop that also sweeps, archives finished work, parks and prunes; see
 
 - every 5 minutes it copies idle session files, as `comebye archive run` does (a
   hub-only hub has no sessions and skips this);
-- on the hub, hourly, it builds the all-hosts index, as
-  `comebye archive index --all-hosts --if-changed` does (with `--git=false` where
-  `git` is not installed). Peers do not index;
+- on the hub, every 5 minutes, right after the copy, it brings the all-hosts index
+  up to date, as `comebye archive index --all-hosts --if-changed` does (with
+  `--git=false` where `git` is not installed): the cadence the old timer had, which
+  the 30-minute stale warning below is set for. A pass that finds nothing changed
+  takes under a second; one that finds a change, most of them, about 15 to 30
+  seconds. Peers do not index;
 - with `-archive-workers` (`COMEBYE_ARCHIVE_WORKERS=1`), hourly, it pulls the worker
   VMs' sessions, as `comebye-worker archive --all` does, on the machine that runs
   the workers, for every worker config there (the default and each `*.conf`) ([workers.md](workers.md#sessions-and-the-archive)).

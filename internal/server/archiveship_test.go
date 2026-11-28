@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/jhjaggars/comebye/internal/archive"
 )
 
 // fakeComebye writes a stand-in comebye binary: it appends its niceness and
@@ -74,11 +77,16 @@ func TestShipHubIndexesAndPeerOnlyShips(t *testing.T) {
 				t.Errorf("%s run %d = %q, want %q niced", name, i, got[i], w)
 			}
 		}
-		// Five minutes on, only the copy is due again; the index is hourly.
+		// Five minutes on, both are due again on the hub (the old timer's
+		// cadence for the gated index); a peer still only copies.
 		os.Remove(logf)
-		sh.step(context.Background(), time.Now().Add(shipEvery+time.Second))
-		if got := calls(t, logf); len(got) != 1 || !strings.Contains(got[0], "archive run") {
-			t.Fatalf("%s after 5 minutes ran %v", name, got)
+		sh.step(context.Background(), time.Now().Add(time.Second))
+		if got := calls(t, logf); len(got) != 0 {
+			t.Fatalf("%s ran again at once: %v", name, got)
+		}
+		sh.step(context.Background(), time.Now().Add(5*time.Minute+time.Second))
+		if got := calls(t, logf); len(got) != len(want) || !strings.Contains(got[len(got)-1], want[len(want)-1]) {
+			t.Fatalf("%s after 5 minutes ran %v, want %v", name, got, want)
 		}
 	}
 	// A hub with no agents (hub-only) has nothing to copy: it only indexes.
@@ -182,5 +190,57 @@ func TestOldArchiveTimersAreFound(t *testing.T) {
 	got := oldArchiveTimers([]string{d})
 	if len(got) != 2 || got[0].unit != "comebye-archive.timer" || got[1].unit != "comebye-worker-archive.timer" {
 		t.Fatalf("found %+v", got)
+	}
+}
+
+// The hub's index records each look (checked_at), and the status page goes by
+// it. At the hub's cadence the index reads "ok" between normal passes, even
+// after a missed one or two, and "stale" once the passes stop.
+func TestShipIndexCadenceKeepsStatusHonest(t *testing.T) {
+	if 3*indexEvery >= archive.StaleAfterGated {
+		t.Fatalf("index every %s: two missed passes would read as stale (limit %s)", indexEvery, archive.StaleAfterGated)
+	}
+	path := recallIndex(t)
+	// The content last changed long ago; only the gated looks keep it fresh.
+	setMeta := func(checked time.Time) {
+		t.Helper()
+		sql := "INSERT OR REPLACE INTO meta VALUES('built_at','2020-01-01T00:00:00Z'); INSERT OR REPLACE INTO meta VALUES('checked_at','" + checked.UTC().Format(time.RFC3339) + "');"
+		if out, err := exec.Command("sqlite3", path, sql).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	ts := recallServer(t, path)
+	pass := time.Minute // a slow pass on the hub
+	for _, c := range []struct {
+		ago  time.Duration
+		want string
+	}{
+		{time.Second, "ok"},
+		{indexEvery + pass, "ok"},                        // just before the next pass ends
+		{3*indexEvery + 3*pass, "ok"},                    // two passes skipped (the lock was held)
+		{archive.StaleAfterGated + time.Minute, "stale"}, // the passes stopped
+		{2 * time.Hour, "stale"},
+	} {
+		setMeta(time.Now().Add(-c.ago))
+		code, _, body := recallGet(t, ts, "/api/recall/status")
+		var st struct{ State string }
+		if err := json.Unmarshal([]byte(body), &st); code != 200 || err != nil || st.State != c.want {
+			t.Errorf("last checked %s ago: %d %s, want %s", c.ago, code, body, c.want)
+		}
+	}
+}
+
+// A copy that copied nothing and an index pass that found nothing changed
+// stay out of the log; an index pass that did something says what.
+func TestShipSummaryQuietWhenNothingHappened(t *testing.T) {
+	if got := shipSummary("index", []byte("nothing changed; /x/index.db (0.6s)\n")); got != "" {
+		t.Errorf("no-change pass logged %q", got)
+	}
+	line := "2262 sessions in 2154 threads: 3 indexed (36213 messages), 2193 unchanged, 0 removed; git pass: false, optimized: false; /x/index.db (29.6s)"
+	if got := shipSummary("index", []byte(line+"\n")); got != line {
+		t.Errorf("changed pass logged %q", got)
+	}
+	if got := shipSummary("ship", []byte("12 files looked at, 0 updated\n")); got != "" {
+		t.Errorf("empty copy logged %q", got)
 	}
 }

@@ -93,10 +93,12 @@ type IndexStatus struct {
 }
 
 // staleAfter: an index rebuilt by an hourly timer has missed two builds. An index
-// with a gated timer records every look, every few minutes, so it can tell sooner.
+// with a gated timer records every look, every few minutes, so it can tell sooner:
+// StaleAfterGated is several missed looks. The hub's own gated index runs every
+// 5 minutes (server.indexEvery).
 const (
 	staleAfter      = 2*time.Hour + 15*time.Minute
-	staleAfterGated = 30 * time.Minute
+	StaleAfterGated = 30 * time.Minute
 )
 
 // Status reports the state of the index. Only a failure of the context is an error.
@@ -127,7 +129,7 @@ func (r *Reader) Status(ctx context.Context) (IndexStatus, error) {
 	}
 	limit := staleAfter
 	if st.CheckedAt != "" {
-		limit = staleAfterGated
+		limit = StaleAfterGated
 	}
 	if !seenWithin(limit, st.BuiltAt, st.CheckedAt) {
 		st.State = "stale"
