@@ -154,12 +154,29 @@ func (n noRunner) Interactive(context.Context, string, []string) error {
 	return nil
 }
 
+// priceOnly allows the two read-only price lookups (and fails them) and nothing else.
+type priceOnly struct{ t *testing.T }
+
+func (n priceOnly) Run(_ context.Context, name string, args []string, _ []byte) (string, string, error) {
+	if name != "aws" || len(args) < 2 || (args[1] != "describe-spot-price-history" && args[1] != "get-products") {
+		n.t.Errorf("ran %s %v", name, args)
+	}
+	return "", "", fmt.Errorf("no commands in this test")
+}
+func (n priceOnly) Interactive(context.Context, string, []string) error {
+	n.t.Error("interactive")
+	return nil
+}
+
 func readEvents(t *testing.T, out string) []event {
 	t.Helper()
 	var evs []event
 	for _, l := range strings.Split(strings.TrimSpace(out), "\n") {
 		if l == "" {
 			continue
+		}
+		if strings.HasPrefix(l, `{"price":`) {
+			continue // the spot price line of an AWS spot create: not an event (spotprice.go)
 		}
 		var ev event
 		dec := json.NewDecoder(strings.NewReader(l))
@@ -201,7 +218,11 @@ func TestDryRunEventsAndSpecForEachKind(t *testing.T) {
 		{`{"kind":"gcp","name":"w1","type":"e2-standard-8","zone":"us-central1-b"}`, 9, "--zone=us-central1-b"},
 		{`{"kind":"openshell","name":"w1"}`, 4, "openshell"},
 	} {
-		code, out, errs := runCLI(t, []string{"-config", cfg, "create", "--dry-run", "--events", "--spec", "-"}, tc.spec, noRunner{t})
+		var r Runner = noRunner{t}
+		if strings.Contains(tc.spec, `"spot":true`) {
+			r = priceOnly{t} // an AWS spot plan reads the price now, and nothing else
+		}
+		code, out, errs := runCLI(t, []string{"-config", cfg, "create", "--dry-run", "--events", "--spec", "-"}, tc.spec, r)
 		if code != 0 {
 			t.Fatalf("%s: exit %d\n%s", tc.spec, code, errs)
 		}

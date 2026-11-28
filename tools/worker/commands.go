@@ -100,7 +100,7 @@ func (e *env) create(ctx context.Context, name string, o createOpts) error {
 		if e.Cfg.Provider == "openshell" {
 			return e.createSandboxPlan(name, o)
 		}
-		return e.createPlan(name, o)
+		return e.createPlan(ctx, name, o)
 	}
 	return e.track(names, func() error {
 		if e.Cfg.Provider == "openshell" {
@@ -217,6 +217,7 @@ func (e *env) createVM(ctx context.Context, name string, o createOpts) error {
 	}
 	switch {
 	case inst == nil:
+		e.showSpotPrice(ctx) // AWS spot: the price this launch pays now; a failed read says so and does not stop it
 		if err := pv.Create(ctx, name, pub); err != nil {
 			return err
 		}
@@ -548,7 +549,7 @@ func orDash(s string) string {
 
 // ---- dry-run ----
 
-func (e *env) createPlan(name string, o createOpts) error {
+func (e *env) createPlan(ctx context.Context, name string, o createOpts) error {
 	c := e.Cfg
 	version := o.Version
 	if version == "" {
@@ -570,6 +571,7 @@ func (e *env) createPlan(name string, o createOpts) error {
 	} else {
 		e.printf("DRY RUN: nothing is created, no key is minted, no host is contacted.\n\n")
 	}
+	e.showSpotPrice(ctx) // AWS spot: the price now, read live (read-only), so the plan says what it costs
 	e.printf("worker      %s\nprovider    %s\nmachine     %s\ncomebye     %s\ntailnet tag %s   hub %s\n\n",
 		name, c.Provider, machine, version, c.Tag, c.HubPeerURL)
 	e.printf("1. cloud resources (%s)\n", c.Provider)

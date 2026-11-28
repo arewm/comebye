@@ -27,6 +27,8 @@ const usage = `Usage: worker [-config FILE] [-no-prompt] <command> [flags] [args
 Commands:
   create NAME [--dry-run] [--comebye-version vX.Y.Z] [--spec FILE|-] [--events]
         build the VM (or sandbox), enrol it as tag:worker, bootstrap it, wait for the hub.
+        An AWS spot VM prints the spot price now (and on-demand) before it launches, and in
+        its --dry-run; a price that cannot be read is said, and does not stop it.
         --spec lays one request (JSON: kind, name, type, spot, zone, disks, idle_minutes,
         max_run, agents, llm_key, budget_cap_usd, destroy_after_hours) over the config;
         unknown fields are refused, and NAME may then come from the spec. --events prints

@@ -111,24 +111,8 @@ func (p *awsProv) capTags(ctx context.Context) [][2]string {
 func (p *awsProv) launchPrice(ctx context.Context) (float64, bool) {
 	c := p.cfg
 	if c.AWSSpot {
-		raw, err := fetchSpotPrices(ctx, p.a, time.Now(), []string{c.MachineType})
-		if err != nil {
-			return 0, false
-		}
-		var m map[string]map[string]float64
-		if json.Unmarshal(raw, &m) != nil || len(m[c.MachineType]) == 0 {
-			return 0, false
-		}
-		if v, ok := m[c.MachineType][c.AWSAZ]; ok {
-			return v, true
-		}
-		lo := 0.0
-		for _, v := range m[c.MachineType] {
-			if lo == 0 || v < lo {
-				lo = v
-			}
-		}
-		return lo, lo > 0
+		v, _, err := p.spotPriceNow(ctx)
+		return v, err == nil
 	}
 	raw, err := fetchOnDemand(ctx, p.a, c.AWSRegion, []string{c.MachineType})
 	if err != nil {
