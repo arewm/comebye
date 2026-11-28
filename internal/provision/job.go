@@ -54,6 +54,68 @@ type Item struct {
 	Msg     string `json:"msg,omitempty"`
 	Class   string `json:"class,omitempty"`
 	Zone    string `json:"zone,omitempty"`
+	// Price is the spot price the tool read just before an AWS spot launch
+	// (kind "price"); see SpotNow.
+	Price *SpotNow `json:"price,omitempty"`
+}
+
+// SpotNow is the price of an AWS spot host at the moment it is asked for, as
+// the tool read it live (describe-spot-price-history, not the catalog's
+// cache): the zone's spot price per hour next to the on-demand price of the
+// same type, both the instance alone, and a day of it. Unavailable says why
+// the spot price could not be read; it never stops a plan or a launch, and
+// the budget caps are checked as before.
+type SpotNow struct {
+	Type            string  `json:"type"`
+	Region          string  `json:"region,omitempty"`
+	Zone            string  `json:"zone,omitempty"`
+	SpotUSDHour     float64 `json:"spot_usd_hour,omitempty"`
+	SpotUSDDay      float64 `json:"spot_usd_day,omitempty"`
+	OnDemandUSDHour float64 `json:"on_demand_usd_hour,omitempty"`
+	Unavailable     string  `json:"unavailable,omitempty"`
+}
+
+// Clean keeps only well-formed values: what a peer sends passes here again.
+func (p *SpotNow) Clean() *SpotNow {
+	if p == nil {
+		return nil
+	}
+	q := *p
+	if !typeRe.MatchString(q.Type) {
+		return nil
+	}
+	if !regionRe.MatchString(q.Region) {
+		q.Region = ""
+	}
+	if !zoneRe.MatchString(q.Zone) {
+		q.Zone = ""
+	}
+	price := func(v float64) float64 {
+		if v < 0 || v > 1000 || v != v {
+			return 0
+		}
+		return v
+	}
+	q.SpotUSDHour, q.SpotUSDDay, q.OnDemandUSDHour = price(q.SpotUSDHour), price(q.SpotUSDDay), price(q.OnDemandUSDHour)
+	q.Unavailable = Text(q.Unavailable, 160)
+	if q.SpotUSDHour == 0 && q.Unavailable == "" {
+		q.Unavailable = "the price was not read"
+	}
+	return &q
+}
+
+// ParsePrice decodes the tool's {"v":1,"price":{...}} line, written before an
+// AWS spot launch and in its dry run. Any other line is not one.
+func ParsePrice(line []byte) (*SpotNow, bool) {
+	var m struct {
+		V     int      `json:"v"`
+		Price *SpotNow `json:"price"`
+	}
+	if json.Unmarshal(line, &m) != nil || m.V != 1 || m.Price == nil {
+		return nil, false
+	}
+	p := m.Price.Clean()
+	return p, p != nil
 }
 
 type toolEvent struct {
@@ -111,6 +173,8 @@ func ParseEvent(line []byte) (Item, error) {
 type Plan struct {
 	Text   string   `json:"text"`
 	Stages []string `json:"stages"`
+	// SpotNow is the live spot price of an AWS spot request (nil otherwise).
+	SpotNow *SpotNow `json:"spot_now,omitempty"`
 }
 
 const maxPlanText = 24 << 10
@@ -134,9 +198,12 @@ func MultiLine(s string, max int) string {
 func (t *Tool) PlanFor(ctx context.Context, s Spec) (*Plan, error) {
 	var stages []string
 	var human bytes.Buffer
+	var spot *SpotNow
 	_, err := t.stream(ctx, "plan", 60*time.Second, s.JSON(), []string{"create", "--dry-run", "--events", "--spec", "-"}, func(line []byte) {
 		if it, err := ParseEvent(line); err == nil && it.State == "planned" {
 			stages = append(stages, it.Stage)
+		} else if p, ok := ParsePrice(line); ok {
+			spot = p
 		}
 	}, func(line string) { human.WriteString(line + "\n") })
 	if err != nil {
@@ -147,7 +214,7 @@ func (t *Tool) PlanFor(ctx context.Context, s Spec) (*Plan, error) {
 		}
 		return nil, fmt.Errorf("the plan was refused: %s", Text(msg, 300))
 	}
-	return &Plan{Text: MultiLine(human.String(), maxPlanText), Stages: stages}, nil
+	return &Plan{Text: MultiLine(human.String(), maxPlanText), Stages: stages, SpotNow: spot}, nil
 }
 
 // ---- running a job ----
@@ -301,6 +368,9 @@ func (t *Tool) runJobFor(ctx context.Context, timeout time.Duration, stdin []byt
 	_, err := t.stream(ctx, "create", timeout, stdin, args, func(line []byte) {
 		it, err := ParseEvent(line)
 		if err != nil {
+			if p, ok := ParsePrice(line); ok {
+				emit(Item{Kind: "price", Price: p})
+			}
 			return
 		}
 		if it.State == "failed" {

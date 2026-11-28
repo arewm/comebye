@@ -317,6 +317,11 @@ func (s *Server) handleProvisionPlan(w http.ResponseWriter, r *http.Request) {
 	for i, st := range a.Plan.Stages {
 		a.Plan.Stages[i] = provision.Text(st, 20)
 	}
+	if spotPriced(spec) {
+		a.Plan.SpotNow = spotNowOf(a.Plan, spec)
+	} else {
+		a.Plan.SpotNow = nil
+	}
 	for i, wn := range a.Warnings {
 		a.Warnings[i] = provision.Text(wn, 200)
 	}
@@ -328,36 +333,52 @@ func (s *Server) handleProvisionPlan(w http.ResponseWriter, r *http.Request) {
 	ready, missing := credsOK(n.Preflight, spec.Kind)
 	s.audit(r, ledger.AuditEvent{Action: "provision.plan", OK: a.OK, Host: b.Via, Detail: spec.Name + " " + spec.Type})
 	writeJSON(w, map[string]any{
-		"ok": a.OK, "dry_run": a.DryRun, "via": b.Via, "region": b.Region, "plan": a.Plan, "cost": a.Cost, "warnings": a.Warnings,
+		"ok": a.OK, "dry_run": a.DryRun, "via": b.Via, "region": b.Region, "plan": a.Plan, "cost": a.Cost, "spot_now": a.Plan.SpotNow, "warnings": a.Warnings,
 		"refused": a.Refused, "refused_code": a.RefusedCode, "spec": spec,
 		"ready": ready || a.DryRun, "missing": missing, "csrf": s.csrfToken(r),
 	})
 }
 
+// spotPriced: only an AWS spot request is quoted live.
+func spotPriced(spec provision.Spec) bool { return spec.Kind == provision.KindAWS && spec.Spot }
+
+// spotNowOf is the node's live spot price in a plan, cleaned again; when the
+// node sent none (an older tool, or one that could not run the read), it says
+// the price is unavailable rather than nothing.
+func spotNowOf(p *provision.Plan, spec provision.Spec) *provision.SpotNow {
+	if q := p.SpotNow.Clean(); q != nil {
+		return q
+	}
+	return &provision.SpotNow{Type: spec.Type, Zone: spec.Zone, Unavailable: "the provisioner did not report it"}
+}
+
 // ---- create ----
 
 type hubJobView struct {
-	ID          string           `json:"id"`
-	Via         string           `json:"via"`
-	Name        string           `json:"name"`
-	Op          string           `json:"op,omitempty"`
-	State       string           `json:"state"`
-	Dry         bool             `json:"dry_run"`
-	Attempt     int              `json:"attempt"`
-	Class       string           `json:"class,omitempty"`
-	Zone        string           `json:"zone,omitempty"`
-	Msg         string           `json:"msg,omitempty"`
-	Spec        provision.Spec   `json:"spec"`
-	Items       []provision.Item `json:"items"`
-	Next        int              `json:"next"`
-	Stages      []string         `json:"stages"`
-	Alt         *jobAlternatives `json:"alternatives,omitempty"`
-	Offline     string           `json:"offline,omitempty"`
-	Created     string           `json:"created"`
-	Superseded  string           `json:"superseded,omitempty"`
-	CanRetry    bool             `json:"can_retry"`
-	CanCleanup  bool             `json:"can_cleanup"`
-	CSRFRefresh string           `json:"csrf,omitempty"`
+	ID      string           `json:"id"`
+	Via     string           `json:"via"`
+	Name    string           `json:"name"`
+	Op      string           `json:"op,omitempty"`
+	State   string           `json:"state"`
+	Dry     bool             `json:"dry_run"`
+	Attempt int              `json:"attempt"`
+	Class   string           `json:"class,omitempty"`
+	Zone    string           `json:"zone,omitempty"`
+	Msg     string           `json:"msg,omitempty"`
+	Spec    provision.Spec   `json:"spec"`
+	Items   []provision.Item `json:"items"`
+	Next    int              `json:"next"`
+	Stages  []string         `json:"stages"`
+	// SpotNow is the spot price the tool read just before this attempt's
+	// launch (AWS spot only; absent until it is read).
+	SpotNow     *provision.SpotNow `json:"spot_now,omitempty"`
+	Alt         *jobAlternatives   `json:"alternatives,omitempty"`
+	Offline     string             `json:"offline,omitempty"`
+	Created     string             `json:"created"`
+	Superseded  string             `json:"superseded,omitempty"`
+	CanRetry    bool               `json:"can_retry"`
+	CanCleanup  bool               `json:"can_cleanup"`
+	CSRFRefresh string             `json:"csrf,omitempty"`
 }
 
 type jobAlternatives struct {
@@ -370,6 +391,12 @@ func (s *Server) hubView(j *hubJob, after int, r *http.Request) hubJobView {
 		Spec: j.Spec, Items: []provision.Item{}, Next: j.Next, Stages: provision.StagesFor(j.Spec.Kind), Offline: j.offline,
 		Created: j.Created.UTC().Format(time.RFC3339), Superseded: j.Superseded, CSRFRefresh: s.csrfToken(r)}
 	for _, it := range j.Items {
+		if it.Kind == "price" {
+			if it.Attempt == j.Attempt && spotPriced(j.Spec) {
+				v.SpotNow = it.Price
+			}
+			continue // said once, as spot_now, not as a journal line
+		}
 		if it.Seq > after {
 			v.Items = append(v.Items, it)
 		}
@@ -380,7 +407,7 @@ func (s *Server) hubView(j *hubJob, after int, r *http.Request) hubJobView {
 	if failed && j.Class == provision.ClassSpotCapacity {
 		alt := &jobAlternatives{OnDemand: j.Spec.Spot}
 		s.prov.mu.Lock()
-		c := s.prov.cats[catKey(j.Via, j.Spec.Kind, j.Region, "")]
+		c := s.prov.cats[catKey(j.Via, j.Spec.Kind, j.Region)]
 		s.prov.mu.Unlock()
 		if c != nil && c.Cat != nil {
 			for _, row := range c.Cat.Rows {
@@ -505,8 +532,15 @@ func applyPeerJob(j *hubJob, v *pjobView) {
 			continue
 		}
 		it.Msg, it.Stage, it.Step = provision.Text(it.Msg, 300), provision.Text(it.Stage, 20), provision.Text(it.Step, 8)
-		if it.Kind != "event" && it.Kind != "log" {
+		if it.Kind == "price" {
+			if it.Price = it.Price.Clean(); it.Price == nil {
+				continue
+			}
+			it.Msg, it.Stage, it.Step, it.State, it.Class, it.Zone = "", "", "", "", "", ""
+		} else if it.Kind != "event" && it.Kind != "log" {
 			continue
+		} else {
+			it.Price = nil
 		}
 		switch it.State {
 		case "", "running", "ok", "failed", "planned":
