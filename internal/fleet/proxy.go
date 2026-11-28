@@ -149,7 +149,7 @@ var hostProxyOps = map[string]struct {
 	// price list. Hub-only: never a browser's forward, never an agent's. A peer
 	// that does not provision answers 404.
 	"provision-preflight": {proxyOp{method: http.MethodGet, timeout: 50 * time.Second}, []string{"api", "provisioner", "preflight"}, true},
-	"provision-catalog":   {proxyOp{method: http.MethodGet, query: []string{"kind", "region", "score", "refresh"}, timeout: 330 * time.Second}, []string{"api", "provisioner", "catalog"}, true},
+	"provision-catalog":   {proxyOp{method: http.MethodGet, query: []string{"kind", "region", "refresh"}, timeout: 330 * time.Second}, []string{"api", "provisioner", "catalog"}, true},
 	// Adding a host (slice 2): the plan (a dry run), a job, its journal, retry
 	// and clean-up. Hub-only like the two above; they act only on the user's
 	// click at the hub, which checks the CSRF token first.

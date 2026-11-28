@@ -17,20 +17,20 @@ import (
 	"github.com/jhjaggars/comebye/internal/provision"
 )
 
-// Adding a host, slice 1: the provisioner role and a read-only price browser.
+// Adding a host, slice 1: the provisioner role and its price list (the Add host wizard's size step).
 //
 // A peer started with -provision-config PATH is a provisioner: it runs the
 // worker tool (tools/worker, as a subprocess) for two read-only questions and
 // answers only its hub:
 //
 //	GET /api/provisioner/preflight                       which credentials it holds
-//	GET /api/provisioner/catalog?kind&region&score&refresh   its price list
+//	GET /api/provisioner/catalog?kind&region&refresh   its price list
 //
 // The hub (-provision-host NAME, the default provisioner) relays them to the
 // browser, for the user alone:
 //
 //	GET  /api/provision/nodes                    who can provision, with each one's preflight
-//	GET  /api/provision/catalog?kind&region&via&score&small
+//	GET  /api/provision/catalog?kind&region&via&small   (the Add host wizard's size step)
 //	POST /api/provision/refresh   {what, via, kind, region}   (CSRF)
 //
 // Nothing here creates a cloud resource and the hub holds no cloud
@@ -169,8 +169,6 @@ func (s *Server) handlePeerPreflight(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, p)
 }
 
-var scoreRe = regexp.MustCompile(`^[a-z][a-z0-9]*\.[a-z0-9]+(,[a-z][a-z0-9]*\.[a-z0-9]+){0,9}$`)
-
 // handlePeerCatalog: GET /api/provisioner/catalog.
 func (s *Server) handlePeerCatalog(w http.ResponseWriter, r *http.Request) {
 	if !s.peerProvGuard(w, r) {
@@ -188,13 +186,6 @@ func (s *Server) handlePeerCatalog(w http.ResponseWriter, r *http.Request) {
 	if !provRegionRE.MatchString(req.Region) {
 		relErr(w, http.StatusBadRequest, "bad_region", "the region is like us-east-1")
 		return
-	}
-	if sc := q.Get("score"); sc != "" {
-		if !scoreRe.MatchString(sc) {
-			relErr(w, http.StatusBadRequest, "bad_score", "score takes up to 10 instance types")
-			return
-		}
-		req.Score = strings.Split(sc, ",")
 	}
 	c, err := s.cfg.Provision.toolForKind(req.Kind).Catalog(r.Context(), req)
 	if err != nil {
@@ -446,20 +437,20 @@ type provCatView struct {
 	Catalog   *provision.Catalog `json:"catalog"`
 }
 
-// catKey is the cache key: the node, kind, region and shortlist; "small" is
-// a view of the cached answer, not a different question.
-func catKey(via, kind, region, score string) string {
-	return via + "|" + kind + "|" + region + "|" + score
+// catKey is the cache key: the node, kind and region; "small" is a view of
+// the cached answer, not a different question.
+func catKey(via, kind, region string) string {
+	return via + "|" + kind + "|" + region
 }
 
 func (s *Server) handleProvisionCatalog(w http.ResponseWriter, r *http.Request) {
 	if !s.relGuard(w, r, false) {
 		return
 	}
-	s.serveCatalog(w, r, r.URL.Query().Get("via"), r.URL.Query().Get("kind"), r.URL.Query().Get("region"), r.URL.Query().Get("score"), r.URL.Query().Get("small") == "1", false)
+	s.serveCatalog(w, r, r.URL.Query().Get("via"), r.URL.Query().Get("kind"), r.URL.Query().Get("region"), r.URL.Query().Get("small") == "1", false)
 }
 
-func (s *Server) serveCatalog(w http.ResponseWriter, r *http.Request, via, kind, region, score string, small, force bool) {
+func (s *Server) serveCatalog(w http.ResponseWriter, r *http.Request, via, kind, region string, small, force bool) {
 	if via == "" {
 		via = s.cfg.Provision.Host
 	}
@@ -472,9 +463,6 @@ func (s *Server) serveCatalog(w http.ResponseWriter, r *http.Request, via, kind,
 		return
 	case via == "" || !fleet.ValidName(via) || !s.fleet.HasPeer(via):
 		relErr(w, http.StatusNotFound, "unknown_node", "no such provisioner")
-		return
-	case score != "" && !scoreRe.MatchString(score):
-		relErr(w, http.StatusBadRequest, "bad_score", "score takes up to 10 instance types")
 		return
 	case region != "" && !provRegionRE.MatchString(region):
 		relErr(w, http.StatusBadRequest, "bad_region", "the region is like us-east-1")
@@ -489,7 +477,7 @@ func (s *Server) serveCatalog(w http.ResponseWriter, r *http.Request, via, kind,
 			return
 		}
 	}
-	key := catKey(via, kind, region, score)
+	key := catKey(via, kind, region)
 	now := s.prov.now()
 	s.prov.mu.Lock()
 	c := s.prov.cats[key]
@@ -497,9 +485,6 @@ func (s *Server) serveCatalog(w http.ResponseWriter, r *http.Request, via, kind,
 	fresh := c != nil && c.Cat != nil && now.Sub(c.At) < provTTL
 	if !fresh || force {
 		q := url.Values{"kind": {kind}, "region": {region}}
-		if score != "" {
-			q.Set("score", score)
-		}
 		if force {
 			q.Set("refresh", "1")
 		}
@@ -577,7 +562,6 @@ type provRefreshBody struct {
 	Via    string `json:"via"`
 	Kind   string `json:"kind"`
 	Region string `json:"region"`
-	Score  string `json:"score"`
 	Small  bool   `json:"small"`
 }
 
@@ -606,7 +590,7 @@ func (s *Server) handleProvisionRefresh(w http.ResponseWriter, r *http.Request) 
 		if kind == "" {
 			kind = "aws"
 		}
-		key := catKey(via, kind, b.Region, b.Score)
+		key := catKey(via, kind, b.Region)
 		s.prov.mu.Lock()
 		c := s.prov.cats[key]
 		recent := c != nil && s.prov.now().Sub(c.Forced) < s.prov.catGap
@@ -616,7 +600,7 @@ func (s *Server) handleProvisionRefresh(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		s.audit(r, ledger.AuditEvent{Action: "provision.refresh", OK: true, Host: via, Detail: kind + " " + b.Region})
-		s.serveCatalog(w, r, via, kind, b.Region, b.Score, b.Small, true)
+		s.serveCatalog(w, r, via, kind, b.Region, b.Small, true)
 	default:
 		relErr(w, http.StatusBadRequest, "bad_request", "what is nodes or catalog")
 	}

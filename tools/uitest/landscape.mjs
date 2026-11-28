@@ -136,7 +136,7 @@ try {
     { n: "Pages", hash: "#/pages", wait: "#pages .pgs-card", box: ".pgs-list", bar: "#pages > header", kind: "wide" },
     { n: "a page", hash: "#/pages/" + pgid, wait: "#pgs-view iframe.pgs-frame", box: "#pgs-view .pgs-frame", bar: "#pgs-view .pgs-bar", kind: "edge" },
     { n: "Peers: Hosts", hash: "#/peers", wait: "#peers .pr-card", box: ".pr-list", bar: "#peers > header", tabs: ".pr-tabs", kind: (w) => (w < 860 ? "col" : "split") }, // from 860px: the list beside a host
-    { n: "Peers: Prices", hash: "#/peers/~prices", wait: "#pr-prices:not([hidden])", box: "#pr-prices", bar: "#peers > header", tabs: ".pr-tabs", kind: "wide" },
+    { n: "Peers: Add host", hash: "#/peers/~add", wait: "#pr-add:not([hidden])", box: "#pr-add", bar: "#peers > header", tabs: ".pr-tabs", kind: "wide" },
     { n: "Peers: Releases", hash: "#/peers/~releases", wait: "#pr-releases:not([hidden])", box: "#pr-releases", bar: "#peers > header", tabs: ".pr-tabs", kind: (w) => (w < 900 ? "col" : "wide") }, // from 900px: two columns
     { n: "Archived", hash: "#/archived", wait: "#ar-body", box: "#ar-body", bar: "#archived > header", kind: "col" },
     { n: "Usage", hash: "#/usage", wait: "#us-view .us-card", box: "#us-body", bar: "#usage > header", kind: "wide" },
@@ -160,7 +160,7 @@ try {
       "Pages": [12, 378, 98],
       "a page": [0, 390, 95],
       "Peers: Hosts": [12, 378, 98],
-      "Peers: Prices": [12, 378, 98],
+      "Peers: Add host": [12, 378, 98],
       "Peers: Releases": [12, 378, 98],
       "Archived": [12, 378, 98],
       "Usage": [12, 378, 98],
@@ -173,7 +173,7 @@ try {
       "Pages": [385, 1256, 56],
       "a page": [361, 1280, 48],
       "Peers: Hosts": [373, 738, 56],
-      "Peers: Prices": [373, 1268, 56],
+      "Peers: Add host": [373, 1268, 56],
       "Peers: Releases": [373, 1268, 56],
       "Archived": [373, 1268, 56],
       "Usage": [373, 1268, 56],

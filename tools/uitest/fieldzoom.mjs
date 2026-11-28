@@ -81,7 +81,7 @@ if (process.env.COMEBYE_BIN && process.env.COMEBYE_STATE_DIR) {
 // A to-do, so the To do screen has an item to open (the hub may have none).
 await fetch(base + "/api/todos", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: "Field zoom test " + Date.now(), kind: "decision", no_wait: true, context: "seeded by fieldzoom.mjs" }) });
 
-// The provisioner's Prices tab needs a hub with peers and a provisioner node: canned answers for those, in the browser.
+// The Add host wizard needs a hub with peers and a provisioner node: canned answers for those, in the browser.
 // The event stream is held quiet, or its agents events would put the one real host back.
 async function fakeProvisioner(page) {
   await page.route(/\/api\/events/, (r) => r.fulfill({ status: 200, contentType: "text/event-stream", body: "retry: 60000\n\n" }));
@@ -142,7 +142,7 @@ const SCREENS = [
     await page.click("#pgs-addc");
     await page.waitForSelector("#pgs-note", { state: "visible" });
   }]] : []),
-  ["provisioner prices", "#/peers/~prices", "#pz-via", ["#pz-via", "#pz-region"], null, fakeProvisioner],
+  ["add host", "#/peers/~add", "#az-via", ["#az-via"], null, fakeProvisioner],
 ];
 
 const { browser, ctx: first } = await launch({ dark });

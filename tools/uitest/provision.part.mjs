@@ -1,4 +1,4 @@
-// Adding a host, slice 1: the provisioner role and the price browser, against
+// Adding a host: the provisioner role and the Add host wizard (with the live spot price at review), against
 // real servers. A hub (-provision-host prov), and a peer "prov" that is a
 // provisioner (-provision-config) running a stand-in for the worker tool: a
 // script that answers `preflight --json` and `catalog --json` from the
@@ -57,7 +57,11 @@ case "$4" in
 esac
 `, { mode: 0o755 });
 const stages = ["network", "ssh_key", "data_disk", "instance", "ssh", "bootstrap", "tailnet", "agents", "hub"];
-fs.writeFileSync(path.join(wdir, "create.events"), stages.map((st, i) => JSON.stringify({ v: 1, seq: i + 1, stage: st, step: `${i + 1}/9`, state: "planned" })).join("\n") + "\n");
+// An AWS spot plan's first stdout line is the price the tool read just now (tools/worker/spotprice.go); a stub, no AWS call.
+const price = JSON.stringify({ v: 1, price: { type: "t3.xlarge", region: "us-east-2", zone: "us-east-2a", spot_usd_hour: 0.0612, spot_usd_day: 1.47, on_demand_usd_hour: 0.1664 } }) + "\n";
+const unavailable = JSON.stringify({ v: 1, price: { type: "t3.xlarge", region: "us-east-2", zone: "us-east-2a", on_demand_usd_hour: 0.1664, unavailable: "the AWS login expired; run aws login" } }) + "\n";
+const planned = stages.map((st, i) => JSON.stringify({ v: 1, seq: i + 1, stage: st, step: `${i + 1}/9`, state: "planned" })).join("\n") + "\n";
+fs.writeFileSync(path.join(wdir, "create.events"), price + planned);
 fs.writeFileSync(path.join(work, "worker.conf"), "# stand-in config\n");
 
 async function serve(name, port, extra = []) {
@@ -121,110 +125,48 @@ try {
     page.on("pageerror", (e) => log.push(`pageerror: ${e.message}`));
     const shot = (n) => page.screenshot({ path: `${out}/provision-${tag}-${n}.png` }).catch(() => {});
     const noHScroll = async () => {
-      const w = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, document.querySelector("#pr-prices").scrollWidth, document.querySelector("#pr-prices").clientWidth]);
+      const w = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, (document.querySelector("#pr-add:not([hidden])") || document.querySelector(".pr-list")).scrollWidth, (document.querySelector("#pr-add:not([hidden])") || document.querySelector(".pr-list")).clientWidth]);
       if (w[0] > w[1] || w[2] > w[3]) throw new Error("horizontal overflow " + w.join("/"));
     };
-    const items = () => page.locator("#pr-prices .pz-item");
+    const items = () => page.locator("#pr-add .pz-item");
 
-    await check(`${tag}: Hosts offers Browse prices, and it opens the Prices tab`, async () => {
+    await check(`${tag}: Hosts offers Add host…, naming the node; there is no Prices tab, and its old link lands on Hosts`, async () => {
       await page.goto(base + "/#/peers", { waitUntil: "load" });
-      await page.waitForSelector("#pr-browse", { timeout: 3000 }); // the Hosts list offers it on opening, not on the 20 s refresh
-      if (!(await page.locator("#pr-browse").innerText()).includes("prov")) throw new Error("the entry does not name the default node");
+      await page.waitForSelector("#pr-add-host", { timeout: 3000 }); // the Hosts list offers it on opening, not on the 20 s refresh
+      if (!(await page.locator("#pr-add-host").innerText()).includes("prov")) throw new Error("the entry does not name the default node");
+      if (await page.locator("#pr-tab-prices, [data-tab=prices]").count()) throw new Error("a Prices tab is still there");
       await shot("hosts");
-      await page.locator("#pr-browse").click();
-      await page.waitForSelector("#pz-via");
-      if ((await page.locator("#pr-tab-prices").getAttribute("aria-selected")) !== "true") throw new Error("the Prices tab is not selected");
+      await page.goto(base + "/#/peers/~prices", { waitUntil: "load" });
+      await page.waitForSelector("#pr-add-host");
       const h = await page.evaluate(() => location.hash);
-      if (h !== "#/peers/~prices") throw new Error("hash " + h);
+      if (h !== "#/peers") throw new Error("the old link stayed at " + h);
+      if (!(await page.locator("#pr-add").isHidden()) || !(await page.locator("#peers .pr-panes").isVisible())) throw new Error("the old link did not land on the hosts");
+      if ((await page.locator("#pr-tab-hosts").getAttribute("aria-selected")) !== "true") throw new Error("the Hosts tab is not selected");
     });
-
-    await check(`${tag}: the preflight shows each credential as present or missing, with the node and region`, async () => {
-      await page.waitForSelector("#pr-prices .pz-creds");
-      const t = await page.locator("#pr-prices .pz-creds").innerText();
-      for (const want of ["AWS", "present", "profile comebye-provision", "Google Cloud", "missing", "Tailscale OAuth client", "OpenShell gateway", "ssh key"]) if (!t.includes(want)) throw new Error(`preflight lacks ${want}: ${t}`);
-      if ((await page.locator("#pz-via").innerText()).indexOf("prov (default)") < 0) throw new Error("the node is not marked as the default");
-      if ((await page.locator("#pz-region").inputValue()) !== "us-east-2") throw new Error("the region is not the node's own: " + await page.locator("#pz-region").inputValue());
-      const opts = await page.locator("#pz-region option").allInnerTexts();
-      if (opts.length < 3) throw new Error("the region is not selectable: " + opts);
-      await shot("preflight");
-    });
-
-    await check(`${tag}: the price list loads for the node's region and hides the small sizes`, async () => {
-      await page.waitForSelector("#pr-prices .pz-item", { timeout: 20000 });
-      const n = await items().count();
-      const t = await page.locator("#pr-prices").innerText();
-      if (/t3\.nano|t3\.micro|t3\.small/.test(t)) throw new Error("a small size is shown by default");
-      if (!/\(\d+ hidden\)/.test(t)) throw new Error("the page does not say how many sizes are hidden");
-      if (n < 20) throw new Error("only " + n + " rows");
-      if (!argv().includes("catalog --kind aws --region us-east-2 --json")) throw new Error("the node was not asked for its own region: " + argv());
-      await noHScroll();
-      await page.locator("#pr-prices .pz-list").scrollIntoViewIfNeeded();
-      await page.evaluate(() => { const p = document.querySelector("#pr-prices"), l = p.querySelector(".pz-list"); p.scrollTop = l.offsetTop - 140; });
-      await shot("prices");
-    });
-
-    await check(`${tag}: Show small sizes adds them, and the region can be changed`, async () => {
-      const before = await items().count();
-      await page.locator("#pz-small").check();
-      await page.waitForFunction((b) => document.querySelectorAll("#pr-prices .pz-item").length > b, before, { timeout: 10000 });
-      if (!(await page.locator("#pr-prices").innerText()).includes("t3.nano")) throw new Error("t3.nano is not listed with small sizes shown");
-      await page.locator("#pz-small").uncheck();
-      await page.waitForFunction((b) => document.querySelectorAll("#pr-prices .pz-item").length === b, before, { timeout: 10000 });
-      await page.selectOption("#pz-region", "us-east-1");
-      await page.waitForFunction(() => /instance types · us-east-1/i.test(document.querySelector("#pr-prices").innerText), null, { timeout: 20000 });
-      if (!argv().includes("--region us-east-1")) throw new Error("the node was not asked for us-east-1");
-    });
-
-    await check(`${tag}: a row opens to the spot price in each zone, and capacity can be checked`, async () => {
-      await page.locator('#pr-prices .pz-row[data-pz-type="t3.xlarge"]').click();
-      await page.waitForSelector("#pr-prices .pz-detail");
-      const zones = await page.locator("#pr-prices .pz-detail .pz-zone").count();
-      if (zones < 3) throw new Error("zones: " + zones);
-      await page.locator("#pr-prices [data-pz-score]").click();
-      await page.waitForFunction(() => /\d+\/10/.test(document.querySelector("#pr-prices .pz-detail").innerText), null, { timeout: 20000 });
-      if (!argv().includes("--score t3.xlarge")) throw new Error("the score was not asked for: " + argv());
-      await shot("detail");
-      await noHScroll();
-    });
-
-    await check(`${tag}: sorting changes the order, and Arm types are listed with their arch and can be chosen`, async () => {
-      const first = async () => (await items().first().locator(".pz-type").innerText()).split("\n")[0].trim();
-      const a = await first();
-      await page.selectOption("#pz-sort", "vcpu");
-      await page.waitForFunction((x) => document.querySelector("#pr-prices .pz-item .pz-type")?.innerText.split("\n")[0].trim() !== x, a, { timeout: 5000 });
-      await page.selectOption("#pz-sort", "price");
-      const t = await page.locator("#pr-prices").innerText();
-      if (t.includes("not supported yet")) throw new Error("an Arm type is still marked as unbuildable");
-      if (!(await page.locator('#pr-prices .pz-row[data-pz-type="t4g.large"]:not([disabled])').count())) throw new Error("t4g.large is not selectable");
-    });
-
-    await check(`${tag}: an expired login is said plainly, with what to run, and the old prices stay`, async () => {
-      fs.writeFileSync(path.join(wdir, "expired"), "");
-      await page.locator("#pz-recheck").click();
-      await page.waitForFunction(() => /expired/.test(document.querySelector("#pr-prices .pz-creds")?.innerText || ""), null, { timeout: 20000 });
-      const t = await page.locator("#pr-prices .pz-creds").innerText();
-      if (!/aws login/.test(t) || !t.includes("prov")) throw new Error("no instruction: " + t);
-      // a forced refresh fails at the node; the cached list is still shown, with the reason
-      const wait = 1200 - (Date.now() - lastForce); // the hub allows one forced refresh per 1 s in test mode (20 s otherwise)
-      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      lastForce = Date.now();
-      await page.locator("#pz-refresh").click();
-      await page.waitForFunction(() => /AWS login expired/.test(document.querySelector("#pr-prices").innerText), null, { timeout: 30000 });
-      if ((await items().count()) < 20) throw new Error("the cached prices were dropped");
-      await shot("expired");
-      await noHScroll();
-      fs.rmSync(path.join(wdir, "expired"), { force: true });
-    });
-
 
     // ---- Add host: the wizard, a dry run end to end, then a failure and a way out ----
     const next = () => page.locator("#az-next");
     const step = async () => (await page.locator(".az-steps li.on").innerText()).trim();
-    await check(`${tag}: Add host opens the wizard on the node step, saying it is a dry run, with the cost footer`, async () => {
-      await page.locator("#az-add").click();
+    await check(`${tag}: Add host… opens the wizard on the node step, with each credential, saying it is a dry run, with the cost footer`, async () => {
+      await page.locator("#pr-add-host").click();
       await page.waitForSelector(".az-steps");
       if (!(await step()).startsWith("1.")) throw new Error("step " + await step());
-      const t = await page.locator("#pr-prices").innerText();
+      if ((await page.evaluate(() => location.hash)) !== "#/peers/~add") throw new Error("hash " + await page.evaluate(() => location.hash));
+      if ((await page.locator("#pr-tab-hosts").getAttribute("aria-selected")) !== "true") throw new Error("the wizard is not under the Hosts tab");
+      const cr = await page.locator("#pr-add .pz-creds").innerText();
+      for (const want of ["AWS", "present", "profile comebye-provision", "Google Cloud", "missing", "Tailscale OAuth client", "OpenShell gateway", "ssh key"]) if (!cr.includes(want)) throw new Error(`preflight lacks ${want}: ${cr}`);
+      if ((await page.locator("#az-via").innerText()).indexOf("prov (default)") < 0) throw new Error("the node is not marked as the default");
+      // an expired login is said plainly, with what to run; Recheck after the login brings it back
+      fs.writeFileSync(path.join(wdir, "expired"), "");
+      await page.locator("#pz-recheck").click();
+      await page.waitForFunction(() => /expired/.test(document.querySelector("#pr-add .pz-creds")?.innerText || ""), null, { timeout: 20000 });
+      const ex = await page.locator("#pr-add .pz-creds").innerText();
+      if (!/aws login/.test(ex) || !ex.includes("prov")) throw new Error("no instruction: " + ex);
+      await shot("expired");
+      fs.rmSync(path.join(wdir, "expired"), { force: true });
+      await page.locator("#pz-recheck").click();
+      await page.waitForFunction(() => !/expired/.test(document.querySelector("#pr-add .pz-creds")?.innerText || "x"), null, { timeout: 20000 });
+      const t = await page.locator("#peers").innerText();
       if (!/Dry run/.test(t) || !/nothing is created/.test(t)) throw new Error("the dry-run notice is missing");
       if (!(await page.locator("#az-cost").innerText()).includes("choose a size")) throw new Error("footer: " + await page.locator("#az-cost").innerText());
       await shot("wizard-node");
@@ -232,14 +174,26 @@ try {
     });
     await check(`${tag}: choosing a size shows its cost in the footer; Arm sizes are chosen like any other`, async () => {
       await next().click();
-      await page.waitForSelector("#pr-prices [data-az-pick]", { timeout: 30000 });
+      await page.waitForSelector("#pr-add [data-az-pick]", { timeout: 30000 });
       if (!(await step()).startsWith("2.")) throw new Error("step " + await step());
       if (!(await next().isDisabled())) throw new Error("Next is enabled before a size is chosen");
       if (await page.locator('[data-az-pick="t4g.large"]').isDisabled().catch(() => false)) throw new Error("an Arm size cannot be chosen");
+      const n = await items().count(), t = await page.locator("#peers").innerText();
+      if (/t3\.nano|t3\.micro|t3\.small/.test(t) || !/\(\d+ hidden\)/.test(t) || n < 20) throw new Error("small sizes: shown, or not said to be hidden (" + n + " rows)");
+      if (!argv().includes("catalog --kind aws --region us-east-2 --json")) throw new Error("the node was not asked for its own region: " + argv());
+      await page.locator("#pz-small").check();
+      await page.waitForFunction((b) => document.querySelectorAll("#pr-add .pz-item").length > b, n, { timeout: 10000 });
+      await page.locator("#pz-small").uncheck();
+      await page.waitForFunction((b) => document.querySelectorAll("#pr-add .pz-item").length === b, n, { timeout: 10000 });
+      const first = async () => (await items().first().locator(".pz-type").innerText()).split("\n")[0].trim();
+      const a = await first();
+      await page.selectOption("#pz-sort", "vcpu");
+      await page.waitForFunction((x) => document.querySelector("#pr-add .pz-item .pz-type")?.innerText.split("\n")[0].trim() !== x, a, { timeout: 5000 });
+      await page.selectOption("#pz-sort", "price");
       await page.locator('[data-az-pick="t3.xlarge"]').click();
       const c = await page.locator("#az-cost").innerText();
       if (!/≈ \$0\.\d+\/h/.test(c) || !/day/.test(c)) throw new Error("footer: " + c);
-      await page.evaluate(() => { const p = document.querySelector("#pr-prices"), l = p.querySelector(".pz-list"); p.scrollTop = l.offsetTop - 140; });
+      await page.evaluate(() => { const p = document.querySelector("#peers"), l = p.querySelector(".pz-list"); p.scrollTop = l.offsetTop - 140; });
       await shot("wizard-size");
       await noHScroll();
     });
@@ -259,10 +213,12 @@ try {
       await shot("wizard-options");
       await noHScroll();
     });
-    await check(`${tag}: review asks the provisioner for the plan and needs an acknowledgement`, async () => {
+    await check(`${tag}: review asks the provisioner for the plan, shows the spot price now beside on-demand, and needs an acknowledgement`, async () => {
       await next().click();
       await page.waitForSelector("#az-ack", { timeout: 30000 });
-      const t = await page.locator("#pr-prices").innerText();
+      const t = await page.locator("#peers").innerText();
+      const sp = await page.locator(".az-spotnow").innerText();
+      if (!/Spot price now: \$0\.0612\/h in us-east-2a/.test(sp) || !/on-demand \$0\.166\/h, 63% less/.test(sp) || !/about \$1\.47\/day/.test(sp)) throw new Error("spot line: " + sp);
       if (!/Dry run\./.test(t) || !/build-box/.test(t) || !/\$\d+\.\d\d\/day/.test(t)) throw new Error("review: " + t.slice(0, 300));
       if (!(await next().isDisabled())) throw new Error("Create is enabled before the acknowledgement");
       if (!argv().includes("create --dry-run --events --spec -")) throw new Error("the plan was not the tool's dry run: " + argv());
@@ -274,7 +230,7 @@ try {
     });
     await check(`${tag}: the dry run walks all nine stages, says nothing was created, and creates nothing`, async () => {
       await next().click();
-      await page.waitForFunction(() => /Dry run finished/.test(document.querySelector("#pr-prices").innerText), null, { timeout: 30000 });
+      await page.waitForFunction(() => /Dry run finished/.test(document.querySelector("#peers").innerText), null, { timeout: 30000 });
       const n = await page.locator(".az-st.plan").count();
       if (n !== 9) throw new Error("planned stages: " + n);
       if (/(^|\n)worker create (?!.*--dry-run)/.test(argv())) throw new Error("a real create ran");
@@ -282,40 +238,45 @@ try {
       await shot("wizard-done");
       await noHScroll();
       await page.locator("#az-done").click();
-      await page.waitForSelector("#az-add");
+      await page.waitForSelector("#pr-add-host");
     });
     fs.rmSync(path.join(wdir, "create.fail"), { force: true });
-    await check(`${tag}: a spot-capacity failure names the zone, and switching to on-demand starts a new job`, async () => {
-      await page.locator("#az-add").click();
+    await check(`${tag}: a price that cannot be read says so; a spot-capacity failure names the zone, and switching to on-demand starts a new job`, async () => {
+      fs.writeFileSync(path.join(wdir, "create.events"), unavailable + planned);
+      await page.locator("#pr-add-host").click();
       // The wizard opens on the node step: Next shows the sizes. (This used to wait out a 30 s timeout for the sizes first, then press Next.)
       await next().click();
-      await page.waitForSelector("#pr-prices [data-az-pick]", { timeout: 30000 });
+      await page.waitForSelector("#pr-add [data-az-pick]", { timeout: 30000 });
       await page.locator('[data-az-pick="t3.xlarge"]').click();
       await next().click();
       await page.fill("#az-name", "retry-box");
       await next().click();
       await page.waitForSelector("#az-ack", { timeout: 30000 });
+      const sp = await page.locator(".az-spotnow").innerText();
+      if (!/price unavailable/.test(sp) || !/login expired/.test(sp) || !/does not hold the create up/.test(sp)) throw new Error("unavailable: " + sp);
+      await shot("wizard-review-unavailable");
       await page.locator("#az-ack").check();
       // the plan is made; now the build fails (the stand-in fails a create after the plan)
       fs.writeFileSync(path.join(wdir, "create.fail"), JSON.stringify({ v: 1, seq: 99, stage: "instance", step: "4/9", state: "failed", class: "spot_capacity", zone: "us-east-2a", msg: "no spot capacity in us-east-2a" }) + "\n");
       await next().click();
       // The failing item and the job's end are two writes, so they may show one read apart: wait for both.
-      await page.waitForFunction(() => { const t = document.querySelector("#pr-prices").innerText; return /no spot capacity/i.test(t) && /Failed/.test(t); }, null, { timeout: 30000 }).catch(() => {});
-      const t = await page.locator("#pr-prices").innerText();
+      await page.waitForFunction(() => { const t = document.querySelector("#peers").innerText; return /no spot capacity/i.test(t) && /Failed/.test(t); }, null, { timeout: 30000 }).catch(() => {});
+      const t = await page.locator("#peers").innerText();
       if (!t.includes("us-east-2a") || !/Failed/.test(t)) throw new Error("failure: " + t.slice(0, 300));
       if (!(await page.locator('[data-az-act="retry"]').count()) || !(await page.locator('[data-az-act="ondemand"]').count()) || !(await page.locator('[data-az-act="cleanup"]').count())) throw new Error("no way out is offered");
       await shot("wizard-failed");
       await noHScroll();
       fs.rmSync(path.join(wdir, "create.fail"), { force: true });
+      fs.writeFileSync(path.join(wdir, "create.events"), price + planned);
       await page.locator('[data-az-act="ondemand"]').click();
-      await page.waitForFunction(() => /Dry run finished/.test(document.querySelector("#pr-prices").innerText), null, { timeout: 30000 });
+      await page.waitForFunction(() => /Dry run finished/.test(document.querySelector("#peers").innerText), null, { timeout: 30000 });
       const spec = fs.readFileSync(path.join(wdir, "spec.in"), "utf8");
       if (!spec.includes('"spot":false')) throw new Error("the new job is not on-demand: " + spec);
     });
     await check(`${tag}: Clean up on a dry run runs nothing`, async () => {
       // a finished job offers Close, not Clean up; leave the wizard
       await page.locator("#az-done").click();
-      await page.waitForSelector("#az-add");
+      await page.waitForSelector("#pr-add-host");
       if (argv().includes(" destroy ")) throw new Error("destroy ran");
     });
 

@@ -2616,7 +2616,7 @@
       #peers .pr-list { flex: 0 0 390px; display: block !important; border-right: 1px solid var(--border); }
       #peers .pr-view { display: flex !important; }
     }
-    /* Prices: a read-only browser of the instance types a provisioner can build, with what each would cost. */
+    /* Add host…: the entry at the top of the hosts list (it opens the wizard), and the "Hosts built here" card under it. */
     .pr-browse { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); margin: 0 0 var(--sp-10); padding: var(--sp-10) var(--sp-12); min-height: var(--hit-44); border: 1px solid var(--border); border-radius: var(--r-12); background: var(--panel); color: var(--text); text-decoration: none; font-size: var(--fs-14); font-weight: 600; }
     .pr-browse span { color: var(--muted); font-weight: 400; font-size: var(--fs-13); }
     @media (hover: hover) { .pr-browse:hover { background: var(--panel2); } } .pr-browse:focus-visible { outline-offset: -1px; }
@@ -2652,10 +2652,6 @@
     .pz-tag { font-weight: 400; font-size: var(--fs-12); padding: 1px var(--sp-8); border-radius: var(--r-8); border: 1px solid var(--border); color: var(--muted); }
     .pz-cell { display: block; text-align: right; font-variant-numeric: tabular-nums; min-width: 0; }
     .pz-lb { display: none; }
-    .pz-detail { padding: var(--sp-8) var(--sp-12) var(--sp-12); display: flex; flex-direction: column; gap: var(--sp-8); border-top: 1px solid var(--border); }
-    .pz-zones { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
-    .pz-zone { padding: var(--sp-4) var(--sp-10); border: 1px solid var(--border); border-radius: var(--r-8); background: var(--panel2); font-size: var(--fs-13); font-variant-numeric: tabular-nums; }
-    .pz-detail .btn { min-height: var(--hit-44); align-self: flex-start; padding: 0 var(--sp-14); }
     @media (max-width: 560px) {
       .pz-field, .pz-bar .btn { flex-basis: 100%; }
       .pz-creds { grid-template-columns: minmax(0, 1fr) max-content; gap: var(--sp-2) var(--sp-12); }
@@ -2759,7 +2755,8 @@
     .ph-acts .btn { min-height: var(--hit-44); padding: 0 var(--sp-16); }
     .ph-log { max-height: 180px; }
     .pr-spend { color: var(--text); font-variant-numeric: tabular-nums; }
-    /* Add host: the wizard in the Prices pane (steps, a sticky cost footer, the progress list). */
+    .pr-built { margin-top: var(--sp-12); }
+    /* Add host: the wizard in its own view of the Hosts tab (#/peers/~add): steps, a size list, a sticky cost footer, the progress list. */
     .pz-row[aria-pressed="true"] { background: color-mix(in srgb, var(--blue) 12%, var(--panel)); box-shadow: inset 3px 0 0 var(--blue); }
     .pz-row[disabled] { cursor: not-allowed; }
     .pz-src summary { cursor: pointer; font-size: var(--fs-13); color: var(--muted); min-height: var(--hit-32); }
@@ -2783,6 +2780,11 @@
     .az-dry { padding: var(--sp-10) var(--sp-12); border: 1px solid var(--yellow); border-radius: var(--r-10); background: color-mix(in srgb, var(--yellow) 10%, var(--panel)); font-size: var(--fs-14); }
     .az-ok { border-color: var(--green); }
     .az-big b { font-size: var(--fs-20); font-variant-numeric: tabular-nums; }
+    /* The live spot price at the review step and on the progress card. */
+    .az-spotnow { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-10) var(--sp-12); border: 1px solid var(--blue); border-radius: var(--r-10); background: color-mix(in srgb, var(--blue) 8%, var(--panel)); }
+    .az-spotnow b { font-size: var(--fs-16); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .az-spotnow.warn { border-color: var(--orange); background: color-mix(in srgb, var(--orange) 8%, var(--panel)); }
+    .az-rownote { margin: 0; padding: 0 var(--sp-12) var(--sp-8); }
     .az-plan { font: var(--fs-12)/1.45 var(--ff-code); background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-10); padding: var(--sp-8) var(--sp-10); max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--sp-6) 0 0; }
     .az-ack { align-items: flex-start; padding: var(--sp-6) 0; }
     .az-stages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -3486,14 +3488,13 @@
     </header>
     <div class="pr-tabs" id="pr-tabs" role="tablist" aria-label="Peers sections">
       <button type="button" role="tab" id="pr-tab-hosts" data-tab="hosts" aria-selected="true">Hosts</button>
-      <button type="button" role="tab" id="pr-tab-prices" data-tab="prices" aria-selected="false" aria-controls="pr-prices" hidden>Prices</button>
       <button type="button" role="tab" id="pr-tab-rel" data-tab="releases" aria-selected="false" aria-controls="pr-releases">Releases<span class="pr-dot" id="pr-dot" hidden></span></button>
     </div>
     <div class="pr-panes">
       <section class="pr-list" aria-label="Hosts"><div id="pr-items" aria-live="polite"></div></section>
       <section class="pr-view" id="pr-view" aria-label="Host"></section>
     </div>
-    <section class="rl-pane pz-pane" id="pr-prices" role="tabpanel" aria-labelledby="pr-tab-prices" aria-live="polite" hidden></section>
+    <section class="rl-pane pz-pane" id="pr-add" aria-label="Add a host" aria-live="polite" hidden></section>
     <section class="rl-pane" id="pr-releases" role="tabpanel" aria-labelledby="pr-tab-rel" aria-live="polite" hidden></section>
   </div>
 

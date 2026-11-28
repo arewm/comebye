@@ -4542,7 +4542,8 @@ function todoCopy(ta) {
 // confirm step that names the version and the commit; each host's Upgrade runs
 // `comebye upgrade` there. Agents cannot do either: only this page can.
 const RELEASES_HASH = "#/peers/~releases";
-const PRICES_HASH = "#/peers/~prices";
+// Add host: the wizard, opened from the hosts list. The old Prices tab's link (#/peers/~prices) lands on the hosts.
+const ADD_HASH = "#/peers/~add", OLD_PRICES_HASH = "#/peers/~prices";
 const rls = { data: null, err: "", loadedAt: 0, inflight: false, confirm: null, busy: false };
 const rlsSrc = srcNew("releases", () => loadReleases(false), () => renderPeers(), true);
 
@@ -10257,10 +10258,10 @@ function parsePeersRoute() {
   if (!m) return null;
   // "~releases" cannot be a host name (PEER_NAME_RE), so the tab shares the route.
   if (m[1] === "~releases") return { name: "", tab: "releases" };
-  if (m[1] === "~prices") return { name: "", tab: "prices" };
+  if (m[1] === "~add") return { name: "", tab: "add" };
   return { name: m[1] && PEER_NAME_RE.test(m[1]) ? m[1] : "", tab: "hosts" };
 }
-function tabHash(tab) { return tab === "releases" ? RELEASES_HASH : tab === "prices" ? PRICES_HASH : "#/peers"; }
+function tabHash(tab) { return tab === "releases" ? RELEASES_HASH : "#/peers"; }
 function peerHash(name) { return "#/peers" + (name ? "/" + name : ""); }
 function isLocalHostName(name) { return !!state.localHost && name === state.localHost; }
 function settingsBase(name) { return isLocalHostName(name) ? "/api/settings" : `/api/hosts/${encodeURIComponent(name)}/settings`; }
@@ -10405,13 +10406,17 @@ function renderPeersList() {
   }).join("");
   const nudge = rls.data && rls.data.needs_you && rls.data.todo
     ? `<a class="pr-nudge" href="${RELEASES_HASH}">${esc(rls.data.todo.release.version)} needs you: ${esc(rls.data.needs_text || "see the Releases tab")} →</a>` : "";
-  const browse = pz.nodes && pz.nodes.enabled
-    ? `<a class="pr-browse" href="${PRICES_HASH}" id="pr-browse">Browse prices<span>${esc(pzDefaultNode() || "")}</span></a>` : "";
+  // Add host…: where a provisioner is set up. A build in progress says so, and the link opens its progress.
+  const building = az.open && az.job && (az.job.state === "running" || az.job.state === "cleaning");
+  const add = pz.nodes && pz.nodes.enabled
+    ? `<a class="pr-browse" href="${ADD_HASH}" id="pr-add-host">${building ? "Adding " + esc(az.job.name || "a host") + "…" : "Add host…"}<span>${building ? "see its progress" : esc(pzDefaultNode() ? "built by " + pzDefaultNode() : "")}</span></a>` : "";
   // A provisioner's worker config whose cloud could not be read (an expired AWS login) is said here, for that config
   // only: the hosts of the other configs are listed and startable as usual.
   const cloud = ph.data && (ph.data.nodes || []).filter((n) => n.stale).map((n) => `${n.name}: ${n.stale}`);
   const cloudNote = cloud && cloud.length ? `<p class="pz-note warn pr-cloud" role="status">Not refreshed from the cloud: ${esc(cloud.join("; "))}</p>` : "";
-  const all = browse + html + cloudNote + nudge;
+  // The hosts the provisioners built, with their spend and Destroy…, under the list.
+  const built = phCard();
+  const all = add + html + cloudNote + (built ? `<div class="pr-built">${built}</div>` : "") + nudge;
   if ($("pr-items")._html !== all) { $("pr-items")._html = all; patchHTML($("pr-items"), all); }
   runTick();
 }
@@ -10419,12 +10424,11 @@ function renderPeersList() {
 // The Hosts | Releases tabs. The Releases tab carries an orange dot while a
 // release needs the user.
 function renderPeerTabs() {
-  const r = prs.route, tab = r.tab || "hosts", rel = tab === "releases", prz = tab === "prices";
+  const r = prs.route, tab = r.tab || "hosts", rel = tab === "releases", add = tab === "add";
   $("peers").classList.toggle("tab-rel", rel);
-  // The Prices tab exists only where a provisioner is set up (or while it is open).
-  $("pr-tab-prices").hidden = !(pz.nodes && pz.nodes.enabled) && !prz;
   for (const b of document.querySelectorAll("#pr-tabs [data-tab]")) {
-    const on = b.dataset.tab === tab;
+    const on = b.dataset.tab === (add ? "hosts" : tab); // Add host is a view of the Hosts tab
+
     b.setAttribute("aria-selected", String(on));
     b.tabIndex = on ? 0 : -1;
   }
@@ -10435,8 +10439,8 @@ function renderPeerTabs() {
   dot.setAttribute("aria-label", need ? "a release needs you: " + (rls.data.needs_text || "") : "");
   $("pr-tab-rel").title = need ? (rls.data.needs_text || "") : "";
   $("pr-releases").hidden = !rel;
-  $("pr-prices").hidden = !prz;
-  document.querySelector("#peers .pr-panes").hidden = rel || prz;
+  $("pr-add").hidden = !add;
+  document.querySelector("#peers .pr-panes").hidden = rel || add;
 }
 
 function fmtWhen(t) { const at = Date.parse(t); return Number.isNaN(at) ? "" : fmtAgo(at) + " ago"; }
@@ -10734,12 +10738,13 @@ function renderPeers() {
   if (!prs.route) return;
   renderPeerTabs();
   if (prs.route.tab === "releases") { renderReleases(); return; }
-  if (prs.route.tab === "prices") { renderPrices(); return; }
+  if (prs.route.tab === "add") { renderAddHost(); return; }
   renderPeersList();
   renderPeerView();
 }
 
 function syncPeers() {
+  if (location.hash === OLD_PRICES_HASH) history.replaceState(null, "", location.pathname + location.search + "#/peers"); // the Prices tab is gone
   const r = parsePeersRoute();
   const el = $("peers");
   const was = !el.hidden;
@@ -10748,7 +10753,7 @@ function syncPeers() {
   if (!r) return;
   if (!was) {
     prs.cfg = {}; prs.cats = {}; prs.draft = null; $("pr-view").dataset.name = ""; $("pr-view")._html = "";
-    rls.confirm = null; $("pr-releases")._html = ""; $("pr-prices")._html = "";
+    rls.confirm = null; $("pr-releases")._html = ""; $("pr-add")._html = "";
     peersLoadAll(); // later reads: changed{releases}, the hosts on the agents stream, and the safety poll
   }
   renderPeers();
@@ -10798,7 +10803,7 @@ function initPeers() {
     location.hash = tabHash(next.dataset.tab);
     next.focus();
   });
-  initPrices();
+  initSizePicker();
   initAddHost();
   initProvHosts();
   $("pr-releases").addEventListener("click", (ev) => {
@@ -10867,18 +10872,18 @@ function refreshDirty() {
 }
 
 
-/* ---------- Prices: what a provisioner can build, and what it costs (read-only) ---------- */
+/* ---------- Provisioners: who can build a host, and the sizes the Add host wizard offers ---------- */
 //
-// Peers → Prices. The hub asks a provisioner (a peer that holds cloud
-// credentials; -provision-host sets the default) for two things and shows them:
-// which credentials it has (present or missing, never a value) and its price
-// list. Nothing here creates anything. The hub caches both for five minutes;
-// Recheck and Refresh ask again now.
+// The hub asks a provisioner (a peer that holds cloud credentials;
+// -provision-host sets the default) for two things: which credentials it has
+// (present or missing, never a value) and its price list, which the wizard's
+// size step reads. The hub caches both for five minutes; Recheck and Refresh
+// ask again now. The price a spot launch pays is read live at the review step
+// (the plan's spot_now), not from this list.
 const pz = {
   nodes: null, nodesErr: "", loadingNodes: false,
   via: "", region: "", kind: "aws", small: false, sort: "price",
   cat: null, catErr: "", catKey: "", loading: false, loadingKey: "", seq: 0,
-  open: "", score: {}, scoring: "",
 };
 const PZ_CREDS = [
   ["aws", "AWS", "aws login"], ["gcp", "Google Cloud", "gcloud auth login"], ["tailnet", "Tailscale OAuth client", ""],
@@ -10911,7 +10916,6 @@ async function loadProvNodes(force) {
     pz.nodesErr = e.message || "failed";
     if (e.code === "csrf") { pz.nodes = null; }
   } finally { pz.loadingNodes = false; }
-  if (prs.route && prs.route.tab === "prices") loadProvCatalog(false);
   if (pz.nodes && pz.nodes.enabled) { azResume(); if (!ph.data) loadProvHosts(false); }
   renderPeers();
 }
@@ -10948,17 +10952,6 @@ async function loadProvCatalog(force) {
   renderPeers();
 }
 
-async function pzCheckCapacity(type) {
-  pz.scoring = type;
-  renderPeers();
-  try {
-    const d = await api(pzCatPath({ score: type }), { timeout: 340000 });
-    pz.score[pz.via + "|" + pz.region + "|" + type] = (d.catalog && d.catalog.placement) || { scores: [] };
-  } catch (e) { pz.score[pz.via + "|" + pz.region + "|" + type] = { error: e.message || "failed" }; }
-  pz.scoring = "";
-  renderPeers();
-}
-
 function pzMoney(p) { return p == null ? "–" : "$" + (p >= 0.1 ? p.toFixed(3) : p.toFixed(4)); }
 function pzAge(iso) { const t = Date.parse(iso); return Number.isNaN(t) ? "" : fmtAgo(t) + " ago"; }
 
@@ -10983,73 +10976,38 @@ function pzSortRows(rows) {
   return [...rows].sort((a, b) => (b.selectable - a.selectable) || by(a, b) || a.type.localeCompare(b.type));
 }
 
-function pzRow(r, n, pick) {
-  const open = !pick && pz.open === r.type;
+function pzRow(r) {
   const spec = `<span class="pz-cell"><span class="pz-lb">vCPU</span>${r.vcpu}</span><span class="pz-cell"><span class="pz-lb">Memory</span>${r.memory_gib} GiB</span><span class="pz-cell"><span class="pz-lb">Arch</span>${esc(r.arch || "?")}</span>`;
   const prices = `<span class="pz-cell"><span class="pz-lb">Spot from</span>${pzMoney(r.spot_min_usd_hour)}</span><span class="pz-cell"><span class="pz-lb">On-demand</span>${pzMoney(r.on_demand_usd_hour)}</span><span class="pz-cell"><span class="pz-lb">Stops</span>${esc(r.interruption || "–")}</span><span class="pz-cell"><span class="pz-lb">≈ per hour</span><b>${pzMoney(r.estimate_spot_usd_hour)}</b></span>`;
   const tags = r.gpus ? `<span class="pz-tag">${r.gpus} GPU</span>` : "";
-  const zones = Object.entries(r.spot_usd_hour || {}).sort().map(([z, p]) => `<span class="pz-zone">${esc(z)} ${pzMoney(p)}</span>`).join("");
-  const sc = pz.score[pz.via + "|" + pz.region + "|" + r.type];
-  const scoreHtml = sc ? (sc.error ? `<span class="pz-note warn">${esc(sc.error)}</span>`
-    : (sc.scores || []).length ? `<div class="pz-zones" aria-label="Capacity score by zone, 1 to 10">${sc.scores.map((z) => `<span class="pz-zone">${esc(z.zone_id)} · ${z.score}/10</span>`).join("")}</div>` : '<span class="pz-note">No capacity score came back.</span>') : "";
-  const detail = open ? `<div class="pz-detail">
-      ${pz.kind === "gcp" ? `<div class="pz-note">Prices for Google Cloud are estimates from a built-in list, not live: a Spot VM is priced at about 40% of on-demand and Google changes it without notice. Google reports no capacity score.</div>` : `<div><div class="pz-note">Spot price per zone (the market price, up to on-demand; not a bid)</div><div class="pz-zones">${zones || '<span class="pz-note">No per-zone prices: they need an AWS login on ${esc(n.name)}. The region-wide spot price is in the row.</span>'}</div></div>
-      <div><button type="button" class="btn" data-pz-score="${escAttr(r.type)}"${pz.scoring ? " disabled" : ""}>${pz.scoring === r.type ? "Checking…" : "Check capacity"}</button>
-      <span class="pz-note"> AWS's score for getting one ${esc(r.type)}, by zone id (10 is best).</span></div>${scoreHtml}`}
-      ${r.note ? `<div class="pz-note warn">${esc(r.note)}</div>` : ""}</div>` : "";
-  if (pick) return `<div class="pz-item${r.selectable ? "" : " off"}"><button type="button" class="pz-row" data-az-pick="${escAttr(r.type)}" aria-pressed="${az.type === r.type}"${r.selectable ? "" : " disabled"}>
-    <span class="pz-type">${esc(r.type)}${tags}</span>${spec}${prices}</button></div>`;
-  return `<div class="pz-item${r.selectable ? "" : " off"}"><button type="button" class="pz-row" data-pz-type="${escAttr(r.type)}" aria-expanded="${open}">
-    <span class="pz-type">${esc(r.type)}${tags}</span>${spec}${prices}</button>${detail}</div>`;
+  return `<div class="pz-item${r.selectable ? "" : " off"}"><button type="button" class="pz-row" data-az-pick="${escAttr(r.type)}" aria-pressed="${az.type === r.type}"${r.selectable ? "" : " disabled"}>
+    <span class="pz-type">${esc(r.type)}${tags}</span>${spec}${prices}</button>${r.note && az.type === r.type ? `<p class="pz-note warn az-rownote">${esc(r.note)}</p>` : ""}</div>`;
 }
 
-function renderPrices() {
-  const el = $("pr-prices");
+// The Add host view (#/peers/~add): the wizard, opened from the hosts list.
+function renderAddHost() {
+  const el = $("pr-add");
   let html;
-  if (az.open && pz.nodes && pz.nodes.enabled) {
+  if (ledger.on !== true || !multiHost()) html = '<div class="pr-empty">Hosts are added on a hub with peers.</div>';
+  else if (!pz.nodes) html = `<div class="pr-empty">${pz.nodesErr ? "Could not load: " + esc(pz.nodesErr) : "Loading…"}</div>`;
+  else if (!pz.nodes.enabled) html = `<div class="pz-wrap"><div class="pz-card"><h3>No provisioner</h3><p class="pz-note">No peer here can add a host yet. Start a peer that holds the cloud login with <code>-provision-config</code> (the worker tool's config), and set <code>COMEBYE_PROVISION_HOST</code> on the hub to make it the default.</p></div></div>`;
+  else if (!az.open) { azStart(""); return; } // opening the view starts the wizard (azStart draws it)
+  else {
     html = azBody();
     if (az.step === 2 && !pz.cat && !pz.loading && !pz.catErr && pz.via && pz.region) setTimeout(() => loadProvCatalog(false), 0);
-  } else if (ledger.on !== true || !multiHost()) html = '<div class="pr-empty">Prices are browsed on a hub with peers.</div>';
-  else if (!pz.nodes) html = `<div class="pr-empty">${pz.nodesErr ? "Could not load: " + esc(pz.nodesErr) : "Loading…"}</div>`;
-  else if (!pz.nodes.enabled) html = `<div class="pz-wrap"><div class="pz-card"><h3>No provisioner</h3><p class="pz-note">No peer here can browse prices yet. Start a peer that holds the cloud login with <code>-provision-config</code> (the worker tool's config), and set <code>COMEBYE_PROVISION_HOST</code> on the hub to make it the default.</p></div></div>`;
-  else {
-    html = pzBody();
-    // Opening the tab, or choosing another node or region, fetches the list.
-    if (!pz.cat && !pz.loading && !pz.catErr && pz.via && pz.region) setTimeout(() => loadProvCatalog(false), 0);
   }
   if (el._html !== html) {
-    const keep = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id || document.activeElement.dataset.pzType || document.activeElement.dataset.pzScore : "";
+    const keep = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id || document.activeElement.dataset.azPick : "";
     const top = el.scrollTop;
     el._html = html; el.innerHTML = html; el.scrollTop = top;
     if (keep) {
-      const f = el.querySelector("#" + CSS.escape(keep)) || el.querySelector(`[data-pz-type="${CSS.escape(keep)}"]`) || el.querySelector(`[data-pz-score="${CSS.escape(keep)}"]`);
+      const f = el.querySelector("#" + CSS.escape(keep)) || el.querySelector(`[data-az-pick="${CSS.escape(keep)}"]`);
       if (f) f.focus({ preventScroll: true });
     }
   }
 }
 
-function pzBody() {
-  const nodes = pz.nodes.nodes || [], n = pzNode(pz.via) || nodes[0];
-  const pf = n && n.preflight;
-  const regions = (pf && pf.regions && pf.regions.length ? pf.regions : [pz.region]).filter(Boolean);
-  if (pz.region && !regions.includes(pz.region)) regions.unshift(pz.region);
-  const sel = `<div class="pz-card"><h3>Provisioner</h3><div class="pz-bar">
-    <div class="pz-field"><label for="pz-via">Node</label><select id="pz-via">${nodes.map((x) => `<option value="${escAttr(x.name)}"${x.name === pz.via ? " selected" : ""}>${esc(x.name)}${x.default ? " (default)" : ""}${x.state === "ok" ? "" : " · " + esc(x.state)}</option>`).join("")}</select></div>
-    <div class="pz-field"><label for="pz-region">Region</label><select id="pz-region">${regions.map((r) => `<option value="${escAttr(r)}"${r === pz.region ? " selected" : ""}>${esc(r)}${pf && r === pf.region ? " (this node's own)" : ""}</option>`).join("")}</select></div>
-    <button type="button" class="btn" id="pz-recheck"${pz.loadingNodes ? " disabled" : ""}>${pz.loadingNodes ? "Checking…" : "Recheck"}</button>
-    <button type="button" class="btn primary" id="az-add"${n && n.state === "ok" ? "" : " disabled"}>Add host…</button></div>
-    ${n ? pzCredRows(n) : ""}
-    <p class="pz-note">Credentials stay on ${esc(n ? n.name : "the node")}: this page shows only whether each is present. Browsing prices creates nothing.${pf && pf.dry_run ? " This provisioner is in dry-run mode: Add host plans and walks through the stages but creates nothing." : ""}</p></div>`;
-  let list = "";
-  if (!n) list = "";
-  else if (pz.loading && !pz.cat) list = '<div class="pz-card"><p class="pz-note">Fetching prices from ' + esc(n.name) + '… the first fetch for a region takes about ten seconds.</p></div>';
-  else if (pz.catErr === "creds_expired" && !pz.cat) list = `<div class="pz-card pz-warn"><h3>Prices unavailable</h3><p class="pz-note warn">${esc(n.name)}'s AWS login expired. On ${esc(n.name)}, run <code>aws login</code>, then Recheck.</p></div>`;
-  else if (pz.catErr && !pz.cat) list = `<div class="pz-card pz-warn"><h3>Prices unavailable</h3><p class="pz-note warn">${esc(pz.catErr)}</p><div class="pz-bar"><button type="button" class="btn" id="pz-refresh">Try again</button></div></div>`;
-  else if (pz.cat) list = pzCatalog(n);
-  return `<div class="pz-wrap">${phCard()}${sel}${list}</div>`;
-}
-
-function pzCatalog(n, pick) {
+function pzCatalog(n) {
   const d = pz.cat, c = d.catalog;
   const stale = d.stale || c.degraded;
   const expired = (d.stale || "").startsWith("creds_expired") || c.degraded === "creds_expired";
@@ -11063,25 +11021,24 @@ function pzCatalog(n, pick) {
     return `<li><b>${SRC[k]}</b>: ${esc(x.source || "")}${gone ? " · unavailable" + esc(why) : " · " + esc(pzAge(x.fetched_at))}</li>`;
   }).join("");
   const est = c.estimate || {};
-  return `${banner}<div class="pz-card"><h3>${pick ? "Choose a size" : "Instance types"} · ${esc(c.region)}</h3>
+  return `${banner}<div class="pz-card"><h3>Choose a size · ${esc(c.region)}</h3>
     <div class="pz-bar">
       <div class="pz-field"><label for="pz-sort">Sort by</label><select id="pz-sort">${[["price", "Cheapest (spot, estimated)"], ["ondemand", "Lowest on-demand"], ["vcpu", "Most vCPU"], ["memory", "Most memory"], ["stops", "Fewest interruptions"]].map(([v, l]) => `<option value="${v}"${pz.sort === v ? " selected" : ""}>${l}</option>`).join("")}</select></div>
       <label class="pz-check"><input type="checkbox" id="pz-small"${pz.small ? " checked" : ""}>Show small sizes${d.hidden_small ? ` (${d.hidden_small} hidden)` : ""}</label>
       <button type="button" class="btn" id="pz-refresh"${pz.loading ? " disabled" : ""}>${pz.loading ? "Refreshing…" : "Refresh prices"}</button></div>
     <p class="pz-note">Hidden by default: under ${d.min_vcpu} vCPU or ${d.min_memory_gib} GiB, too small for an agent host. ≈ per hour is the lowest spot price plus ${pzMoney(est.ipv4_usd_hour)} for the public IPv4 and ${est.disk_gb || 0} GB of disk. ${pz.kind === "gcp" ? "Google Cloud prices are estimates from a built-in list, not live: a Spot VM is priced at about 40% of on-demand, and Google changes that without notice. Sessions do not survive a stop." : "Spot is the market price and sessions do not survive a stop. Arm (Graviton) types boot the arm64 Debian image."}</p>
     <div class="pz-head" aria-hidden="true"><span>Type</span><span>vCPU</span><span>Memory</span><span>Arch</span><span>Spot from</span><span>On-demand</span><span>Stops</span><span>≈ per hour</span></div>
-    <div class="pz-list">${rows.map((r) => pzRow(r, n, pick)).join("") || '<p class="pz-note">No sizes match.</p>'}</div>
+    <div class="pz-list">${rows.map((r) => pzRow(r)).join("") || '<p class="pz-note">No sizes match.</p>'}</div>
     <details class="pz-src"><summary>Where each column comes from (through ${esc(n.name)}, ${esc(pzAge(d.fetched_at))})</summary><ul class="pz-note">${srcLine}</ul>
-    <p class="pz-note">Specs, on-demand prices and the interruption band need no AWS login: they are AWS's public data. The region-wide spot price is from the feed behind AWS's spot-pricing page, which AWS does not document. Per-zone spot prices and capacity scores come from ${esc(n.name)}'s AWS login when it has one.</p></details></div>`;
+    <p class="pz-note">Specs, on-demand prices and the interruption band need no AWS login: they are AWS's public data. The region-wide spot price is from the feed behind AWS's spot-pricing page, which AWS does not document. Per-zone spot prices come from ${esc(n.name)}'s AWS login when it has one, and the review step reads the spot price again, live, for the size and zone chosen.</p></details></div>`;
 }
 
-function initPrices() {
-  const el = $("pr-prices");
+// The wizard's node and size steps: Recheck, the sort, small sizes and Refresh prices.
+function initSizePicker() {
+  const el = $("pr-add");
   el.addEventListener("change", (ev) => {
     const t = ev.target;
-    if (t.id === "pz-via") { pz.via = t.value; const n = pzNode(pz.via); pz.region = (n && n.preflight && n.preflight.region) || pz.region; pz.cat = null; pz.catKey = ""; pz.open = ""; loadProvCatalog(false); }
-    else if (t.id === "pz-region") { pz.region = t.value; pz.cat = null; pz.catKey = ""; pz.open = ""; loadProvCatalog(false); }
-    else if (t.id === "pz-sort") pz.sort = t.value;
+    if (t.id === "pz-sort") pz.sort = t.value;
     else if (t.id === "pz-small") { pz.small = t.checked; loadProvCatalog(false); }
     else return;
     renderPeers();
@@ -11091,8 +11048,6 @@ function initPrices() {
     if (!b || b.disabled) return;
     if (b.id === "pz-recheck") loadProvNodes(true);
     else if (b.id === "pz-refresh") loadProvCatalog(true);
-    else if (b.dataset.pzType) { pz.open = pz.open === b.dataset.pzType ? "" : b.dataset.pzType; renderPeers(); }
-    else if (b.dataset.pzScore) pzCheckCapacity(b.dataset.pzScore);
   });
 }
 
@@ -11209,11 +11164,9 @@ function phCard() {
   const t = d.total || {};
   const old = (d.nodes || []).filter((n) => n.error);
   const age = Math.max(0, ...(d.nodes || []).map((n) => n.age_s || 0));
-  const stale = (d.nodes || []).filter((n) => n.stale).map((n) => `${esc(n.name)}: ${esc(n.stale)}`);
   return `<div class="pz-card" id="ph-card"><h3>Hosts built here</h3>
     <div class="ph-total" role="status"><b>≈ ${phMoney(t.usd)}</b> spent so far across ${hosts.length} host${hosts.length === 1 ? "" : "s"}${t.usd_hour ? ` · running now ≈ ${phMoney(t.usd_hour)}/h` : ""}</div>
     ${old.map((n) => `<p class="pz-note warn">${esc(n.name)}: ${esc(n.error)}. These figures are ${age >= 90 ? Math.round(age / 60) + " minutes" : "a moment"} old.</p>`).join("")}
-    ${stale.length ? `<p class="pz-note warn">Not refreshed from the cloud: ${stale.join("; ")}</p>` : ""}
     <ul class="ph-list">${hosts.map(phRow).join("")}</ul>
     <p class="pz-note">Spend is about right, not a bill: the cloud's launch and stop times, times the price recorded when the host launched, plus the public IPv4 while it runs and the disks. Updated every few minutes${age ? " (this view is " + (age >= 90 ? Math.round(age / 60) + " min" : age + " s") + " old)" : ""}.</p>
     <div class="pz-bar"><button type="button" class="btn" id="ph-refresh"${ph.loading ? " disabled" : ""}>${ph.loading ? "Refreshing…" : "Refresh spend"}</button></div></div>`;
@@ -11252,7 +11205,7 @@ async function phPoll() {
 }
 
 function initProvHosts() {
-  const el = $("pr-prices");
+  const el = $("pr-items"); // the "Hosts built here" card sits under the hosts list
   el.addEventListener("click", (ev) => {
     const b = ev.target.closest("button");
     if (!b || b.disabled) return;
@@ -11550,6 +11503,7 @@ function azClose() {
   az.open = false; azStopPoll();
   if (pz.kind !== "aws") { pz.kind = "aws"; pz.cat = null; pz.catKey = ""; const own = pzKindRegion(azNode(), "aws"); if (own) pz.region = own; }
   try { localStorage.removeItem(AZ_JOB_KEY); } catch (e) { /* storage may be unavailable */ }
+  if (prs.route && prs.route.tab === "add") { location.hash = "#/peers"; return; } // back to the hosts it was opened from
   renderPeers();
 }
 
@@ -11617,7 +11571,7 @@ function azBody() {
     back = "← Node"; next = "Options →"; can = !!az.type;
     if (pz.loading && !pz.cat) main = `<div class="pz-card"><p class="pz-note">Fetching prices from ${esc(n ? n.name : "the node")}… the first fetch downloads AWS's public price list and can take a minute.</p></div>`;
     else if (pz.catErr && !pz.cat) main = `<div class="pz-card pz-warn"><h3>Prices unavailable</h3><p class="pz-note warn">${esc(pz.catErr === "creds_expired" ? "the price list could not be read" : pz.catErr)}</p><div class="pz-bar"><button type="button" class="btn" id="pz-refresh">Try again</button></div></div>`;
-    else if (pz.cat && n) main = pzCatalog(n, true);
+    else if (pz.cat && n) main = pzCatalog(n);
     else main = '<div class="pz-card"><p class="pz-note">Loading…</p></div>';
   } else if (az.step === 3 && azSandbox()) {
     back = azKube() ? "← KubeVirt" : "← Sandbox"; next = "Review →";
@@ -11675,6 +11629,7 @@ function azReview() {
     const c = p.cost;
     body = `${p.dry_run ? '<div class="az-dry"><b>Dry run.</b> This runs the tool\'s plan and reports every stage as planned. Nothing is created.</div>' : ""}
       ${c && c.mode === "sandbox" ? `<div class="az-big"><b>no per-hour price</b><span class="pz-note"> ${esc(c.basis || "")}</span></div>` : c ? `<div class="az-big"><b>≈ ${pzMoney(c.usd_hour)}/h · $${Number(c.usd_day).toFixed(2)}/day</b><span class="pz-note"> ${esc(c.basis || "")}${c.mode === "spot" && c.on_demand_usd_hour ? ` · on-demand would be ${pzMoney(c.on_demand_usd_hour)}/h` : ""}</span></div>` : '<p class="pz-note warn">The provisioner could not price this size.</p>'}
+      ${p.spot_now ? azSpotNow(p.spot_now, false) : ""}
       ${(p.warnings || []).map((w) => `<p class="pz-note warn">${esc(w)}</p>`).join("")}
       ${p.refused ? `<p class="pz-note warn" role="alert"><b>Refused:</b> ${esc(p.refused)}</p>` : ""}
       ${!p.ready ? `<p class="pz-note warn" role="alert">${esc(pz.via)} cannot build now: ${esc((p.missing || []).join(", "))}. Fix it on ${esc(pz.via)} and Recheck.</p>` : ""}
@@ -11682,6 +11637,18 @@ function azReview() {
       <label class="pz-check az-ack"><input type="checkbox" id="az-ack"${az.ack ? " checked" : ""}>${p.dry_run ? "I understand this is a dry run." : azKube() ? "I understand this creates a VM on the cluster." : azSandbox() ? "I understand this creates a sandbox on the gateway." : `I understand this creates cloud resources that cost money${c ? " (up to about $" + Number(c.usd_day).toFixed(2) + " a day)" : ""}.`}</label>`;
   } else body = "";
   return `<div class="pz-card"><h3>Review</h3>${kv}${body}</div>`;
+}
+
+// The spot price an AWS spot request pays now, read live by the provisioner (the plan's or the job's spot_now): per
+// hour, next to on-demand, and a day of it. A price that could not be read says so; nothing waits on it.
+function azSpotNow(q, launched) {
+  const where = q.zone ? ` in ${esc(q.zone)}` : "";
+  const od = q.on_demand_usd_hour ? `on-demand ${pzMoney(q.on_demand_usd_hour)}/h` : "on-demand price unavailable";
+  if (q.unavailable || !q.spot_usd_hour) {
+    return `<div class="az-spotnow warn" role="status"><b>Spot price now${where}: price unavailable</b><span class="pz-note">${esc(q.unavailable || "")}${q.on_demand_usd_hour ? " · " + od : ""}. ${launched ? "The launch went ahead at the market price." : "It does not hold the create up; the budget cap still applies."}</span></div>`;
+  }
+  const less = q.on_demand_usd_hour > q.spot_usd_hour ? `, ${Math.round(100 * (1 - q.spot_usd_hour / q.on_demand_usd_hour))}% less` : "";
+  return `<div class="az-spotnow" role="status"><b>${launched ? "Launched at" : "Spot price now"}: ${pzMoney(q.spot_usd_hour)}/h${where}</b><span class="pz-note">${od}${less} · about $${Number(q.spot_usd_day || q.spot_usd_hour * 24).toFixed(2)}/day for the instance. ${launched ? "" : "Read from AWS just now; the spot price moves, up to on-demand."}</span></div>`;
 }
 
 async function azPlan() {
@@ -11792,7 +11759,7 @@ function azProgress() {
   }
   const off = j.offline ? `<p class="pz-note warn">${esc(j.offline)}</p>` : "";
   const done = !running;
-  return `<div class="pz-card"><h3>${esc(j.name)} · ${esc(j.via)}${j.attempt > 1 ? " · attempt " + j.attempt : ""}</h3>${head}${off}<ol class="az-stages">${rows}</ol>${acts}
+  return `<div class="pz-card"><h3>${esc(j.name)} · ${esc(j.via)}${j.attempt > 1 ? " · attempt " + j.attempt : ""}</h3>${head}${off}${j.spot_now ? azSpotNow(j.spot_now, !j.dry_run) : ""}<ol class="az-stages">${rows}</ol>${acts}
     <details class="pz-src"${log && !done ? " open" : ""}><summary>The provisioner's log</summary><pre class="az-plan">${log || "(nothing yet)"}</pre></details>
     ${done ? '<div class="pz-bar"><button type="button" class="btn" id="az-done">Close</button></div>' : ""}</div>`;
 }
@@ -11831,12 +11798,11 @@ function azResume() {
 }
 
 function initAddHost() {
-  const el = $("pr-prices");
+  const el = $("pr-add");
   el.addEventListener("click", (ev) => {
     const b = ev.target.closest("button");
     if (!b || b.disabled) return;
-    if (b.id === "az-add") azStart("");
-    else if (b.id === "az-cancel" || b.id === "az-done") azClose();
+    if (b.id === "az-cancel" || b.id === "az-done") azClose();
     else if (b.id === "az-back") {
       az.step = Math.max(1, az.step - 1); az.err = ""; renderPeers();
     } else if (b.id === "az-next") {

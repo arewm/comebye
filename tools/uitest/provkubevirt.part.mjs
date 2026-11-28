@@ -93,14 +93,14 @@ try {
     page.on("pageerror", (e) => log.push(`pageerror: ${e.message}`));
     const shot = (n) => page.screenshot({ path: `${out}/provkubevirt-${tag}-${n}.png` }).catch(() => {});
     const noHScroll = async () => {
-      const w = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, document.querySelector("#pr-prices").scrollWidth, document.querySelector("#pr-prices").clientWidth]);
+      const w = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, (document.querySelector("#pr-add:not([hidden])") || document.querySelector(".pr-list")).scrollWidth, (document.querySelector("#pr-add:not([hidden])") || document.querySelector(".pr-list")).clientWidth]);
       if (w[0] > w[1] || w[2] > w[3]) throw new Error("horizontal overflow " + w.join("/"));
     };
 
     await check(`${tag}: Add host offers a KubeVirt VM when a KubeVirt provisioner answers, and AWS is not offered`, async () => {
-      await page.goto(base + "/#/peers/~prices", { waitUntil: "load" });
-      await page.waitForSelector("#az-add", { timeout: 30000 });
-      await page.locator("#az-add").click();
+      await page.goto(base + "/#/peers", { waitUntil: "load" });
+      await page.waitForSelector("#pr-add-host", { timeout: 30000 });
+      await page.locator("#pr-add-host").click();
       await page.waitForSelector('input[name="az-kind"]');
       const kinds = await page.locator(".az-kinds").innerText();
       if (!/KubeVirt VM/.test(kinds)) throw new Error("kinds: " + kinds);
@@ -114,7 +114,7 @@ try {
     await check(`${tag}: the KubeVirt step shows what it is made from, no size picker, no price`, async () => {
       await page.locator("#az-next").click();
       await page.waitForFunction(() => /KubeVirt/.test(document.querySelector(".az-steps li.on")?.innerText || ""), null, { timeout: 5000 });
-      const card = await page.locator("#pr-prices").innerText();
+      const card = await page.locator("#peers").innerText();
       for (const want of ["in-cluster credentials", "comebye-workers", "no price", "data disk is kept"]) if (!card.includes(want)) throw new Error(`the card lacks ${want}: ${card.slice(0, 400)}`);
       if (/Pricing|vCPU|OpenShell/.test(await page.locator(".az-wrap").innerText())) throw new Error("a size picker or sandbox text is shown");
       if (!/no per-hour price/.test(await page.locator("#az-cost").innerText())) throw new Error("footer: " + await page.locator("#az-cost").innerText());
@@ -131,7 +131,7 @@ try {
     await check(`${tag}: review, acknowledge and create run the tool with three fields and no cost`, async () => {
       await page.locator("#az-next").click();
       await page.waitForSelector("#az-ack", { timeout: 30000 });
-      const rv = await page.locator("#pr-prices").innerText();
+      const rv = await page.locator("#peers").innerText();
       if (!/no per-hour price/.test(rv) || !/no budget cap/.test(rv) || !/comebye-workers|cluster/.test(rv)) throw new Error("review: " + rv.slice(0, 400));
       if (/Dry run/.test(rv)) throw new Error("the create path is on but the review says dry run");
       await shot("review");
@@ -139,7 +139,7 @@ try {
       await page.locator("#az-ack").check();
       setStatus([name]);
       await page.locator("#az-next").click();
-      await page.waitForFunction((n) => new RegExp(n + " is built").test(document.querySelector("#pr-prices").innerText), name, { timeout: 30000 });
+      await page.waitForFunction((n) => new RegExp(n + " is built").test(document.querySelector("#peers").innerText), name, { timeout: 30000 });
       const spec = fs.readFileSync(path.join(wdir, "spec.in"), "utf8");
       if (spec !== `{"destroy_after_hours":72,"idle_minutes":120,"kind":"kubevirt","name":"${name}"}`) throw new Error("the tool read " + spec);
       if (!/create --events --spec -/.test(argv())) throw new Error("no real create: " + argv());
@@ -167,7 +167,7 @@ try {
       let a;
       for (let i = 0; i < 300 && !(a = argv().trim().split("\n").filter((l) => l.includes(" destroy ")).pop())?.includes(` destroy ${name} `); i++) await new Promise((r) => setTimeout(r, 100));
       if (!new RegExp(`destroy ${name} --yes --events$`).test(a || "")) throw new Error("argv: " + a);
-      await page.waitForFunction((n) => [...document.querySelectorAll("#pr-prices .az-dry")].some((e) => e.innerText.includes(n + " is destroyed.")), name, { timeout: 30000 });
+      await page.waitForFunction((n) => [...document.querySelectorAll("#peers .az-dry")].some((e) => e.innerText.includes(n + " is destroyed.")), name, { timeout: 30000 });
       await shot("destroyed");
       await page.locator("#ph-close").click();
       await page.waitForFunction(() => /data disk was kept/.test(document.querySelector("#ph-card")?.innerText || ""), null, { timeout: 20000 });

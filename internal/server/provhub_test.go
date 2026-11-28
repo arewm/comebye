@@ -177,7 +177,7 @@ func TestHubFailureOffersAlternativesRetryAndChange(t *testing.T) {
 	s, _, wk, hdr := hubSetup(t)
 	wk.set(t, "create.exit", "1")
 	wk.set(t, "create.events", `{"v":1,"seq":1,"stage":"instance","step":"4/9","state":"failed","class":"spot_capacity","zone":"us-east-1b","msg":"no capacity in us-east-1b"}`+"\n")
-	// the hub has the catalog of the region cached from the price browser
+	// the hub has the catalog of the region cached from the wizard's size step
 	var cat struct{}
 	getJSON(t, s, "/api/provision/catalog?kind=aws&region=us-east-1&via=prov", userHdr, &cat)
 	body := `{"spec":` + okSpec + `,"region":"us-east-1","key":"hub-key-fail1"}`

@@ -127,13 +127,13 @@ try {
     page.on("pageerror", (e) => log.push(`pageerror: ${e.message}`));
     const shot = (n) => page.screenshot({ path: `${out}/provhosts-${tag}-${n}.png` }).catch(() => {});
     const noHScroll = async () => {
-      const w = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, document.querySelector("#pr-prices").scrollWidth, document.querySelector("#pr-prices").clientWidth]);
+      const w = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, (document.querySelector("#pr-add:not([hidden])") || document.querySelector(".pr-list")).scrollWidth, (document.querySelector("#pr-add:not([hidden])") || document.querySelector(".pr-list")).clientWidth]);
       if (w[0] > w[1] || w[2] > w[3]) throw new Error("horizontal overflow " + w.join("/"));
     };
-    const text = () => page.locator("#pr-prices").innerText();
+    const text = () => page.locator("#peers").innerText();
 
-    await check(`${tag}: Prices shows the host with its state, spend so far, and the total`, async () => {
-      await page.goto(base + "/#/peers/~prices", { waitUntil: "load" });
+    await check(`${tag}: Hosts lists the hosts built here under the hosts, with state, spend so far, and the total`, async () => {
+      await page.goto(base + "/#/peers", { waitUntil: "load" });
       await page.waitForSelector("#ph-card .ph-row", { timeout: 20000 });
       const t = await page.locator("#ph-card").innerText();
       for (const want of ["plain", "running", "so far", "spent so far across 1 host", "t3.large", "spot", "cap $10.00", "% used"]) if (!t.includes(want)) throw new Error(`lacks ${want}: ${t}`);
@@ -148,7 +148,7 @@ try {
       const t = await page.locator('.pr-card[data-name="plain"] .pr-spend').innerText();
       if (!/built from the app · ≈ \$[\d.]+ so far/.test(t)) throw new Error(t);
       await shot("peer-card");
-      await page.goto(base + "/#/peers/~prices", { waitUntil: "load" });
+      await page.goto(base + "/#/peers", { waitUntil: "load" });
       await page.waitForSelector("#ph-card .ph-row");
     });
 
@@ -172,7 +172,7 @@ try {
       fs.writeFileSync(path.join(wdir, "destroy.fail"), "");
       await page.fill("#ph-confirm", "plain");
       await page.locator("#ph-go").click();
-      await page.waitForFunction(() => /Not destroyed/.test(document.querySelector("#pr-prices").innerText), null, { timeout: 30000 });
+      await page.waitForFunction(() => /Not destroyed/.test(document.querySelector("#peers").innerText), null, { timeout: 30000 });
       const t = await text();
       if (!/bucket did not answer/.test(t)) throw new Error("no reason: " + t.slice(0, 400));
       await shot("destroy-failed");
@@ -187,7 +187,7 @@ try {
       await page.locator('[data-ph-destroy="plain"]').click();
       await page.fill("#ph-confirm", "plain");
       await page.locator("#ph-go").click();
-      await page.waitForFunction(() => /is destroyed/.test(document.querySelector("#pr-prices").innerText), null, { timeout: 30000 });
+      await page.waitForFunction(() => /is destroyed/.test(document.querySelector("#peers").innerText), null, { timeout: 30000 });
       const a = argv().trim().split("\n").filter((l) => l.includes(" destroy ")).pop();
       if (!/destroy plain --yes --events$/.test(a)) throw new Error("argv: " + a);
       await shot("destroy-done");
@@ -206,9 +206,9 @@ try {
 
     await check(`${tag}: the wizard offers an OpenShell sandbox, shows what it is made from, and builds it with no price`, async () => {
       fs.writeFileSync(path.join(wdir, "status.json"), status({}, [sbx]));
-      await page.goto(base + "/#/peers/~prices", { waitUntil: "load" });
-      await page.waitForSelector("#az-add");
-      await page.locator("#az-add").click();
+      await page.goto(base + "/#/peers", { waitUntil: "load" });
+      await page.waitForSelector("#pr-add-host");
+      await page.locator("#pr-add-host").click();
       await page.waitForSelector('input[name="az-kind"]');
       const kinds = await page.locator(".az-kinds").innerText();
       if (!/AWS/.test(kinds) || !/OpenShell sandbox/.test(kinds)) throw new Error("kinds: " + kinds);
@@ -216,7 +216,7 @@ try {
       await shot("sandbox-kind");
       await page.locator("#az-next").click();
       await page.waitForFunction(() => /Sandbox/.test(document.querySelector(".az-steps li.on")?.innerText || ""), null, { timeout: 5000 });
-      const card = await page.locator("#pr-prices").innerText();
+      const card = await page.locator("#peers").innerText();
       for (const want of ["homelab", "openshell-sandboxes", "registry.example/comebye-sandbox:{version}", "sandbox-policy.yaml", "3 sandboxes on the gateway", "no capacity or quota"]) if (!card.includes(want)) throw new Error(`the sandbox card lacks ${want}`);
       if (/Pricing|vCPU/.test(await page.locator(".az-wrap").innerText())) throw new Error("a size picker is shown for a sandbox");
       if (!/no per-hour price/.test(await page.locator("#az-cost").innerText())) throw new Error("footer: " + await page.locator("#az-cost").innerText());
@@ -228,13 +228,13 @@ try {
       await page.fill("#az-name", "box1");
       await page.locator("#az-next").click();
       await page.waitForSelector("#az-ack", { timeout: 30000 });
-      const rv = await page.locator("#pr-prices").innerText();
+      const rv = await page.locator("#peers").innerText();
       if (!/no per-hour price/.test(rv) || !/no budget cap/.test(rv)) throw new Error("review: " + rv.slice(0, 300));
       await shot("sandbox-review");
       await page.locator("#az-ack").check();
       await page.locator("#az-next").click();
-      await page.waitForFunction(() => /box1 is built/.test(document.querySelector("#pr-prices").innerText), null, { timeout: 30000 });
-      const prog = await page.locator("#pr-prices").innerText();
+      await page.waitForFunction(() => /box1 is built/.test(document.querySelector("#peers").innerText), null, { timeout: 30000 });
+      const prog = await page.locator("#peers").innerText();
       for (const want of ["Sandbox", "Settings", "Joins the hub"]) if (!prog.includes(want)) throw new Error("stages lack " + want);
       if (/Data disk|ssh reach/.test(prog)) throw new Error("VM stages shown for a sandbox");
       const spec = fs.readFileSync(path.join(wdir, "spec.in"), "utf8");
@@ -249,15 +249,15 @@ try {
     });
 
     await check(`${tag}: the wizard builds a Google Cloud Spot VM from the node's own zone, with an estimated price`, async () => {
-      await page.goto(base + "/#/peers/~prices", { waitUntil: "load" });
-      await page.waitForSelector("#az-add");
-      await page.locator("#az-add").click();
+      await page.goto(base + "/#/peers", { waitUntil: "load" });
+      await page.waitForSelector("#pr-add-host");
+      await page.locator("#pr-add-host").click();
       await page.waitForSelector('input[name="az-kind"][value="gcp"]');
       await page.locator('input[name="az-kind"][value="gcp"]').check();
-      if (!/us-central1/.test(await page.locator("#pr-prices").innerText())) throw new Error("the node's gcp region is not shown");
+      if (!/us-central1/.test(await page.locator("#peers").innerText())) throw new Error("the node's gcp region is not shown");
       await page.locator("#az-next").click();
       await page.waitForSelector('[data-az-pick="e2-standard-4"]', { timeout: 30000 });
-      if (!/gcloud compute machine-types|not live|Google/i.test(await page.locator("#pr-prices").innerText())) throw new Error("the price list does not say where its prices come from");
+      if (!/gcloud compute machine-types|not live|Google/i.test(await page.locator("#peers").innerText())) throw new Error("the price list does not say where its prices come from");
       if (!argv().includes("catalog --kind gcp --region us-central1 --json")) throw new Error("the node was not asked for its own gcp region: " + argv().split("\n").filter((l) => l.includes("catalog")).pop());
       await shot("gce-sizes");
       await noHScroll();
@@ -273,7 +273,7 @@ try {
       await shot("gce-review");
       await page.locator("#az-ack").check();
       await page.locator("#az-next").click();
-      await page.waitForFunction(() => /gbox1 is built/.test(document.querySelector("#pr-prices").innerText), null, { timeout: 30000 });
+      await page.waitForFunction(() => /gbox1 is built/.test(document.querySelector("#peers").innerText), null, { timeout: 30000 });
       const spec = JSON.parse(fs.readFileSync(path.join(wdir, "spec.in"), "utf8"));
       if (spec.kind !== "gcp" || spec.type !== "e2-standard-4" || spec.spot !== true) throw new Error("the tool read " + JSON.stringify(spec));
       await shot("gce-built");
@@ -304,11 +304,11 @@ try {
     page.on("pageerror", (e) => log.push(`pageerror: ${e.message}`));
     const shot = (n) => page.screenshot({ path: `${out}/provhosts-phone-${n}.png` }).catch(() => {});
     const noHScroll = async () => {
-      const w = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, document.querySelector("#pr-prices").scrollWidth, document.querySelector("#pr-prices").clientWidth]);
+      const w = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth, (document.querySelector("#pr-add:not([hidden])") || document.querySelector(".pr-list")).scrollWidth, (document.querySelector("#pr-add:not([hidden])") || document.querySelector(".pr-list")).clientWidth]);
       if (w[0] > w[1] || w[2] > w[3]) throw new Error("horizontal overflow " + w.join("/"));
     };
     await check("phone: the list of live and destroyed hosts fits at 390 and Destroy… is a 44px target", async () => {
-      await page.goto(base + "/#/peers/~prices", { waitUntil: "load" });
+      await page.goto(base + "/#/peers", { waitUntil: "load" });
       await page.waitForSelector("#ph-card .ph-row", { timeout: 20000 });
       if ((await page.locator("#ph-card .ph-row").count()) !== 4) throw new Error("rows: " + await page.locator("#ph-card .ph-row").count());
       const box = await page.locator('[data-ph-destroy="phone1"]').boundingBox();

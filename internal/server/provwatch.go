@@ -159,7 +159,7 @@ func (s *Server) provNotes(now time.Time) []provNote {
 				if h.CapStopped != "" && h.State != "destroyed" {
 					out = append(out, provNote{key: h.Name + "|cap|" + h.CapStopped, kind: "action",
 						question: fmt.Sprintf("%s was stopped at its %s budget cap", h.Name, cap),
-						ctx:      fmt.Sprintf("%s reached its cap (about $%.2f spent) and %s stopped it; its disks are kept and cost about $%.4f an hour. Start it again or destroy it from Peers → Prices. A host that is still over its cap is stopped again at the next look.", h.Name, h.Spend.USD, n, h.Spend.USDHour)})
+						ctx:      fmt.Sprintf("%s reached its cap (about $%.2f spent) and %s stopped it; its disks are kept and cost about $%.4f an hour. Start it again or destroy it from Peers → Hosts, under Hosts built here. A host that is still over its cap is stopped again at the next look.", h.Name, h.Spend.USD, n, h.Spend.USDHour)})
 				}
 				if h.State == "destroyed" && h.AutoDestroy != "" {
 					out = append(out, provNote{key: h.Name + "|autod|" + h.Destroyed, kind: "followup",
@@ -169,7 +169,7 @@ func (s *Server) provNotes(now time.Time) []provNote {
 				if h.DestroyFailed != "" && h.AutoDestroy != "" && h.State != "destroyed" {
 					out = append(out, provNote{key: h.Name + "|autof|" + h.DestroyFailAt, kind: "action",
 						question: fmt.Sprintf("The automatic destroy of %s did not finish", h.Name),
-						ctx:      fmt.Sprintf("%s tried to destroy %s (%s) and stopped: %s. Nothing was destroyed. It tries again in about 6 hours, or destroy it yourself from Peers → Prices.", n, h.Name, h.AutoDestroy, h.DestroyFailed)})
+						ctx:      fmt.Sprintf("%s tried to destroy %s (%s) and stopped: %s. Nothing was destroyed. It tries again in about 6 hours, or destroy it yourself from Peers → Hosts, under Hosts built here.", n, h.Name, h.AutoDestroy, h.DestroyFailed)})
 				}
 			}
 		}

@@ -181,7 +181,10 @@ func TestPeerProvisionOpsRunTheToolForAHubCall(t *testing.T) {
 		t.Fatalf("catalog = %d %s", rec.Code, rec.Body)
 	}
 	got := strings.Join(w.argv(), " ")
-	for _, want := range []string{"-config /etc/worker.conf -no-prompt preflight --json", "catalog --kind aws --region us-east-1 --json --score t3.large,m5.large --refresh"} {
+	if strings.Contains(got, "--score") {
+		t.Errorf("a capacity score was asked for (only the removed Prices tab had one): %s", got)
+	}
+	for _, want := range []string{"-config /etc/worker.conf -no-prompt preflight --json", "catalog --kind aws --region us-east-1 --json --refresh"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("argv lacks %q: %s", want, got)
 		}
@@ -190,7 +193,6 @@ func TestPeerProvisionOpsRunTheToolForAHubCall(t *testing.T) {
 		"kind":      "/api/provisioner/catalog?kind=azure&region=us-east-1",
 		"region":    "/api/provisioner/catalog?kind=aws&region=us-east-1%20ls",
 		"no region": "/api/provisioner/catalog?kind=aws",
-		"score":     "/api/provisioner/catalog?kind=aws&region=us-east-1&score=t3.large%20--x",
 	} {
 		if rec := do(s, "GET", path, hubCall, ""); rec.Code != 400 {
 			t.Errorf("%s = %d %s", name, rec.Code, rec.Body)
@@ -539,7 +541,6 @@ func TestHubCatalogRejectsBadRequestsBeforeAskingTheNode(t *testing.T) {
 		"bad region":   "/api/provision/catalog?kind=aws&region=us-east-1%20x",
 		"unknown node": "/api/provision/catalog?kind=aws&region=us-east-1&via=nobody",
 		"hub itself":   "/api/provision/catalog?kind=aws&region=us-east-1&via=desk",
-		"bad score":    "/api/provision/catalog?kind=aws&region=us-east-1&score=%27%3Bls",
 	} {
 		if rec := do(s, "GET", path, userHdr, ""); rec.Code < 400 || rec.Code >= 500 {
 			t.Errorf("%s = %d %s", name, rec.Code, rec.Body)

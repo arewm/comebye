@@ -319,7 +319,7 @@ if want signin; then FAKE_SOCK="$tmp/h.sock" COMEBYE_BIN="$tmp/comebye" node sig
 if want rolloutlive; then FAKE_SOCK="$tmp/h.sock" COMEBYE_BIN="$tmp/comebye" node rolloutlive.mjs "$out" || rc=1 ; fi
 if want changed; then FAKE_SOCK="$tmp/h.sock" COMEBYE_BIN="$tmp/comebye" node changed.mjs "$out" || rc=1 ; fi
 # Adding hosts and waking stopped workers, one journey (#139 slice 6), each part with its own hub, peers and a stand-in
-# for the worker tool: a default provisioner and the price browser (provision); hosts built from the app, their spend
+# for the worker tool: a default provisioner and the Add host wizard with its live spot price (provision); hosts built from the app, their spend
 # and Destroy… (provhosts); the same for a KubeVirt worker (provkubevirt); Start on a stopped worker with the tool's
 # progress (wake); one provisioner with two worker configs (multiconfig); the Start banner and a send that starts the
 # host (wakeuse); the launch picker and the rollout confirm on a stopped worker (wakepolish).

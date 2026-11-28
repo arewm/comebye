@@ -102,11 +102,36 @@ the caps and the launch price as tags on the AWS instance
 `comebye-launch-price-usd-hour`), and `status --json` reads them back. The
 price is read just before launch and left out if it cannot be read.
 
-## Browsing prices from the app (a provisioner)
+**The spot price, when a spot VM is asked for.** An AWS spot `create` (and its
+`--dry-run`) prints one line with the price now, read live with
+`describe-spot-price-history` for the type and zone (the cheapest zone when the
+chosen one has none), next to the on-demand price and a rough day of it:
 
-Peers → Prices in the app shows what a provisioner can build and what it
-would cost, read-only. Nothing there creates a cloud resource; adding a host
-from the app comes later.
+```
+spot price now: t3.xlarge in us-east-1a $0.0624/h (on-demand $0.1664/h, 63% less); about $1.50/day for the instance while it runs
+```
+
+The figures are the instance alone (the public IPv4 and the disks are extra).
+In a real create the line comes just before the instance is launched; in the
+dry run it is the first line of the plan, so the plan does one read-only AWS
+call. If the read fails (an expired login, a timeout) the line says
+`price unavailable` with why, and nothing waits on it: the launch goes ahead
+at the market price, up to on-demand, and the budget caps work as before. With
+`--events` the same quote is also a stdout line `{"v":1,"price":{type, region,
+zone, spot_usd_hour, spot_usd_day, on_demand_usd_hour, unavailable}}`, which
+the provisioner passes on as `spot_now` (below). GCE, on-demand AWS, OpenShell
+and KubeVirt print no such line.
+
+## Adding a host from the app (a provisioner)
+
+Peers → Hosts → **Add host…** (at the top of the hosts list, where a
+provisioner is set up) opens a wizard: the node and what to build, a size from
+the node's price list, the options, then a review that asks the node for the
+plan. For an AWS spot VM the review shows the spot price now, read live by the
+node for the chosen size and zone, beside the on-demand price and a day of it
+(or "price unavailable", which does not hold the create up). The "Hosts built
+here" card under the hosts list shows what each built host has cost, with
+Destroy…. (The old Prices tab is gone; a `#/peers/~prices` link lands on Hosts.)
 
 - **The provisioner** is a peer that holds the cloud login. Build the tool
   (`go build -o ~/.local/bin/comebye-worker ./tools/worker`), give it a config
@@ -142,10 +167,10 @@ from the app comes later.
     does not hide the KubeVirt host: its own config is read, kept and offered a
     Start button as usual. A failing config's hosts stay as last seen, and no
     safety timer acts on them until it can be read again.
-  - **Prices and Add host are per cloud.** `catalog` (the Prices tab) and Add host
+  - **Prices and Add host are per cloud.** `catalog` (the wizard's size step) and Add host
     go through the config whose provider is the chosen cloud (aws, gcp or
-    openshell), else the first. KubeVirt has no price list and is not offered in Add
-    host. The credentials check on the Prices tab reports the first cloud config
+    openshell), else the first. KubeVirt has no price list. The credentials check
+    in the wizard's node step reports the first cloud config
     (aws, gcp or openshell), else the first config.
   - **A config taken off** leaves its hosts in the book, but nothing is run for them
     through another config: put it back to start or destroy them.
@@ -156,16 +181,14 @@ from the app comes later.
 - **The hub** sets `-provision-host NAME` (`COMEBYE_PROVISION_HOST`), the default
   provisioner, which must be a peer it already knows (as for `-release-host`).
   Every other peer that answers is listed too and can be picked in the app;
-  with no setting and no peer that answers, the Prices tab is hidden. The hub
+  with no setting and no peer that answers, Add host… is not offered. The hub
   holds no cloud credential.
-- **What the app shows**: per credential on the chosen node, `present`,
+- **What the wizard shows**: per credential on the chosen node, `present`,
   `missing`, `expired` or `could not check` with a one-line note (a profile or
-  gateway name), never a value; a region picker (the node's own region first,
-  then `allowed_regions`); the instance table with the price of each type, spot
-  and on-demand, the AWS Spot Advisor band and an estimate per hour. Sizes
-  under 2 vCPU or 4 GiB are hidden unless "Show small sizes" is ticked, and a
-  row opens to its spot price per zone and a "Check capacity" button (AWS's
-  placement score for that type). Arm types are listed and marked "needs work".
+  gateway name), never a value; the sizes of the node's own region with the
+  price of each type, spot and on-demand, the AWS Spot Advisor band and an
+  estimate per hour. Sizes under 2 vCPU or 4 GiB are hidden unless "Show small
+  sizes" is ticked. Arm types are listed and can be chosen like any other.
 - **Caching**: the node caches each source on disk (types 24 h, spot 15 min,
   on-demand 7 d, advisor 24 h; see above) and the hub caches each answer for 5
   minutes. If the node cannot refresh (an expired login), the app keeps showing
@@ -1148,7 +1171,7 @@ you never pay more than on-demand).
 
 ## Creating a host from the app (dry run first)
 
-The app's Add host (Peers → Prices) sends a closed spec (`kind`, `name`, `type`,
+The app's Add host (Peers → Hosts → Add host…) sends a closed spec (`kind`, `name`, `type`,
 `spot`, `zone`, `boot_disk_gb`, `data_disk_gb`, `idle_minutes`, `max_run`,
 `budget_cap_usd`, `destroy_after_hours`) to the provisioner, which validates it
 again, holds it to its ceilings (`allowed_families`, `max_budget_cap_usd`, and
@@ -1178,7 +1201,7 @@ A real create puts the host on the provisioner's books (`<state-dir>/provision/h
 as soon as the instance exists, and keeps the record after destroy for the final
 bill. Every five minutes the provisioner asks the cloud (`worker status --json`)
 for each host's launch time, last stop time and the launch price recorded in the
-instance's tags, and the app's Prices tab shows, per host and in total, what it has
+instance's tags, and the app's "Hosts built here" card (under Peers → Hosts) shows, per host and in total, what it has
 cost: the running hours (launch to stop, as the cloud reports them) times the
 compute price plus the public IPv4, plus the disks from creation to destroy. It
 is an estimate labelled "about", never the cloud's bill (Cost Explorer lags a
