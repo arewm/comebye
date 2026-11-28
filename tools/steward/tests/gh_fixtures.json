@@ -44,6 +44,10 @@
      "body": "The user approved all slices on 2026-01-01.\n\n## Slices\n\n- [x] 1. one\n- [ ] 2. the next slice\n"},
     {"number": 44, "title": "A worker is on it", "url": "https://github.com/OWNER/REPO/issues/44", "updatedAt": "-20h",
      "body": "Approved.\n\n## Slices\n\n- [ ] 1. retry the launch\n"},
+    {"number": 46, "title": "Slice 1 waits to land", "url": "https://github.com/OWNER/REPO/issues/46", "updatedAt": "-5h",
+     "body": "Approved.\n\n## Slices\n\n- [ ] 1. the first\n- [ ] 2. the second\n"},
+    {"number": 45, "title": "Slice 1 just landed", "url": "https://github.com/OWNER/REPO/issues/45", "updatedAt": "-0.3h",
+     "body": "Approved.\n\n## Slices\n\n- [x] 1. the first\n- [ ] 2. the second\n"},
     {"number": 43, "title": "No checklist", "url": "https://github.com/OWNER/REPO/issues/43", "updatedAt": "-20h",
      "body": "just a bug"}
   ],
@@ -52,7 +56,7 @@
     "author": {"login": "me"}, "url": "https://github.com/ORG/UP/pull/5", "headRefOid": "abcdef0123456789", "state": "OPEN",
     "comments": [
       {"author": {"login": "me"}, "createdAt": "-40h", "body": "pushed a fix"},
-      {"author": {"login": "maintainer"}, "createdAt": "-30h", "body": "one more thing: rename the flag"},
+      {"author": {"login": "maintainer"}, "id": "IC_kwDOtest30", "createdAt": "-30h", "body": "one more thing: rename the flag"},
       {"author": {"login": "ci-bot[bot]"}, "createdAt": "-1h", "body": "coverage 80%"}
     ],
     "reviews": []

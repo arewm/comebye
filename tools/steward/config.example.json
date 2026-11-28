@@ -1,21 +1,25 @@
 {
-  "_comment": "The steward pass's config: copy it next to the steward's notes (not into this repo) and fill in its repos. Every key is optional; pass.py lists the defaults.",
-  "notes": "STEWARD_NOTES.md",
+  "_comment": "The steward's config: copy it outside this repo (the sent record is kept next to it), fill in its repos and ids, and start the server with -steward PATH. Every key is optional except coordinator, which --post needs; pass.py's DEFAULTS lists them all. See README.md.",
+  "coordinator": "coordinator",
+  "sent": "steward-sent.json",
   "min_age_hours": 1,
+  "remind_after_hours": 24,
+  "max_reminders": 1,
+  "forget_after_hours": 72,
+  "max_todos_per_pass": 3,
+  "never_flag": ["t0123456789", "OWNER/REPO#12"],
   "prs": [
     {"repo": "OWNER/REPO"},
     {"repo": "OWNER/OTHER", "ignore_authors": ["app/renovate*"]},
     {"repo": "ORG/UPSTREAM", "author": "@me", "flag_after_hours": 72}
   ],
   "plans": [{"repo": "OWNER/REPO"}],
-  "quiet_hours": 3,
   "queue_hours": 1,
   "answered_window_hours": 48,
   "failed_window_hours": 48,
-  "decisions_window_hours": 72,
-  "release_hours": 24,
   "host_down_hours": 1,
   "host_probes": {"HOST": ["kubectl", "get", "vm", "HOST", "-n", "NAMESPACE", "--no-headers"]},
+  "host_idle": "\\bStopped\\b",
   "comment_watches": [{"repo": "ORG/UPSTREAM", "number": 1, "stale_hours": 24}],
   "run_watches": [{"repo": "ORG/UPSTREAM", "branch": "main", "workflow": "Tests", "event": "push", "jobs": ["E2E"]}]
 }

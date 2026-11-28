@@ -104,6 +104,9 @@ func apiRun(e *Env, script string, scriptArgs []string) error {
 
 	env := apiEnv(os.Environ(), dir)
 	env = append(env, "COMEBYE_API_URL="+c.base, "COMEBYE_API_PANE="+c.pane, "COMEBYE_API_HOST="+c.host)
+	if exe, err := os.Executable(); err == nil {
+		env = append(env, "COMEBYE_API_BIN="+exe) // the script's own `comebye` calls (the steward's --post) use this binary
+	}
 	var tokenR *os.File
 	if c.tokenErr != nil {
 		msg := fmt.Sprintf("agent token: %v", c.tokenErr)

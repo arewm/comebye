@@ -10,7 +10,8 @@ import (
 
 // The steward's pass (tools/steward/pass.py) with the built binary against a
 // throwaway hub and a fake gh (tools/steward/tests/fake_gh.py): its checks in
-// tools/steward/tests/pass_check.py, then the script as the steward runs it.
+// tools/steward/tests/pass_check.py, then the script printing, and then
+// `comebye steward pass --post` as the server's steward stage runs it.
 func TestStewardPassAgainstAHub(t *testing.T) {
 	ago := hubAgo
 	h := startAPIHub(t, []any{
@@ -24,6 +25,12 @@ func TestStewardPassAgainstAHub(t *testing.T) {
 		hubEntry(10, "retry-me", "w3:p1", "failed", "branch", "feat/retry", "created_at", ago(5), "error", "outside_roots"),
 		hubEntry(11, "retry-me", "w3:p1", "running", "branch", "feat/retry", "created_at", ago(1), "brief", "fix the launch for issues/44",
 			"progress", map[string]any{"text": "retrying", "at": ago(0.1)}),
+		// The old pass's "no progress" check (the hub's quiet mark does it now).
+		// Slice 1 of #45 landed 20 minutes ago: its next slice is not news for an hour.
+		hubEntry(13, "s45-one", "w76:p1", "landed", "brief", "slice 1 of issues/45", "report_at", ago(0.3), "finished_at", ago(0.3)),
+		// Slice 1 of #46 reported 5 hours ago and is not landed: in flight.
+		hubEntry(14, "s46-one", "w75:p1", "finished", "brief", "slice 1 of issues/46", "report_at", ago(5), "finished_at", ago(5)),
+		hubEntry(12, "quiet-worker", "w77:p1", "running", "created_at", ago(7), "progress", map[string]any{"text": "thinking", "at": ago(6)}),
 	}, []any{
 		map[string]any{"id": "t0000000001", "question": "Land OWNER/REPO#12?", "kind": "followup", "state": "open",
 			"created_at": ago(2), "updated_at": ago(2)},
@@ -45,6 +52,17 @@ func TestStewardPassAgainstAHub(t *testing.T) {
 			"answer":     map[string]any{"text": "Needs changes: wider strip", "by": "user", "at": ago(3), "via": "verdict"},
 			"review":     map[string]any{"verdict": map[string]any{"verdict": "changes", "note": "wider strip", "by": "user", "at": ago(3)}},
 			"created_at": ago(4), "updated_at": ago(3), "closed_at": ago(3)},
+		// Follow-ups: one acknowledged ("Looks good", nothing to act on), one asking for more.
+		map[string]any{"id": "t0000000006", "question": "Built the slim header", "kind": "followup", "state": "done",
+			"waiting": map[string]any{"id": "devbox/w95:p1", "name": "ack-worker"},
+			"answer":  map[string]any{"text": "Looks good", "by": "user", "at": ago(3), "via": "app"}, "created_at": ago(4), "updated_at": ago(3), "closed_at": ago(3)},
+		map[string]any{"id": "t0000000007", "question": "Built the strip", "kind": "followup", "state": "done",
+			"waiting": map[string]any{"id": "devbox/w94:p1", "name": "widen-worker"},
+			"answer":  map[string]any{"text": "please widen it", "by": "user", "at": ago(3), "via": "app"}, "created_at": ago(4), "updated_at": ago(3), "closed_at": ago(3)},
+		// A release a day and a half old that names plan #42: neither flagged (the
+		// release loop's) nor covering the plan's next slice.
+		map[string]any{"id": "t0000000008", "question": "Release v9.9.9? It ships OWNER/REPO#42 slice 1", "kind": "release", "state": "open",
+			"created_at": ago(36), "updated_at": ago(36)},
 	})
 	const dir = "tools/steward"
 	h.must(dir, "", "prompt", "needs-input", "please check the flaky test", "--queue")
@@ -70,7 +88,7 @@ func TestStewardPassAgainstAHub(t *testing.T) {
 	}
 	t.Logf("pass_check.py:\n%s", errs)
 
-	// As the steward runs it: a config file, the text out.
+	// Printing only, from a checkout's copy: a config file, the text out.
 	cfg := filepath.Join(bin, "steward.json")
 	b, _ := json.Marshal(map[string]any{
 		"prs":             []any{map[string]any{"repo": "OWNER/REPO"}},
@@ -82,21 +100,91 @@ func TestStewardPassAgainstAHub(t *testing.T) {
 		t.Fatalf("pass.py: exit %d\n%s%s", code, out, errs)
 	}
 	for _, want := range []string{
-		"steward pass ", "FINDINGS (", "[user] prs: OWNER/REPO#13 Red and nobody on it",
-		"https://github.com/OWNER/REPO/pull/13", "ORG/UP#5: maintainer comment unanswered",
-		"answered to-do t0000000002: ghost-worker has not acted", "WATCH (", "PILE-UP ",
+		"steward pass ", "FINDINGS (", "[user] prs: PR OWNER/REPO#13 \"Red and nobody on it\" is open with red CI",
+		"https://github.com/OWNER/REPO/pull/13", "ORG/UP#5: a maintainer's comment has had no reply",
+		"the user answered to-do t0000000002, and ghost-worker has not acted", "WATCH (",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("pass.py: no %q in\n%s%s", want, out, errs)
 		}
 	}
-	if strings.Contains(out, "ERRORS") {
-		t.Errorf("pass.py: errors\n%s", out)
+	for _, gone := range []string{"PILE-UP", "ERRORS", "quiet-worker", "decider", "blocked", "] release"} {
+		if strings.Contains(out, gone) {
+			t.Errorf("pass.py: %q in\n%s", gone, out)
+		}
 	}
 	// An unknown config key is refused, not ignored.
 	os.WriteFile(cfg, []byte(`{"prz": []}`), 0o600)
 	if code, out, errs := h.cli(dir, "", env, "api", "run", "pass.py", "--config", cfg); code == 0 || !strings.Contains(out+errs, "unknown config keys: prz") {
 		t.Errorf("a bad key: exit %d\n%s%s", code, out, errs)
+	}
+
+	// As the server runs it: the built-in copy, --post. One queued message to
+	// the coordinator, a to-do for the PR only the user can decide, and the
+	// sent record next to the config; the next pass sends nothing.
+	b, _ = json.Marshal(map[string]any{
+		"coordinator":     "needs-input",
+		"prs":             []any{map[string]any{"repo": "OWNER/REPO"}},
+		"plans":           []any{map[string]any{"repo": "OWNER/REPO"}},
+		"comment_watches": []any{map[string]any{"repo": "ORG/UP", "number": 5}},
+		"never_flag":      []any{"t0000000005"},
+	})
+	os.WriteFile(cfg, b, 0o600)
+	queued := func() []map[string]any {
+		_, out, _ := h.cli(dir, "", env, "queue", "--json")
+		var v struct {
+			Queue []map[string]any `json:"queue"`
+		}
+		if err := json.Unmarshal([]byte(out), &v); err != nil {
+			t.Fatalf("queue --json: %v\n%s", err, out)
+		}
+		var mine []map[string]any
+		for _, q := range v.Queue {
+			if strings.HasPrefix(q["text"].(string), "Steward check") {
+				mine = append(mine, q)
+			}
+		}
+		return mine
+	}
+	code, out, errs = h.cli("", "", env, "steward", "pass", "--config", cfg, "--post", "--dry-run")
+	if code != 0 || !strings.Contains(out, "would send to needs-input:") || !strings.Contains(out, "would file: comebye todo add") || len(queued()) != 0 {
+		t.Fatalf("--dry-run: exit %d, %d queued\n%s%s", code, len(queued()), out, errs)
+	}
+	code, out, errs = h.cli("", "", env, "steward", "pass", "--config", cfg, "--post")
+	if code != 0 || !strings.Contains(out, "1 to-dos filed") {
+		t.Fatalf("steward pass --post: exit %d\n%s%s", code, out, errs)
+	}
+	t.Logf("steward pass --post: %s", out)
+	q := queued()
+	if len(q) != 1 {
+		t.Fatalf("queued %d steward messages, want 1", len(q))
+	}
+	msg := q[0]["text"].(string)
+	t.Logf("the message:\n%s", msg)
+	for _, want := range []string{
+		"not a model", "New:", "OWNER/REPO#42 Approved, one due: 1/2 slices ticked", "https://github.com/OWNER/REPO/issues/42",
+		"OWNER/REPO#40 All done: every slice is ticked", "https://github.com/ORG/UP/pull/5", "ghost-worker has not acted",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the message has no %q:\n%s", want, msg)
+		}
+	}
+	for _, gone := range []string{"t0000000005", "OWNER/REPO#13"} { // never flagged; filed as a to-do instead
+		if strings.Contains(msg, gone) {
+			t.Errorf("the message has %q:\n%s", gone, msg)
+		}
+	}
+	_, out, _ = h.cli(dir, "", env, "todo", "list", "--json")
+	if !strings.Contains(out, "Steward: PR OWNER/REPO#13 \\\"Red and nobody on it\\\" is open with red CI") || !strings.Contains(out, "Filed by the steward") {
+		t.Errorf("no to-do for #13:\n%s", out)
+	}
+	sentb, err := os.ReadFile(filepath.Join(bin, "steward-sent.json"))
+	if err != nil || !strings.Contains(string(sentb), `"plans:OWNER/REPO#40:ticked"`) || !strings.Contains(string(sentb), `"via": "q`) {
+		t.Errorf("sent record: %v\n%s", err, sentb)
+	}
+	code, out, errs = h.cli("", "", env, "steward", "pass", "--config", cfg, "--post")
+	if code != 0 || !strings.Contains(out, "0 new sent, 0 reminders, 0 to-dos filed") || len(queued()) != 1 {
+		t.Errorf("the second pass: exit %d, %d queued\n%s%s", code, len(queued()), out, errs)
 	}
 	// Read-only: gh was asked only to list and view.
 	logb, _ := os.ReadFile(ghLog)

@@ -1,64 +1,96 @@
-"""The steward's pass: every check of its brief in one read-only script.
+"""The steward's pass: its checks in one script, and with --post, acting on them.
 
-    comebye api run tools/steward/pass.py --config STEWARD.json [--json]
+    comebye steward pass --config STEWARD.json [--post [--dry-run]] [--json]
+    comebye api run tools/steward/pass.py --config STEWARD.json [...]   (a checkout's copy)
 
-It gathers and pre-checks; it decides nothing and writes nothing. It prints
-the findings a pass should judge (each with its evidence: ids, ages, URLs),
-what it is watching, what was quiet, and the pile-up count. The steward reads
-that, decides what to file (comebye todo add) or tell the coordinator
-(comebye prompt), and keeps its own notes.
+No model is called. The pass reads the hub and GitHub, and prints the
+findings with their evidence (ids, ages, URLs), what it is watching and what
+was quiet. With --post it acts on them itself:
 
-The checks (the steward's brief):
+  - every new finding for the coordinator goes in one message, queued for the
+    agent the config names (`comebye prompt NAME - --queue`), so the hub's
+    typing guard holds;
+  - a finding for the user (a PR with red CI or no worker on it) becomes a
+    to-do, as the old brief did, at most max_todos_per_pass a pass;
+  - the sent record (`sent`, a JSON file next to the config) keeps what went
+    out and when, so a finding goes out once, then one reminder after
+    remind_after_hours if it is still there, and nothing after that.
+
+--dry-run prints the message and to-dos it would send and changes nothing.
+--baseline records every finding there is now as sent, and sends nothing: run
+it once when the steward starts, so its first pass does not send the backlog.
+The server runs `comebye steward pass --post` hourly as a janitor stage on the
+host started with -steward CONFIG (see README.md); nothing else schedules it.
+
+The checks:
   1. prs      open PRs per configured repo: age, CI, a to-do about it, a worker on it
   2. plans    open issues with a Slices checklist: due unticked slices, fully ticked but open
-  3. stuck    running workers with no progress, overdue loops, blocked agents with no to-do,
-              finished workers with decisions and no to-do, prompts queued over an hour,
+  3. agents   overdue standing loops (not the caller's own), prompts queued over an hour,
               failed handoffs, answered to-dos whose agent never acted
-  4. release  release to-dos older than a day, hosts not on one version, hosts down
-  5. pileup   finished + ready_to_remove (+ archived), and the change since the notes' last count
+  4. hosts    a host down, unless its probe says it is idle (host_idle)
   plus the standing watches the config lists: maintainer comments on a PR with no
   reply, and named jobs of a branch's latest workflow run.
 
-Schedule: the steward is a standing loop (`comebye loop set NAME --every 1h
---text "run a steward pass"`). The hub sends each pass as a prompt when it is
-due; the steward runs this script, acts, and stops. It schedules no wakeup
-or cron of its own.
+Gone, because the hub does them itself now:
+  - a running worker with no progress: the hub's quiet mark files "Is NAME stuck?"
+    (internal/server/quiet.go);
+  - an agent blocked at a dialog with no to-do: the hub files a hub-blocked to-do
+    (autotodo.go);
+  - a finished worker with decisions and no to-do: the hub files its decisions as
+    hub-report to-dos (reportdecisions.go);
+  - stale release items and hosts on different versions: the release loop rolls out
+    and closes its own items, and the Releases tab shows the spread (releases.go,
+    rollout_auto.go);
+  - the pile-up count: the janitor cleans, removes, sweeps and archives (janitor.go).
 
-All times are UTC; ages come from the hub's timezone-aware fields. Repos,
-watches and thresholds live in the config (see config.example.json), never
-here: this file is public.
+All times are UTC. Repos, ids and thresholds live in the config (see
+config.example.json), never here: this file is public.
 """
 
 import argparse
 import concurrent.futures
+import contextlib
+import datetime as _dt
 import fnmatch
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 import comebye as cb
 
 DEFAULTS = {
-    "notes": "",                  # the steward's notes file: keys found there are tagged "in notes"
+    "coordinator": "",            # the agent --post messages (a name or id); required for --post
+    "sent": "steward-sent.json",  # the sent record, relative to the config's directory
     "min_age_hours": 1,           # younger than this: watch, don't flag
-    "prs": [],                    # [{repo, author?, ignore_authors?, flag_after_hours?, only_red_or_old?}]
+    "remind_after_hours": 24,     # a finding still there this long after it was sent gets one reminder
+    "max_reminders": 1,
+    "forget_after_hours": 72,     # a finding gone this long is forgotten: if it comes back it is new
+    "max_todos_per_pass": 3,
+    "never_flag": [],             # ids or refs (t0123456789, OWNER/REPO#12, a handoff id) never to flag
+    "prs": [],                    # [{repo, author?, ignore_authors?, flag_after_hours?}]
     "plans": [],                  # [{repo}]
-    "quiet_hours": 3,             # a running worker with no progress note or activity for this long
+    "inflight_hours": 24,         # a plan's worker that reported and is not landed: its slice is in flight this long
     "queue_hours": 1,
     "answered_window_hours": 48,  # answered to-dos this recent are checked for an agent that acted
+    "followup_done": r"^\s*(looks good|lgtm|ok|ok 1|okay|thanks|thank you|done|fine|good)\s*[.!]?\s*$",
     "failed_window_hours": 48,
-    "decisions_window_hours": 72, # finished workers this recent are checked for decisions with no to-do
-    "release_hours": 24,
     "host_down_hours": 1,
     "host_probes": {},            # {host: [argv]}: a read-only command whose output explains a down host
+    "host_idle": "",              # a regex: a probe output that matches it is an idle stop, not flagged
     "comment_watches": [],        # [{repo, number, stale_hours}]: a maintainer's comment with no reply
     "run_watches": [],            # [{repo, branch, workflow, event?, jobs: [names]}]
     "gh_timeout": 60,
+    "notes": "",                  # the old model steward's notes: keys found there count as covered (not with --post)
 }
+
+# Keys of checks that are gone: still accepted, so an old config runs, and ignored.
+OBSOLETE = {"quiet_hours", "decisions_window_hours", "release_hours"}
 
 STATS = {"hub": 0, "gh": 0, "gh_seconds": 0.0}
 
@@ -85,6 +117,24 @@ def dur(h):
 def utc(t):
     t = cb.parse_time(t)
     return t.strftime("%m-%d %H:%MZ") if t else "-"
+
+
+def mentions(key, hay):
+    """key appears in hay as a whole ref (t012 not inside t0123, #14 not inside #143)."""
+    return bool(key) and re.search(r"(?<![\w/-])%s(?![\w-])" % re.escape(key), hay or "") is not None
+
+
+def clip(s, n):
+    """s cut to at most n characters at a word, with "..." when cut."""
+    s = " ".join((s or "").split())
+    if len(s) <= n:
+        return s
+    cut = s[:n - 3].rsplit(" ", 1)[0] if " " in s[:n - 3] else s[:n - 3]
+    return cut.rstrip(" ,;:(") + "..."
+
+
+def short_hash(s):
+    return hashlib.sha1(s.encode()).hexdigest()[:8]
 
 
 class GhFail(Exception):
@@ -135,43 +185,65 @@ def ci_state(rollup):
 # ---- findings ----
 
 class Pass:
-    def __init__(self, conf):
+    def __init__(self, conf, posting=False):
         self.conf = conf
-        self.findings = []   # things to judge now
+        self.findings = []   # things to act on now
         self.watch = []      # young, or covered: recheck next pass
         self.quiet = []      # checked and fine
         self.errors = []     # a check that could not run
-        self.counts = {}
         self.notes = ""
-        if conf.get("notes"):
+        if conf.get("notes") and not posting:
             try:
                 with open(os.path.expanduser(conf["notes"])) as f:
                     self.notes = f.read()
             except OSError as e:
                 self.errors.append("notes: %s" % e)
 
-    def covered(self, keys):
-        """Where a finding is already handled: open to-dos, the user's recent answers or drops, the notes."""
+    def covered(self, keys, open_only=False, skip_kinds=()):
+        """Where a finding is already handled: open to-dos, the user's recent answers or drops, the notes.
+
+        open_only: only an item still open or answered counts (a plan slice is
+        not handled by an answer the user gave days ago). skip_kinds: kinds
+        that never count (a release item names the issues it ships, which
+        says nothing about the next slice having a worker)."""
         out = []
         keys = [k for k in keys if k]
         for t in self.todos_all:
-            if t.state not in ("open", "answered") and (hours(t.closed_at or t.updated_at) or 1e9) > 7 * 24:
+            if t.kind in skip_kinds:
+                continue
+            live = t.state in ("open", "answered")
+            if open_only and not live:
+                continue
+            if not live and (hours(t.closed_at or t.updated_at) or 1e9) > 7 * 24:
                 continue
             hay = " ".join([t.question, t.context] + [l.url for l in t.links])
-            if any(re.search(r"(?<![\w/-])%s(?![\w-])" % re.escape(k), hay) for k in keys):
+            if any(mentions(k, hay) for k in keys):
                 out.append("%s %s %s" % (t.id, t.state, utc(t.created_at)))
         out = out[::-1]   # newest first
         if len(out) > 3:
             out = out[:3] + ["+%d older" % (len(out) - 3)]
-        if self.notes and any(re.search(r"(?<![\w/-])%s(?![\w-])" % re.escape(k), self.notes) for k in keys):
+        if self.notes and any(mentions(k, self.notes) for k in keys):
             out.append("in notes")
         return out
 
-    def add(self, check, who, title, evidence, keys=(), at=None, url=""):
-        """who: "user" (a to-do candidate), "coord" (a note to the coordinator) or "info"."""
-        f = {"check": check, "who": who, "title": title, "evidence": evidence, "url": url,
-             "age": dur(hours(at)) if at else "",
-             "covered": self.covered(list(keys) + ([url] if url else [])) if who != "info" else []}
+    def never(self, f, keys):
+        hay = " ".join([f["title"], f["evidence"], f["url"]] + list(keys))
+        return next((n for n in self.conf["never_flag"] if mentions(n, hay)), None)
+
+    def add(self, check, who, title, evidence, keys=(), at=None, url="", id=None, open_only=False, skip_kinds=()):
+        """who: "user" (a to-do), "coord" (a note to the coordinator) or "info" (printed, never sent).
+
+        id is the finding's key in the sent record: stable from pass to pass
+        (no ages in it), and new when the finding is new news."""
+        keys = [k for k in keys if k]
+        f = {"id": id or "%s:%s" % (check, keys[0] if keys else short_hash(title)),
+             "check": check, "who": who, "title": title, "evidence": evidence, "url": url,
+             "age": dur(hours(at)) if at else ""}
+        n = self.never(f, keys)
+        if n:
+            self.quiet.append("never flagged (%s): %s" % (n, title))
+            return
+        f["covered"] = self.covered(keys + ([url] if url else []), open_only, skip_kinds) if who != "info" else []
         young = at is not None and (hours(at) or 0) < self.conf["min_age_hours"]
         if young:
             f["why_watch"] = "under %sh old" % self.conf["min_age_hours"]
@@ -191,7 +263,8 @@ class Pass:
         self.entries = hub(cb.entries)
         self.todos_all = hub(cb.todos, "all")
         self.queue = hub(cb.queue)
-        self.has_report_at = any(e.report_at for e in self.entries)
+        coord = self.conf.get("coordinator") or ""
+        self.coord_ids = {a.id for a in self.agents.values() if coord and (a.id == coord or a.name == coord)}
 
     def active_on(self, branch=None, needle=None):
         """Live workers on a branch, or whose brief names needle (an issue)."""
@@ -220,11 +293,12 @@ class Pass:
             login = (p.get("author") or {}).get("login", "")
             ci, red = ci_state(p.get("statusCheckRollup"))
             h = hours(p["createdAt"])
+            ref = "%s#%d" % (repo, p["number"])
             if any(fnmatch.fnmatchcase(login, pat) or fnmatch.fnmatchcase("app/" + login, pat) for pat in ignore):
                 if ci == "red":
-                    self.add("prs", "user", "%s#%d by %s: CI red (author normally ignored)" % (repo, p["number"], login),
-                             "failing: %s" % ", ".join(red[:4]), keys=["%s#%d" % (repo, p["number"])],
-                             at=p["createdAt"], url=p["url"])
+                    self.add("prs", "user", "PR %s by %s has red CI (this author is normally ignored)" % (ref, login),
+                             "failing: %s" % ", ".join(red[:4]), keys=[ref], at=p["createdAt"], url=p["url"],
+                             id="prs:%s:red" % ref)
                 continue
             fa = w.get("flag_after_hours")
             if fa is not None and ci != "red" and (h or 0) < fa:
@@ -236,15 +310,19 @@ class Pass:
                 "draft" if p.get("isDraft") else "ready", p.get("reviewDecision") or "none yet",
                 ", ".join(workers) or "none")
             self.add("prs", "user" if not workers or ci == "red" else "coord",
-                     "%s#%d %s" % (repo, p["number"], p["title"][:70]), ev,
-                     keys=["%s#%d" % (repo, p["number"]), "pull/%d" % p["number"]], at=p["createdAt"], url=p["url"])
+                     "PR %s \"%s\" is open%s" % (ref, clip(p["title"], 70), " with red CI" if ci == "red" else ""), ev,
+                     keys=[ref, "pull/%d" % p["number"]], at=p["createdAt"], url=p["url"],
+                     id="prs:%s:%s" % (ref, "red" if ci == "red" else "open"))
         skipped = len(prs) - shown
         self.quiet.append("prs %s: %d open%s" % (repo, len(prs), ", %d not due (ignored author, or young and green)" % skipped if skipped else ""))
 
     # ---- 2. plans ----
 
     SLICE = re.compile(r"^\s*[-*]\s+\[([ xX])\]\s+(.*)$")
-    NOT_DUE = re.compile(r"\blater\b|not approved", re.I)
+    NOT_DUE = re.compile(r"\blater\b|not approved|to be confirmed|on hold", re.I)
+    # A to-do of these kinds names an issue without handling its plan: a
+    # release lists the issues it ships, an approval is the user's passkey.
+    PLAN_NOT_COVERED_BY = ("release", "approval")
 
     def plans(self, w):
         repo = w["repo"]
@@ -264,22 +342,51 @@ class Pass:
             ticked = sum(1 for done, _ in slices if done)
             ref = "%s#%d" % (repo, i["number"])
             if not due and not later:
-                self.add("plans", "coord", "%s fully ticked (%d/%d) but still open" % (ref, ticked, len(slices)),
-                         "updated %s" % utc(i["updatedAt"]), keys=[ref, i["url"]], url=i["url"])
+                self.add("plans", "coord", "%s %s: every slice is ticked (%d/%d) but the issue is still open" % (
+                    ref, clip(i["title"], 60), ticked, len(slices)),
+                         "updated %s; close it, or say what it still waits for" % utc(i["updatedAt"]),
+                         keys=[ref, i["url"]], url=i["url"], id="plans:%s:ticked" % ref,
+                         open_only=True, skip_kinds=self.PLAN_NOT_COVERED_BY)
                 continue
             if not due:
                 self.quiet.append("plans %s: %d/%d ticked, the rest marked later/not approved" % (ref, ticked, len(slices)))
                 continue
-            workers = self.active_on(needle=re.compile(r"(issues/|#)%d\b" % i["number"]))
+            needle = re.compile(r"(issues/|#)%d\b" % i["number"])
+            workers = self.active_on(needle=needle)
+            # The finding's age runs from the last report of a worker on the issue:
+            # a slice that just landed leaves the next one an hour (min_age_hours)
+            # to get its worker before it is news.
+            since = self.last_report(needle)
             approval = self.approval(repo, i["number"], body)
-            title = "%s %s: %d/%d slices ticked, %d unticked and not marked later" % (ref, i["title"][:50], ticked, len(slices), len(due))
-            ev = "next unticked: %s; workers naming it: %s; %s" % (due[0][:90], ", ".join(workers) or "none", approval)
+            title = "%s %s: %d/%d slices ticked; the next unticked slice has no worker running" % (
+                ref, clip(i["title"], 60), ticked, len(slices))
+            ev = "next unticked: %s; workers naming the issue: %s; %s" % (
+                clip(due[0], 100), ", ".join(workers) or "none", approval)
             if any(x.endswith("(running)") for x in workers):
                 self.watch.append({"check": "plans", "title": title, "why_watch": "a worker is running on it",
                                    "evidence": ev, "url": i["url"]})
                 continue
-            self.add("plans", "coord", title, ev, keys=[ref, i["url"]], url=i["url"])
+            # A worker that reported and is not landed yet (finished, landing, waiting):
+            # its slice is in flight for a day; after that the plan is news.
+            if any(not x.endswith("(running)") for x in workers) and since and \
+                    hours(since) < self.conf["inflight_hours"]:
+                self.watch.append({"check": "plans", "title": title, "age": dur(hours(since)),
+                                   "why_watch": "a worker on it reported and is not landed yet", "evidence": ev,
+                                   "url": i["url"]})
+                continue
+            # The id names the slice: when it lands and the next one waits, that is new news.
+            if since:
+                ev += "; last report on it %s" % utc(since)
+            self.add("plans", "coord", title, ev, keys=[ref, i["url"]], url=i["url"], at=since,
+                     id="plans:%s:slice:%s" % (ref, short_hash(due[0])),
+                     open_only=True, skip_kinds=self.PLAN_NOT_COVERED_BY)
         self.quiet.append("plans %s: %d open issues, %d with Slices" % (repo, len(issues), n))
+
+    def last_report(self, needle):
+        """When a worker whose brief names the issue last reported or finished, or None."""
+        ts = [t for e in self.entries if needle.search(e.brief or "")
+              for t in (e.report_at, e.finished_at) if t]
+        return max(ts) if ts else None
 
     def approval(self, repo, number, body=""):
         said = [l.strip() for l in body.splitlines() if re.search(r"approv", l, re.I) and not self.SLICE.match(l)]
@@ -297,82 +404,57 @@ class Pass:
         return "last approval comment %s by %s: %s" % (utc(c.get("createdAt")), (c.get("author") or {}).get("login", "?"),
                                                       " ".join(c.get("body", "").split())[:100])
 
-    # ---- 3. stuck ----
+    # ---- 3. agents ----
 
-    def stuck(self):
+    def agents_check(self):
         c = self.conf
-        waiting_on = {}
-        for t in self.todos_all:
-            if t.waiting and t.waiting.id:
-                waiting_on.setdefault(t.waiting.id, []).append(t)
         for e in self.entries:
             a = self.agents.get(e.agent_id)
             if e.status == "running" and e.loop:
+                if self.me.agent and e.agent_id == self.me.agent:
+                    self.quiet.append("loop %s: the caller's own loop, not checked" % e.agent_name)
+                    continue
                 every = e.loop_every_minutes
                 if every and e.last_pass_at:
                     late = hours(e.last_pass_at) * 60 - every
                     if late > max(10, every / 4):
-                        self.add("stuck", "coord", "loop %s: pass overdue by %dm" % (e.agent_name, late),
+                        self.add("agents", "coord", "standing loop %s has not run a pass for %dm past its interval" % (e.agent_name, late),
                                  "every %dm, last pass ended %s; agent %s" % (every, utc(e.last_pass_at), a.agent_status if a else "not seen"),
-                                 keys=[e.id, e.agent_name])
+                                 keys=[e.id, e.agent_name], id="agents:loop:%s" % e.id)
                 continue
-            if e.status == "running":
-                last = max([t for t in (e.progress.at if e.progress else None, a.last_active if a else None, e.created_at) if t])
-                status = a.agent_status if a else "not seen"
-                if not a:
-                    self.add("stuck", "coord", "%s running but its agent is not seen" % e.agent_name,
-                             "handoff %s on %s, created %s" % (e.id, e.host, utc(e.created_at)), keys=[e.id, e.agent_name], at=e.created_at)
-                elif a.quiet_since or (hours(last) > c["quiet_hours"] and status != "working"):
-                    self.add("stuck", "coord", "%s: no progress for %s (%s)" % (e.agent_name, dur(hours(last)), status),
-                             "handoff %s; last progress %s%s; quiet since %s" % (
-                                 e.id, utc(e.progress.at) if e.progress else "none",
-                                 (" \"%s\"" % e.progress.text[:60]) if e.progress else "", utc(a.quiet_since)),
-                             keys=[e.id, e.agent_name], at=e.created_at)
-            if e.status == "finished":
-                r = cb.latest_reply(e)
-                at = r.at or e.finished_at
-                if at and hours(at) > c["decisions_window_hours"]:
-                    continue
-                m = re.search(r"##\s*Decisions for the user\s*\n(.*?)(\n## |\Z)", r.text or "", re.S)
-                if m and not re.match(r"\s*(None\.?|-|none)\s*$", m.group(1), re.I):
-                    later = [t for t in waiting_on.get(e.agent_id, []) if at is None or t.created_at >= at - _MIN10]
-                    if not later:
-                        self.add("stuck", "coord", "%s finished with decisions for the user and no to-do waiting on it" % e.agent_name,
-                                 "handoff %s; report %s%s; decision: %s" % (
-                                     e.id, utc(at), "" if r.at else " (finished_at: no report_at)",
-                                     " ".join(m.group(1).split())[:120]),
-                                 keys=[e.id, e.agent_name], at=at)
             if e.status == "failed" and (hours(e.created_at) or 0) < c["failed_window_hours"]:
                 retried = [x for x in self.entries if x is not e and x.created_at > e.created_at
                            and (x.agent_name == e.agent_name or x.branch == e.branch) and x.status != "failed"]
                 if retried:
                     self.quiet.append("failed handoff %s (%s) was retried as %s" % (e.id, e.agent_name or e.branch, retried[0].agent_name or retried[0].id))
                 else:
-                    self.add("stuck", "coord", "failed handoff %s (%s)" % (e.id, e.agent_name or e.branch),
-                             "created %s; error: %s" % (utc(e.created_at), (e.error or "?")[:120]), keys=[e.id], at=e.created_at)
-        for a in self.agents.values():
-            if a.agent_status == "blocked" and not any(t.state == "open" for t in waiting_on.get(a.id, [])):
-                self.add("stuck", "user", "%s blocked on %s with no open to-do" % (a.name or a.id, a.blocked_on.label if a.blocked_on else "a dialog"),
-                         "agent %s, blocked since %s" % (a.id, utc(a.status_since)), keys=[a.id, a.name], at=a.status_since)
+                    self.add("agents", "coord", "handoff %s (%s) failed to start and was not retried" % (e.id, e.agent_name or e.branch),
+                             "created %s; error: %s" % (utc(e.created_at), (e.error or "?")[:120]), keys=[e.id], at=e.created_at,
+                             id="agents:failed:%s" % e.id)
         pend = [q for q in self.queue if not q.settled_at]
         for q in pend:
+            if q.agent_id in self.coord_ids:
+                continue   # telling the coordinator about its own queue through the same queue helps nobody
             if (hours(q.at) or 0) >= c["queue_hours"]:
                 tgt = self.agents.get(q.agent_id)
-                self.add("stuck", "coord", "queued prompt %s to %s pending %s" % (q.id, q.name, dur(hours(q.at))),
-                         "from %s at %s; target %s%s%s" % (q.from_, utc(q.at), tgt.agent_status if tgt else "not seen",
-                                                          ", parked" if q.parked else "", (", held: " + q.held) if q.held else ""),
-                         keys=[q.id])
+                self.add("agents", "coord", "a prompt queued for %s has waited %s" % (q.name, dur(hours(q.at))),
+                         "queue id %s, from %s at %s; target %s%s%s" % (q.id, q.from_, utc(q.at), tgt.agent_status if tgt else "not seen",
+                                                                     ", parked" if q.parked else "", (", held: " + q.held) if q.held else ""),
+                         keys=[q.id], id="agents:queue:%s" % q.id)
             else:
-                self.watch.append({"check": "stuck", "title": "queued prompt %s to %s" % (q.id, q.name), "age": dur(hours(q.at)),
+                self.watch.append({"check": "agents", "title": "queued prompt %s to %s" % (q.id, q.name), "age": dur(hours(q.at)),
                                    "why_watch": "pending under %sh" % c["queue_hours"], "evidence": "from %s" % q.from_})
         n = 0
+        done_re = re.compile(c["followup_done"], re.I) if c.get("followup_done") else None
         for t in self.todos_all:
             if not (t.answer and t.answer.at and t.waiting and t.waiting.id) or t.state == "dropped":
                 continue
             if t.source == "hub-blocked" or t.kind in ("approval", "release"):
                 continue
-            if t.kind == "review" and t.review and t.review.verdict and t.review.verdict.verdict == "good":
+            if t.kind in ("review", "followup") and t.review and t.review.verdict and t.review.verdict.verdict == "good":
                 continue  # approved: nothing is left for its worker to do
+            if t.kind == "followup" and done_re and done_re.search(t.answer.text or ""):
+                continue  # a follow-up answered "Looks good" or "ok": acknowledged, nothing to act on
             h = hours(t.answer.at)
             if h is None or h > c["answered_window_hours"]:
                 continue
@@ -387,73 +469,53 @@ class Pass:
                 acted = bool(moved) or e.status in ("landed", "removed", "ready_to_remove", "archived")
             relay = (" relay %s" % t.relay.state) if t.relay else ""
             if not acted:
-                self.add("stuck", "coord", "answered to-do %s: %s has not acted" % (t.id, t.waiting.name or t.waiting.id),
-                         "\"%s\" answered %s (\"%s\"); agent %s, last active %s; handoff %s%s" % (
+                self.add("agents", "coord", "the user answered to-do %s, and %s has not acted on it since" % (t.id, t.waiting.name or t.waiting.id),
+                         "question \"%s\", answered %s: \"%s\"; agent %s, last active %s; handoff %s%s%s" % (
                              t.question[:70], utc(t.answer.at), " ".join(t.answer.text.split())[:50],
                              (a.agent_status if a else "gone" + (" (parked)" if t.waiting.parked else "")),
-                             utc(a.last_active) if a else "-", ("%s %s" % (e.id, e.status)) if e else "none", relay),
-                         keys=[t.id], at=t.answer.at)
+                             utc(a.last_active) if a else "-", ("%s %s" % (e.id, e.status)) if e else "none", relay,
+                             "; " + self.todo_url(t.id) if self.todo_url(t.id) else ""),
+                         keys=[t.id], at=t.answer.at, id="agents:answered:%s" % t.id)
         opened = [t for t in self.todos_all if t.state == "open"]
         self.quiet.append("to-dos: %d open%s" % (len(opened), "".join(
             "; %s %s %s \"%s\"" % (t.id, t.kind, utc(t.created_at), t.question[:50]) for t in opened[:5])))
-        self.quiet.append("stuck: %d running, %d queued pending, %d answered to-dos checked for an agent that acted" % (
+        self.quiet.append("agents: %d running, %d queued pending, %d answered to-dos checked for an agent that acted" % (
             sum(1 for e in self.entries if e.status == "running"), len(pend), n))
 
-    # ---- 4. releases and hosts ----
+    def todo_url(self, id):
+        base = self.me.hub if self.me.hub and self.me.hub != "self" else self.me.public_url
+        return (base.rstrip("/") + "/#/todo/" + id) if base else ""
 
-    def releases(self):
+    # ---- 4. hosts ----
+
+    def hosts_check(self):
         c = self.conf
-        rel = [t for t in self.todos_all if t.kind == "release" and t.state in ("open", "answered")]
-        for t in rel:
-            st = t.release.state if t.release else ""
-            ev = "state %s; version %s; opened %s" % (st or "?", t.release.version if t.release else "?", utc(t.created_at))
-            if t.release and t.release.tagged_at:
-                ev += "; tagged %s" % utc(t.release.tagged_at)
-            if t.release and t.release.rollout_note:
-                ev += "; rollout: " + t.release.rollout_note[:100]
-            if (hours(t.created_at) or 0) > c["release_hours"]:
-                self.add("release", "user", "release %s open over %dh: %s" % (t.id, c["release_hours"], t.question[:60]), ev,
-                         keys=[t.id], at=t.created_at)
-            else:
-                self.watch.append({"check": "release", "title": "%s %s" % (t.id, t.question[:60]), "age": dur(hours(t.created_at)),
-                                   "why_watch": "flag after %dh" % c["release_hours"], "evidence": ev})
-        up = [h for h in self.hosts if h.status == "ok"]
-        versions = sorted({h.version for h in up if h.version})
-        if len(versions) > 1:
-            self.add("release", "coord", "hosts on different versions: " + ", ".join(
-                "%s %s" % (h.name, h.version) for h in up), "hub %s" % self.me.version, keys=["version"])
+        idle = re.compile(c["host_idle"]) if c.get("host_idle") else None
         for h in self.hosts:
             if h.status == "ok":
                 continue
-            probe = ""
-            argv = c["host_probes"].get(h.name)
+            probe, out, argv = "", None, c["host_probes"].get(h.name)
             if argv:
                 try:
                     p = subprocess.run(argv, capture_output=True, text=True, timeout=30)
-                    probe = "; probe: " + " ".join((p.stdout or p.stderr).split())[:80]
+                    out = " ".join((p.stdout or p.stderr).split())
+                    probe = "; probe: " + out[:80]
                 except (OSError, subprocess.TimeoutExpired) as e:
                     probe = "; probe failed: %s" % e
             ev = "%s since %s: %s%s" % (h.status, utc(h.since), h.error[:80], probe)
+            if out is not None and idle and idle.search(out):
+                self.quiet.append("host %s %s: idle (probe: %s)" % (h.name, h.status, out[:60]))
+                continue
             if (hours(h.since) or 0) >= c["host_down_hours"]:
-                self.add("release", "info", "host %s %s for %s" % (h.name, h.status, dur(hours(h.since))), ev, keys=[h.name])
+                # A host with a probe that does not say "idle" is worth a note; one without
+                # (a laptop that sleeps) is only printed.
+                self.add("hosts", "coord" if out is not None else "info",
+                         "host %s has been %s for %s" % (h.name, h.status, dur(hours(h.since))), ev,
+                         keys=[h.name], id="hosts:%s" % h.name)
             else:
                 self.watch.append({"check": "hosts", "title": "host %s %s" % (h.name, h.status), "age": dur(hours(h.since)),
                                    "why_watch": "down under %sh" % c["host_down_hours"], "evidence": ev})
-        self.quiet.append("release: %d open release to-dos; hosts %s" % (
-            len(rel), ", ".join("%s %s" % (h.name, h.version or h.status) for h in self.hosts)))
-
-    # ---- 5. pile-up ----
-
-    def pileup(self):
-        from collections import Counter
-        n = Counter(e.status for e in self.entries)
-        self.counts = {"finished": n["finished"], "ready_to_remove": n["ready_to_remove"], "archived": n["archived"],
-                       "running": n["running"], "pileup": n["finished"] + n["ready_to_remove"]}
-        prev = re.findall(r"(\d+) finished \+ (\d+) ready_to_remove", self.notes)
-        if prev:
-            p = int(prev[-1][0]) + int(prev[-1][1])
-            self.counts["previous"] = p
-            self.counts["change"] = self.counts["pileup"] - p
+        self.quiet.append("hosts: %s" % ", ".join("%s %s" % (h.name, h.version or h.status) for h in self.hosts))
 
     # ---- standing watches ----
 
@@ -467,7 +529,7 @@ class Pass:
             at = c.get("createdAt") or c.get("submittedAt")
             if login.endswith("[bot]") or login in ("github-actions",) or not at:
                 continue
-            items.append((cb.parse_time(at), login, " ".join((c.get("body") or c.get("state") or "").split())))
+            items.append((cb.parse_time(at), login, " ".join((c.get("body") or c.get("state") or "").split()), c.get("id") or ""))
         items.sort()
         theirs = [i for i in items if i[1] not in me]
         mine = [i for i in items if i[1] in me]
@@ -484,7 +546,9 @@ class Pass:
         stale = w.get("stale_hours", 24)
         h = hours(last[0])
         if h >= stale:
-            self.add("watch", "coord", "%s: maintainer comment unanswered %s" % (ref, dur(h)), ev, keys=[ref], url=d.get("url", ""))
+            # The id names the comment: a later unanswered one is new news.
+            self.add("watch", "coord", "%s: a maintainer's comment has had no reply for %s" % (ref, dur(h)), ev, keys=[ref],
+                     url=d.get("url", ""), id="watch:%s:%s" % (ref, last[3] or last[0].strftime("%Y%m%dT%H%M")))
         else:
             self.watch.append({"check": "watch", "title": "%s comment by %s" % (ref, last[1]), "age": dur(h),
                                "why_watch": "unanswered, flag after %sh" % stale, "evidence": ev, "url": d.get("url", "")})
@@ -510,7 +574,9 @@ class Pass:
             r["databaseId"], r["headSha"][:8], utc(r["createdAt"]), dur(hours(r["createdAt"])), "; ".join(states), ", ".join(red_all) or "none")
         title = "%s %s %s/%s" % (repo, w["branch"], w["workflow"], "+".join(want))
         if green:
-            self.add("watch", "coord", title + " is GREEN", ev, keys=[str(r["databaseId"])], url=r["url"])
+            # Once per watch: the first green run is the news, later ones are not.
+            self.add("watch", "coord", title + " is GREEN", ev, keys=[str(r["databaseId"])], url=r["url"],
+                     id="watch:run:%s:%s:%s" % (repo, w["branch"], w["workflow"]))
         else:
             self.quiet.append("watch %s: not green (%s)" % (title, ev))
 
@@ -536,7 +602,7 @@ class Pass:
         jobs += [("run watch %s %s" % (w["repo"], w["workflow"]), self.runs, w) for w in self.conf["run_watches"]]
         with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
             futs = {ex.submit(fn, w): name for name, fn, w in jobs}
-            for name, fn in (("stuck", self.stuck), ("release", self.releases), ("pileup", self.pileup)):
+            for name, fn in (("agents", self.agents_check), ("hosts", self.hosts_check)):
                 try:
                     fn()
                 except Exception as e:  # one broken check must not hide the others
@@ -548,23 +614,20 @@ class Pass:
                     self.errors.append("%s: %s" % (futs[f], e))
         self.seconds = time.time() - t0
         order = {"user": 0, "coord": 1, "info": 2}
-        self.findings.sort(key=lambda f: (order.get(f["who"], 3), f["check"]))
+        self.findings.sort(key=lambda f: (order.get(f["who"], 3), f["check"], f["id"]))
         return self
 
     def as_dict(self):
-        return {"at": cb.now().isoformat(), "hub_version": self.me.version, "report_at_known": self.has_report_at,
-                "findings": self.findings, "watch": self.watch, "quiet": self.quiet, "counts": self.counts,
+        return {"at": cb.now().isoformat(), "hub_version": self.me.version,
+                "findings": self.findings, "watch": self.watch, "quiet": self.quiet,
                 "errors": self.errors, "calls": dict(STATS), "seconds": round(self.seconds, 1)}
 
     def text(self):
         L = []
         L.append("steward pass %s (hub %s; %d hub + %d gh calls, %.1fs)" % (
             cb.now().strftime("%Y-%m-%d %H:%MZ"), self.me.version, STATS["hub"], STATS["gh"], self.seconds))
-        if not self.has_report_at:
-            L.append("note: no entry has report_at yet (a hub before v0.5.53, or no report since it upgraded): "
-                     "report ages fall back to finished_at")
         L.append("")
-        L.append("FINDINGS (%d) - judge each; who = user (a to-do?) / coord (a note?) / info" % len(self.findings))
+        L.append("FINDINGS (%d) - who = user (a to-do) / coord (a note to the coordinator) / info" % len(self.findings))
         for i, f in enumerate(self.findings, 1):
             L.append("%d. [%s] %s: %s%s" % (i, f["who"], f["check"], f["title"], (" (%s)" % f["age"]) if f["age"] else ""))
             L.append("   " + f["evidence"])
@@ -587,23 +650,225 @@ class Pass:
         L.append("")
         L.append("QUIET")
         L.extend("- " + q for q in self.quiet)
-        c = self.counts
-        if c:
-            L.append("")
-            s = "PILE-UP %d finished + %d ready_to_remove = %d (%d archived, %d running)" % (
-                c["finished"], c["ready_to_remove"], c["pileup"], c["archived"], c["running"])
-            if "previous" in c:
-                s += "; last noted %d, change %+d" % (c["previous"], c["change"])
-            L.append(s)
         if self.errors:
             L.append("")
-            L.append("ERRORS - these checks did not run; say so in the pass")
+            L.append("ERRORS - these checks did not run")
             L.extend("- " + e for e in self.errors)
         return "\n".join(L)
 
 
-import datetime as _dt  # noqa: E402
-_MIN10 = _dt.timedelta(minutes=10)
+# ---- acting on the findings (--post) ----
+
+def _iso(t):
+    return t.astimezone(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Sent:
+    """The sent record: {"version": 1, "items": {finding id: {...}}}.
+
+    An item: title, first_seen, last_seen, sent_at, via (q... or t...), and
+    reminders (how many went out, the last at reminded_at). Held under an
+    flock on PATH.lock for the whole pass, so two passes never both send."""
+
+    def __init__(self, path):
+        self.path = path
+        self.items = {}
+        self._lock = None
+
+    def __enter__(self):
+        import fcntl
+        os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
+        self._lock = open(self.path + ".lock", "a")
+        fcntl.flock(self._lock, fcntl.LOCK_EX)
+        try:
+            with open(self.path) as f:
+                d = json.load(f)
+            self.items = d.get("items", {}) if isinstance(d, dict) else {}
+        except FileNotFoundError:
+            self.items = {}
+        return self
+
+    def __exit__(self, *exc):
+        self._lock.close()
+        return False
+
+    def save(self):
+        d = os.path.dirname(os.path.abspath(self.path))
+        fd, tmp = tempfile.mkstemp(prefix=".steward-sent.", dir=d)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"version": 1, "items": self.items}, f, indent=1, sort_keys=True)
+            f.write("\n")
+        os.replace(tmp, self.path)
+
+
+def plan(sent, findings, watch, now, conf):
+    """What to send this pass: (new, reminders). Marks every finding seen.
+
+    A finding for the user that a to-do already covers is recorded as handled
+    by it: the user saw it there, so when that to-do ages out of the cover
+    window (a week after it closed) it is not filed again."""
+    new, remind = [], []
+    for f in findings + [w for w in watch if w.get("id")]:
+        it = sent.items.get(f["id"])
+        if it is not None:
+            it["last_seen"] = _iso(now)
+        elif f.get("who") == "user" and f.get("why_watch") == "covered" and f.get("covered"):
+            sent.items[f["id"]] = {"title": f["title"], "first_seen": _iso(now), "last_seen": _iso(now),
+                                   "sent_at": _iso(now), "via": "covered by " + f["covered"][0].split()[0],
+                                   "reminders": conf["max_reminders"], "reminded_at": _iso(now)}
+    for f in findings:
+        if f["who"] not in ("user", "coord"):
+            continue
+        it = sent.items.get(f["id"])
+        if it is None or not it.get("sent_at"):
+            new.append(f)
+            continue
+        last = cb.parse_time(it.get("reminded_at") or it["sent_at"])
+        if it.get("reminders", 0) < conf["max_reminders"] and last and \
+                (now - last).total_seconds() >= conf["remind_after_hours"] * 3600:
+            remind.append(f)
+    return new, remind
+
+
+def forget(sent, now, conf):
+    gone = []
+    for k, it in list(sent.items.items()):
+        seen = cb.parse_time(it.get("last_seen") or it.get("sent_at"))
+        if seen is None or (now - seen).total_seconds() > conf["forget_after_hours"] * 3600:
+            gone.append(k)
+            del sent.items[k]
+    return gone
+
+
+def message(p, new, remind, sent, now):
+    """The one message to the coordinator: plain, standalone, with full URLs."""
+    L = ["Steward check, %s UTC. This is a rule-based check (tools/steward/pass.py), not a model: "
+         "check each item before you act on it. Each item is sent once, with one reminder later if it is still true." %
+         now.strftime("%Y-%m-%d %H:%M")]
+    n = 0
+
+    def item(f, extra=""):
+        nonlocal n
+        n += 1
+        L.append("")
+        t = f["title"]
+        if "/" not in t.split(" ", 1)[0]:
+            t = t[:1].upper() + t[1:]   # a sentence, not a ref (OWNER/REPO#1 stays as it is)
+        L.append("%d. %s%s%s" % (n, t, (" (%s old)" % f["age"]) if f.get("age") else "", extra))
+        L.append("   " + f["evidence"])
+        if f.get("url"):
+            L.append("   " + f["url"])
+
+    if new:
+        L.append("")
+        L.append("New:")
+        for f in new:
+            item(f)
+    if remind:
+        L.append("")
+        L.append("Still true, a reminder (the last one about each):")
+        for f in remind:
+            it = sent.items.get(f["id"], {})
+            via = it.get("via", "")
+            item(f, " (first sent %s%s)" % (utc(it.get("sent_at")), ", as to-do " + via if via.startswith("t") else ""))
+    L.append("")
+    L.append("Nothing needs a reply. File a to-do for the user only for what they must decide.")
+    return "\n".join(L)
+
+
+def todo_args(f):
+    q = "Steward: %s" % f["title"]
+    ctx = ("Filed by the steward, a rule-based check (no model), because a PR is open with red CI or with no "
+           "worker on it, and only you can decide what happens to it (fix it, land it, close it or leave it).\n\n"
+           "- %s\n- %s\n" % (f["evidence"], f["url"] or "(no link)"))
+    args = ["todo", "add", q[:200], "--kind", "action", "--no-wait", "--context", "-", "--json"]
+    if f.get("url"):
+        args += ["--link", f["url"]]
+    return args, ctx
+
+
+def comebye_cli(args, stdin):
+    exe = os.environ.get("COMEBYE_API_BIN") or shutil.which("comebye") or "comebye"
+    p = subprocess.run([exe] + args, input=stdin, capture_output=True, text=True, timeout=120)
+    if p.returncode != 0:
+        raise RuntimeError("comebye %s: %s" % (" ".join(args[:2]), (p.stderr or p.stdout).strip()[:300]))
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        return {}
+
+
+def baseline(p, conf, now=None):
+    """Record every finding there is now as sent and reminded, sending nothing.
+
+    Run once when the steward starts (or takes over from the model steward,
+    which already judged them all), so its first pass does not send the
+    whole backlog. A finding new after this is sent as usual."""
+    now = now or cb.now()
+    n = 0
+    with Sent(conf["sent"]) as sent:
+        for f in p.findings + [w for w in p.watch if w.get("id")]:
+            if f.get("who") == "info" or f["id"] in sent.items:
+                continue
+            sent.items[f["id"]] = {"title": f["title"], "first_seen": _iso(now), "last_seen": _iso(now),
+                                   "sent_at": _iso(now), "via": "baseline", "reminders": conf["max_reminders"],
+                                   "reminded_at": _iso(now)}
+            n += 1
+        sent.save()
+    return n
+
+
+def post(p, conf, dry_run=False, send=comebye_cli, now=None, out=sys.stdout):
+    """Act on the pass: one message to the coordinator, to-dos for the user. Returns a summary."""
+    now = now or cb.now()
+    if not conf["coordinator"]:
+        raise SystemExit("steward pass: --post needs \"coordinator\" in the config (the agent to message)")
+    path = conf["sent"]
+    summary = {"new": 0, "reminders": 0, "todos": [], "message": None, "forgot": [], "errors": []}
+    with Sent(path) as sent:
+        new, remind = plan(sent, p.findings, p.watch, now, conf)
+        to_file = [f for f in new if f["who"] == "user"][:conf["max_todos_per_pass"]]
+        # A user finding over the to-do limit waits for a later pass (it is not recorded as sent).
+        msg_new = [f for f in new if f["who"] == "coord"]
+        summary["new"], summary["reminders"] = len(to_file) + len(msg_new), len(remind)
+        for f in to_file:
+            args, ctx = todo_args(f)
+            if dry_run:
+                out.write("would file: comebye %s\n%s\n" % (" ".join(args[:3]), ctx))
+                continue
+            try:
+                r = send(args, ctx)
+            except Exception as e:
+                summary["errors"].append(str(e))
+                continue
+            tid = (r.get("todo") or {}).get("id", "")
+            summary["todos"].append(tid)
+            sent.items[f["id"]] = {"title": f["title"], "first_seen": _iso(now), "last_seen": _iso(now),
+                                   "sent_at": _iso(now), "via": tid, "reminders": 0}
+        if msg_new or remind:
+            text = message(p, msg_new, remind, sent, now)
+            summary["message"] = text
+            if dry_run:
+                out.write("would send to %s:\n%s\n" % (conf["coordinator"], text))
+            else:
+                try:
+                    r = send(["prompt", conf["coordinator"], "-", "--queue", "--json"], text)
+                except Exception as e:
+                    summary["errors"].append(str(e))
+                else:
+                    qid = (r.get("queued") or r).get("id", "") if isinstance(r, dict) else ""
+                    for f in msg_new:
+                        sent.items[f["id"]] = {"title": f["title"], "first_seen": _iso(now), "last_seen": _iso(now),
+                                               "sent_at": _iso(now), "via": qid, "reminders": 0}
+                    for f in remind:
+                        it = sent.items[f["id"]]
+                        it["reminders"] = it.get("reminders", 0) + 1
+                        it["reminded_at"] = _iso(now)
+        summary["forgot"] = forget(sent, now, conf)
+        if not dry_run:
+            sent.save()
+    return summary
+
 
 CONF = dict(DEFAULTS)
 
@@ -613,25 +878,66 @@ def load_config(path):
     if path:
         with open(os.path.expanduser(path)) as f:
             user = json.load(f)
-        unknown = set(user) - set(DEFAULTS) - {"_comment"}
+        unknown = set(user) - set(DEFAULTS) - OBSOLETE - {"_comment"}
         if unknown:
             raise SystemExit("steward pass: unknown config keys: %s" % ", ".join(sorted(unknown)))
+        old = sorted(set(user) & OBSOLETE)
+        if old:
+            sys.stderr.write("steward pass: config keys no longer used (the hub does those checks): %s\n" % ", ".join(old))
+        for k in OBSOLETE:
+            user.pop(k, None)
         conf.update(user)
-        if conf["notes"] and not os.path.isabs(os.path.expanduser(conf["notes"])):
-            conf["notes"] = os.path.join(os.path.dirname(os.path.abspath(path)), conf["notes"])
+        base = os.path.dirname(os.path.abspath(os.path.expanduser(path)))
+        for k in ("notes", "sent"):
+            if conf[k] and not os.path.isabs(os.path.expanduser(conf[k])):
+                conf[k] = os.path.join(base, conf[k])
+            elif conf[k]:
+                conf[k] = os.path.expanduser(conf[k])
+    else:
+        conf["sent"] = os.path.abspath(conf["sent"])
+    for k in ("host_idle", "followup_done"):
+        if conf.get(k):
+            try:
+                re.compile(conf[k])
+            except re.error as e:
+                raise SystemExit("steward pass: %s is not a valid regex: %s" % (k, e))
     return conf
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="pass.py", description="The steward's read-only pass (see the module doc).")
+    ap = argparse.ArgumentParser(prog="pass.py", description="The steward's pass (see the module doc).")
     ap.add_argument("--config", help="the steward's config (JSON; see tools/steward/config.example.json)")
     ap.add_argument("--json", action="store_true", help="print the result as JSON")
+    ap.add_argument("--post", action="store_true", help="act on the findings: message the coordinator, file to-dos, keep the sent record")
+    ap.add_argument("--dry-run", action="store_true", help="with --post: print what it would send, change nothing")
+    ap.add_argument("--baseline", action="store_true",
+                    help="record every finding there is now as already sent (and reminded), sending nothing: once, at the start")
     a = ap.parse_args(argv)
     CONF.clear()
     CONF.update(load_config(a.config))
-    p = Pass(CONF).run()
-    print(json.dumps(p.as_dict(), indent=1, default=str) if a.json else p.text())
-    return 0
+    p = Pass(CONF, posting=a.post or a.baseline).run()
+    if a.baseline:
+        n = baseline(p, CONF)
+        print("steward pass: baseline: %d findings recorded as sent in %s; nothing was sent%s" % (
+            n, CONF["sent"], "; %d checks failed: %s" % (len(p.errors), "; ".join(p.errors)) if p.errors else ""))
+        return 1 if p.errors else 0
+    if not a.post:
+        print(json.dumps(p.as_dict(), indent=1, default=str) if a.json else p.text())
+        return 0
+    s = post(p, CONF, dry_run=a.dry_run)
+    if a.json:
+        d = p.as_dict()
+        d["post"] = s
+        print(json.dumps(d, indent=1, default=str))
+    else:
+        # One line for the server's log; the errors, if any, after it.
+        print("steward pass: %d findings, %d new sent, %d reminders, %d to-dos filed%s%s%s" % (
+            len(p.findings), s["new"], s["reminders"], len(s["todos"]),
+            " (dry run)" if a.dry_run else "", "; %d checks failed" % len(p.errors) if p.errors else "",
+            "; %d sends failed" % len(s["errors"]) if s["errors"] else ""))
+        for e in p.errors + s["errors"]:
+            print("- " + e)
+    return 1 if s["errors"] else 0
 
 
 if __name__ == "__main__":

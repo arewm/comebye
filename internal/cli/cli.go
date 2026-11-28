@@ -107,6 +107,7 @@ func init() {
 		{"signin", "claude [--host H] [--login L] [--json]", "sign claude in on a host without a shell on it: prints the sign-in link, reads the one-time code the page shows from stdin and prints the result (the user's alone; the credential is written on that host by claude itself; --host defaults to this host)", cmdSignin},
 		{"whoami", "[--json]", "who this agent is to Comebye: id, host, hub", cmdWhoami},
 		{"api", "run FILE|- [ARGS...] | types [NAME...] | --help", "read the hub from one Python script instead of many calls: a read-only module (agents, ledger, to-dos, queue, pages, log, gh) with strict records generated from the hub's types; `comebye api --help` is the guide", cmdAPI},
+		{"steward", "pass --config FILE [--post [--dry-run] | --baseline] [--json]", "the steward's rule-based pass (no model): PRs, plans with idle slices, overdue loops, old queued prompts, answered to-dos nobody acted on, down hosts and watched PR comments; --post messages the config's coordinator once per finding (and reminds once), files a to-do where a PR needs the user, and keeps a sent record; the server runs it hourly with -steward FILE", cmdSteward},
 		{"help", "[COMMAND]", "this help", nil},
 	}
 }
