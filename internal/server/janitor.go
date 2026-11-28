@@ -30,7 +30,9 @@ import (
 //  7. reask: ask again where an UNSAFE answer went stale (every 2 m);
 //  8. scratch: prune the temporary directory (hourly);
 //  9. ship: copy idle session files to the archive and, on the hub, build
-//     the all-hosts recall index (archiveship.go).
+//     the all-hosts recall index (archiveship.go);
+// 10. steward: the steward's rule-based pass, hourly, on the host started
+//     with -steward (steward.go).
 //
 // Each stage keeps its own cadence and guards; only the clock is shared. A
 // stage is time-boxed as the agent-watch pass's steps are: the pass waits
@@ -170,6 +172,17 @@ func newJanitor(s *Server) *janitor {
 			on:  func() bool { return s.ship != nil },
 			run: func(ctx context.Context, now time.Time) { s.ship.step(ctx, now) },
 		},
+		{
+			name: "steward", long: true,
+			on:    func() bool { return s.steward != nil },
+			every: stewardEvery, first: stewardFirst,
+			run: func(ctx context.Context, now time.Time) { s.steward.step(ctx, now) },
+		},
+	}
+	if s.cfg.TestMode {
+		// The dev harness and live checks: seconds, not an hour.
+		st := j.stage("steward")
+		st.every, st.first = 20*time.Second, 3*time.Second
 	}
 	return j
 }

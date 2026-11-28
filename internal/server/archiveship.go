@@ -229,6 +229,14 @@ func flockTry(path string) (*os.File, error) {
 // runChild runs argv niced, in its own process group, holding lock, for at
 // most limit. It returns the end of its output.
 func (sh *shipper) runChild(ctx context.Context, lock *os.File, limit time.Duration, argv []string) ([]byte, error) {
+	return runNiced(ctx, limit, argv, sh.env(), []*os.File{lock}) // fd 3: the lock stays held while the child lives
+}
+
+// runNiced runs argv niced (nice 10, idle I/O where ionice exists), in its
+// own process group, with env and the extra files from fd 3 on, for at most
+// limit: then SIGTERM to the group, and SIGKILL shipKillDelay later. It
+// returns the end of its output.
+func runNiced(ctx context.Context, limit time.Duration, argv, env []string, extra []*os.File) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	if p, err := exec.LookPath("ionice"); err == nil {
@@ -238,11 +246,11 @@ func (sh *shipper) runChild(ctx context.Context, lock *os.File, limit time.Durat
 		argv = append([]string{p, "-n", "10"}, argv...)
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Env = sh.env()
+	cmd.Env = env
 	cmd.Stdin = nil
 	out := &tailBuffer{max: shipOutputKeep}
 	cmd.Stdout, cmd.Stderr = out, out // one writer: exec copies both through one pipe
-	cmd.ExtraFiles = []*os.File{lock} // fd 3: the lock stays held while the child lives
+	cmd.ExtraFiles = extra
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = shipKillDelay
@@ -258,15 +266,17 @@ func (sh *shipper) runChild(ctx context.Context, lock *os.File, limit time.Durat
 
 // env is the server's environment with the archive settings filled in
 // where it has none.
-func (sh *shipper) env() []string {
-	env := os.Environ()
+func (sh *shipper) env() []string { return mergeEnv(os.Environ(), sh.cfg.Env) }
+
+// mergeEnv is env with each of add whose key env has no value appended.
+func mergeEnv(env, add []string) []string {
 	have := map[string]bool{}
 	for _, kv := range env {
 		if k, v, ok := strings.Cut(kv, "="); ok && v != "" {
 			have[k] = true
 		}
 	}
-	for _, kv := range sh.cfg.Env {
+	for _, kv := range add {
 		if k, v, ok := strings.Cut(kv, "="); ok && v != "" && !have[k] {
 			env = append(env, kv)
 		}

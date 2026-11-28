@@ -147,6 +147,7 @@ func main() {
 		lockWait       = flag.Duration("lock-wait", envDuration("COMEBYE_LOCK_WAIT", 0), "when another comebye holds the state directory, retry this long before refusing to start (0 refuses at once); a Kubernetes replacement pod can set 30s")
 		healthAddr     = flag.String("health-addr", getenv("COMEBYE_HEALTH_ADDR"), "also serve /healthz and /readyz (nothing else, no login) on this address, e.g. :8743, for probes that cannot reach the loopback listener; empty (default) serves them on -addr only")
 		gpgWatch       = flag.Bool("gpg-watch", envBool("COMEBYE_GPG_WATCH", false), "on a host that uses GPG unlock with Face ID (comebye gpg setup): run the GPG watcher in the server, which ends an unlock after its 8 hours and files the one \"GPG is locked\" item while an agent here is active (it replaces the comebye-gpg-watch service); off by default")
+		stewardConf    = flag.String("steward", getenv("COMEBYE_STEWARD"), "the steward's config (tools/steward/config.example.json): run the steward's rule-based pass hourly in the server and act on it (comebye steward pass --post: a message to the coordinator it names, once per finding); set it on the one host that keeps that config; off when empty (default)")
 		showVersion    = flag.Bool("version", false, "print the version and exit")
 	)
 	flag.Var(&allowedKinds, "allowed-kinds", "the only agent kinds this host starts (comma-separated, e.g. pi); a seed that settings.json overrides; empty allows every installed kind")
@@ -505,6 +506,7 @@ func main() {
 		Usage:          server.UsageConfig{Off: !*usageOn, Interval: *usageEvery, Sources: usageSources(acfg.Sources())},
 		RecallIndex:    (&archive.Config{Index: *recallIndex}).IndexPath(),
 		ArchiveShip:    archiveShip(arch != nil, acfg, *archiveWorkers, *addr, expandHome(*stateDir), (&archive.Config{Index: *recallIndex}).IndexPath()),
+		Steward:        stewardPass(expandHome(*stewardConf), *addr, expandHome(*stateDir)),
 		Addr:           *addr,
 		AllowLogins:    logins,
 		// Checked again by ListenAndServe, so a library caller cannot
@@ -1049,6 +1051,24 @@ func usageSources(in []archive.Source) []usage.Source {
 		out = append(out, usage.Source{Kind: s.Kind, Root: s.Root})
 	}
 	return out
+}
+
+// stewardPass is the janitor's steward stage's setup (internal/server/steward.go):
+// nil without -steward. The child `comebye steward pass` reaches this server
+// (its address and state directory, for the agent token).
+func stewardPass(conf, addr, stateDir string) *server.StewardPass {
+	if conf == "" {
+		return nil
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		log.Printf("steward: the steward stage is off: %v", err)
+		return nil
+	}
+	if _, err := os.Stat(conf); err != nil {
+		log.Printf("steward: %v (the stage runs anyway and logs each failed pass)", err)
+	}
+	return &server.StewardPass{Bin: exe, Config: conf, Env: []string{"COMEBYE_STATE_DIR=" + stateDir, "COMEBYE_URL=http://" + addr}}
 }
 
 // archiveShip is the janitor's ship stage's setup (internal/server/archiveship.go):

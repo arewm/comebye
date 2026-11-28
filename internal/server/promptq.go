@@ -378,6 +378,10 @@ func canTakePrompt(a herdr.AgentInfo) bool {
 func queueText(p QueuedPrompt) string {
 	from := "the user"
 	switch {
+	case strings.HasPrefix(p.From, "an agent on ") && strings.HasSuffix(p.FromID, "/"):
+		// The agent role with no pane of its own (s.by, replyID): a script,
+		// such as the server's steward stage.
+		from = "an agent on " + safeText(strings.TrimPrefix(p.From, "an agent on "))
 	case p.FromID != "":
 		from = safeText(p.From)
 	case p.From == "comebye": // the hub's own (deliverOrQueue, a relay)

@@ -171,6 +171,7 @@ func TestJanitorStagesKeepTheirClocks(t *testing.T) {
 		"reask":      60,  // every 2 minutes
 		"scratch":    2,   // 2 minutes after the start, then hourly
 		"ship":       121, // every tick: each child keeps its own interval (archiveship.go)
+		"steward":    2,   // 5 minutes after the start, then hourly (steward.go)
 	}
 	mu.Lock()
 	defer mu.Unlock()

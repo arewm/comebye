@@ -31,7 +31,8 @@ Beyond watching agents, it can:
   Pages, and a **Status** screen of what needs you, what runs and what landed;
 - let a **coordinator** agent (Claude Code, Pi or others) organize work and
   tell you where things stand when you ask, and a **steward** check PRs, plans
-  and stuck work on a standing loop;
+  and stalled work every hour, with rules rather than a model, and tell the
+  coordinator once per finding (`tools/steward/README.md`);
 - **clean up**: sweeps remove finished sessions with nothing to lose (asking
   you about the rest, keeping branches) and archive stale work;
 - run workers on **VMs** (GCE, AWS or KubeVirt), started when work arrives and

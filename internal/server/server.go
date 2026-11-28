@@ -69,6 +69,9 @@ type Config struct {
 	// ArchiveShip, when set, is the janitor's ship stage: copy session files
 	// to the archive, and on the hub build the recall index (archiveship.go).
 	ArchiveShip *ArchiveShip
+	// Steward, when set, is the janitor's steward stage: the steward's
+	// rule-based pass, hourly, acting on its findings (steward.go).
+	Steward *StewardPass
 	// RecallIndex is the transcript index file the app searches, read-only.
 	// Empty, or no such file: the app says there is no index.
 	RecallIndex string
@@ -409,6 +412,9 @@ type Server struct {
 	// stage, nil where no archive is set up (archiveship.go).
 	janitor *janitor
 	ship    *shipper
+	// steward is the janitor's steward stage, nil unless -steward is set
+	// (steward.go).
+	steward *stewarder
 	// usage counts tokens (usage.go); nil when off.
 	usage *usageState
 
@@ -581,6 +587,7 @@ func New(cfg Config, client *herdr.Client, manager *state.Manager) *Server {
 		s.rolloutPush = manager.Dispatcher().NotifyRollout
 	}
 	s.ship = newShipper(s, cfg.ArchiveShip)
+	s.steward = newStewarder(s, cfg.Steward)
 	s.janitor = newJanitor(s)
 	s.relCache.ttl = relHostsTTL
 	if cfg.TestMode {
