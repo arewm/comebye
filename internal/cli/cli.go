@@ -12,6 +12,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/jhjaggars/comebye/internal/buildout"
+	"github.com/jhjaggars/comebye/internal/herdr"
 	"io"
 	"net/http"
 	"net/url"
@@ -57,29 +58,29 @@ var commands []command
 
 func init() {
 	commands = []command{
-		{"agents", "[--host H] [--long [--over 2h]] [--json]", "every agent on every host: project, branch, status, role; --long lists only workers running longer than --over, with their latest progress note and its age", cmdAgents},
-		{"board", "[--json]", "the hub's board as plain text: needs you, running, waiting, landing, landed (recent) and what the hub did, one short line per item with its status and age; the coordinator may read it", cmdBoard},
-		{"log", "[--since 24h] [--kind K,K] [--limit N] [--json]", "what the hub handled itself instead of messaging you: work that landed, agents parked or removed automatically, handoffs cleaned up, dialogs that cleared, prompts held for typing; newest first", cmdLog},
-		{"ledger", "[--active | --archived] [--json]", "the hub's handoffs: status, branch, worker, report, marks, hints; --archived shows only the archived ones", cmdLedger},
+		{"agents", "", "", cmdAgents}, // agentsSpec
+		{"board", "", "", cmdBoard},   // boardSpec
+		{"log", "", "", cmdLog},       // logSpec
+		{"ledger", "", "", cmdLedger}, // ledgerSpec
 		{"archived", "[list] | add NAME --reason R | restore NAME [--resume]  [--json]", "finished work put away: list the archived sessions (project, branch, why, commits not in main, what is left, disk, build output freed), archive one at once, or bring one back to the state it was archived from (--resume also resumes its pane). The hub archives finished work by itself after 7 days without progress (3 for research, plan, review, spike, poc, eval and test work); it keeps the worktree source, branches and transcript and clears only regenerable build output. Archiving and restoring are the user's or a coordinator's", cmdArchived},
-		{"read", "AGENT [--lines N] [--report [--summary]] [--json]", "an agent's recent messages, or its final report (--summary: just its Summary and Decisions for the user)", cmdRead},
+		{"read", "", "", cmdRead}, // readSpec
 		{"inspect", "AGENT [--diff] [--json]", "an agent's git state on its host: uncommitted files, unmerged and unpushed commits", cmdInspect},
-		{"handoff", "--host H --repo PATH --branch B [--base X] [--kind K] [--model M] [--thinking T] [--name N] --brief FILE|- [--plan ID] [--json]", "hand work to a new worker on its own branch and worktree", cmdHandoff},
+		{"handoff", "", "", cmdHandoff}, // handoffSpec
 		{"model", "AGENT [MODEL] [--thinking T] [--json]", "switch a running agent's model (claude, pi; it must be idle); pi also takes --thinking", cmdModel},
 		{"models", "[--host H] [--kind K] [--json]", "the models an agent kind can be started with on a host (for `handoff --model`)", cmdModels},
 		{"plan", "create --title T --size N | show ID | list [--json]", "group handoffs into one change: the user is told once when all of them are done", cmdPlan},
 		{"release", "ID [--json]", "start a handoff that is waiting for earlier steps now (e.g. a step that went idle without reporting)", cmdRelease},
 		{"cancel", "ID [--json]", "give up on a handoff that is waiting for earlier steps", cmdCancel},
-		{"loop", "set NAME [--every D] [--text T] | clear NAME  [--json]", "register a running worker (handoff id, worker name or branch) as a standing loop that runs a pass every D (e.g. an hourly steward): the hub sends it the loop text as a prompt each time a pass is due, D after the last pass ended (never while one runs or is still queued), so the worker schedules nothing itself (no ScheduleWakeup or cron; pi workers can loop too). Its pass ends are \"between passes\", not finished, so no finished notice goes out and the sweep leaves it alone. clear takes the loop off and stops the passes", cmdLoop},
-		{"report", "FILE|- | --progress [--phase rebase|tests|push|ci] TEXT|-", "(workers) declare yourself done and send your final report to whoever handed you the task; --progress sends a short note on what you are doing instead, which is not a report and finishes nothing; its TEXT is the note itself (a lone - reads it from stdin, never a file name), and a failure prints an error and exits non-zero", cmdReport},
-		{"prompt", "AGENT TEXT|- [--queue] [--json]", "send an agent a message; --queue holds it until the agent can take it", cmdPrompt},
-		{"land", "AGENT --note \"<the user's OK>\" [--base main] [--branch B] [--deploy] [--queue] [--json]", "after the user OKs it, record the approval and tell a finished worker to land its own work: rebase as plain commits, test, fast-forward push, watch CI, delete its branch, report; the hub then checks it landed", cmdLand},
+		{"loop", "", "", cmdLoop},     // loopSpec
+		{"report", "", "", cmdReport}, // reportSpec
+		{"prompt", "", "", cmdPrompt}, // promptSpec
+		{"land", "", "", cmdLand},     // landSpec
 		{"queue", "[AGENT] [--all] [--cancel ID] [--json]", "prompts queued with `prompt --queue`: pending ones, or withdraw one", cmdQueue},
-		{"todo", "", "", cmdTodo}, // args and summary: todoSpec
-		{"publish", "FILE|- [--title T] [--kind html|md] [--key K | --update ID] [--if-version N] [--handoff ID] [--json]", "publish an HTML or Markdown page (a report, a chart, a write-up) to the hub and print its link; the user reads it in the app's Pages. --update ID or --key K adds a version to the same link", cmdPublish},
-		{"pages", "", "", cmdPages}, // args and summary: pagesSpec
-		{"coordinator", "digest [--hook [--note]] [--harness H] | install-hook [--uninstall] | status [--refresh] | reset [AGENT] | main [AGENT] | new NAME [--host H] [--dir DIR] | list", "the coordinator's in-place context reset: `digest` prints what a fresh session needs (the SessionStart hook injects it after the hub's /clear), `install-hook` writes the coordinator-only Claude settings that do so, `status` shows the last reset, `reset` (the user's alone) clears the coordinator's context now, `main` shows or sets (the user's alone) the main coordinator that events nobody owns go to, `new` (the user's alone) starts another coordinator with its own context, notes and digest, `list` shows each one with its host, pane, notes file and open work", cmdCoordinator},
-		{"hook", "stop", "(a Claude Code Stop hook's body; the comebye-hub mod runs it) reads the hook's JSON on stdin and, when the turn ended with questions for the user and no `comebye todo add` ran in it, answers a block that asks the agent to file them; once per turn", cmdHook},
+		{"todo", "", "", cmdTodo},               // args and summary: todoSpec
+		{"publish", "", "", cmdPublish},         // publishSpec
+		{"pages", "", "", cmdPages},             // args and summary: pagesSpec
+		{"coordinator", "", "", cmdCoordinator}, // coordinatorSpec
+		{"hook", "", "", cmdHook},               // hookSpec
 		{"skill", "install|status [--claude] [--pi] [--force] [--json]", "install the comebye-pages skill (how to make a good page) where claude (~/.claude/skills) and pi (~/.pi/agent/skills) find it, or say whether it is there and current; never replaces a copy you edited unless --force", cmdSkill},
 		{"mod", "install [--with coord-window] [--dir D] [--force] [--no-claude] [--if-installed] | status | uninstall  [--json]", "Claude Code mods for agents: a status band above the prompt, instant /todo /handoff /show commands and warn-only guard notices (coord-window is early access, for a coordinator, and only installed with --with). install writes the mods folder from this binary and adds it as the local marketplace comebye-mods (a newer comebye only rewrites the files); status says whether it is current; uninstall removes only what comebye wrote. Other plugins and marketplaces are never touched", cmdMod},
 		{"mark", "AGENT --reason R [--discard [--delivered PAGE,… [--not-captured TEXT]]] [--no-ask] [--wait] [--json]", "propose removing a session, or discarding its work (asks the session first; the user confirms in the app). --delivered records the Pages that capture the work, so its notes and docs are listed as captured, not as warnings", cmdMark},
@@ -93,15 +94,15 @@ func init() {
 		{"sweep", "[--build-output [--clear-build-output] [--host H] [--login L]] [--dry-run] [--idle-after D] [--notify] [--json]", "find finished workers, check each on its host and mark the ones with nothing to lose as ready to remove; list the rest with why (never removes anything)", cmdSweep},
 		{"unmark", "AGENT [--json]", "withdraw a removal proposal", cmdUnmark},
 		{"reask", "AGENT [--item N] [--json]", "ask a marked session again what is left to finish", cmdReask},
-		{"usage", "[--by kind|model|host|project|role|purpose|handoff|session|token] [--since 14d|DATE] [--until D] [--bucket hour|day] [--project P --handoff ID ...] [--limit N] [--login L] [--json]", "tokens spent by agents: fresh tokens (input + output + cache writes) with cache reads apart, by kind, model, host, project, role, purpose, handoff or session, with top handoffs and sessions and cache efficiency; dollars are list-price estimates. The user's, and a coordinator's", cmdUsage},
+		{"usage", "", "", cmdUsage}, // usageSpec
 		{"settings", "[show | set [--default-kind K] [--allow K,K|any] [--model KIND=M] [--thinking pi=LEVEL] | clear [--field default-kind|allowed|models]] [--host H] [--login L] [--json]", "a host's agent settings: the kind, model and thinking level a start uses when none is asked for, and the kinds it may start. Anyone reads them; setting is the user's alone", cmdSettings},
 		{"peer", "list | show NAME | add NAME URL[|URL...] [--tag T] | remove NAME  [--login L] [--json]", "(hub, the user's alone) the hub's peers: list them with their status and version, add one live, or remove a dynamic one; peers set with -peers are listed but only changed by editing the hub's environment", cmdPeer},
-		{"stt", "fetch | status [--verify] [--state-dir DIR] [--json]", "voice input for the app's mic buttons: `fetch` downloads the speech model and runtime once on this host from pinned upstream URLs, checked against pinned SHA-256s; `status` says whether they are installed (this host only)", cmdSTT},
+		{"stt", "", "", cmdSTT}, // sttSpec
 		{"playbook", "[--harness pi|claude|generic]", "print the coordinator playbook", cmdPlaybook},
 		{"presets", "claude|pi|generic", "print how to let a harness run comebye without prompts", cmdPresets},
-		{"archive", "keygen --out DIR | run | verify | status | index [--ledger FILE|auto|none] [--git=false] [--gh] | restore SESSION --to DIR | delete SESSION [--yes] | summary SESSION TEXT|- | rewrap --to-dir DIR [--to-encryption age|none --to-recipient KEYS]  --encryption age|none [--dir D | --s3 URL --s3-credentials F] [--recipient K --identity F] [--json]", "keep every agent session forever: byte-exact, encrypted, append-only copies of Claude and pi session files, and an index to search them", cmdArchive},
-		{"recall", "", "", cmdRecall}, // args and summary: recallSpec
-		{"gpg", "setup --key FPR [--host NAME] [--yes] | status [--json] | unlock [--force] [--json] | lock | reset [--yes] | complete REQUEST_ID [--answer FILE|-] | watch [--once] [--every D]", "unlock this host's GPG key with a passkey (Face ID): the passphrase is stored only encrypted under a key that exists after the passkey; the host checks the passkey itself against the ones pinned at setup; an unlock lasts a fixed 8 hours; this host only. watch is the host's timer, run as a service: it ends an unlock at its 8 hours and, while an agent is active on a locked host, files the one \"GPG is locked\" item (and takes it back once the key is unlocked); a worker whose signed commit fails runs unlock", cmdGPG},
+		{"archive", "", "", cmdArchive}, // archiveSpec
+		{"recall", "", "", cmdRecall},   // args and summary: recallSpec
+		{"gpg", "", "", cmdGPG},         // gpgSpec
 		{"idle", "[--minutes N] [--blocked-max-minutes N] [--json] [--dry-run]", "exit 0 when this host has been idle for N minutes (default 120): no herdr agent working or blocked (blocked counts for a day), no hold from work in flight or an upgrade, and no interactive ssh session; exit 1 otherwise. Poll it: a poll that sees activity renews the clock. This host only", cmdIdle},
 		{"upgrade", "[--version vX.Y.Z|latest | --from-source [--ref R] [--repo DIR]] [--dry-run] [--force] [--rollback] [--restart auto|systemd|exit [--pid N]]", "install a new comebye over this one and restart it: a verified release (default) or a source build; smoke-checks and rolls back by itself; restarts the user service, or with --restart exit (the default without systemd) stops the server so its supervisor starts it again; this host only", cmdUpgrade},
 		{"signin", "claude [--host H] [--login L] [--json]", "sign claude in on a host without a shell on it: prints the sign-in link, reads the one-time code the page shows from stdin and prints the result (the user's alone; the credential is written on that host by claude itself; --host defaults to this host)", cmdSignin},
@@ -122,9 +123,26 @@ func init() {
 // specs are the commands described by a cmdSpec (spec.go); later slices
 // move every command here.
 var specs = map[string]*cmdSpec{
-	"todo":   todoSpec,
-	"pages":  pagesSpec,
-	"recall": recallSpec,
+	"usage":       usageSpec,
+	"publish":     publishSpec,
+	"land":        landSpec,
+	"handoff":     handoffSpec,
+	"prompt":      promptSpec,
+	"report":      reportSpec,
+	"read":        readSpec,
+	"ledger":      ledgerSpec,
+	"log":         logSpec,
+	"board":       boardSpec,
+	"agents":      agentsSpec,
+	"archive":     archiveSpec,
+	"coordinator": coordinatorSpec,
+	"gpg":         gpgSpec,
+	"loop":        loopSpec,
+	"hook":        hookSpec,
+	"stt":         sttSpec,
+	"todo":        todoSpec,
+	"pages":       pagesSpec,
+	"recall":      recallSpec,
 }
 
 // IsCommand reports whether name is a subcommand (main uses it to choose
@@ -210,8 +228,10 @@ func Run(args []string, e *Env) int {
 			return 0
 		case errors.As(err, &ue):
 			fmt.Fprintf(e.Stderr, "comebye %s: %s\nusage: comebye %s %s\n", c.name, ue.msg, c.name, c.args)
-			if specs[c.name] != nil {
+			if s := specs[c.name]; s != nil && len(s.verbs) > 0 {
 				fmt.Fprintf(e.Stderr, "`comebye %s --help` (or `comebye %s VERB --help`) shows the flags and examples.\n", c.name, c.name)
+			} else if s != nil {
+				fmt.Fprintf(e.Stderr, "`comebye %s --help` shows the flags and examples.\n", c.name)
 			}
 			return 2
 		default:
@@ -402,16 +422,42 @@ func worktreeParts(cwd string) (repo, branch string, ok bool) {
 	return parts[0], parts[1], true
 }
 
+// agentsOpts are agents's flags (agentsSpec.flags binds them).
+type agentsOpts struct {
+	asJSON bool
+	hostF  string
+	long   bool
+	overF  string
+}
+
+func (o *agentsOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.hostF, "host", "", "only this host's agents")
+	fs.BoolVar(&o.long, "long", false, "only workers that have run longer than --over, with their latest progress note and its age")
+	fs.StringVar(&o.overF, "over", "2h", "with --long, how long a worker must have run (a duration such as 90m or 2h)")
+}
+
+var agentsSpec = &cmdSpec{
+	name:         "agents",
+	flags:        func(fs *flag.FlagSet) { new(agentsOpts).bind(fs) },
+	summary:      "every agent on every host: project, branch, status, role; --long lists only workers running longer than --over, with their latest progress note and its age",
+	placeholders: map[string]string{"host": "HOST", "over": "DURATION"},
+	examples: []string{
+		`comebye agents`,
+		`comebye agents --host myhost --json`,
+		`comebye agents --long --over 90m`,
+	},
+}
+
 func cmdAgents(e *Env, args []string) error {
+	var o agentsOpts
 	fs := flag.NewFlagSet("agents", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	hostF := fs.String("host", "", "only this host's agents")
-	long := fs.Bool("long", false, "only workers that have run longer than --over, with their latest progress note and its age")
-	overF := fs.String("over", "2h", "with --long, how long a worker must have run (a duration such as 90m or 2h)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, agentsSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, hostF, long, overF := &o.asJSON, &o.hostF, &o.long, &o.overF
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
 	}
@@ -425,6 +471,9 @@ func cmdAgents(e *Env, args []string) error {
 	}
 	ar, err := c.getAgents()
 	if err != nil {
+		return err
+	}
+	if err := knownHost(ar, *hostF); err != nil {
 		return err
 	}
 	who, _ := c.getWhoami()
@@ -622,17 +671,62 @@ func versionWarnings(hosts []apiHost) []string {
 	return out
 }
 
+// knownHost: a --host filter that names no host the hub knows is a usage
+// error ("no such host"), not an empty list.
+func knownHost(ar *agentsResp, host string) error {
+	if host == "" || len(ar.Hosts) == 0 {
+		return nil // no filter, or a hub too old to list its hosts
+	}
+	var names []string
+	for _, h := range ar.Hosts {
+		if h.Name == host {
+			return nil
+		}
+		names = append(names, h.Name)
+	}
+	for _, a := range ar.Agents {
+		if a.Host == host {
+			return nil
+		}
+	}
+	sort.Strings(names)
+	return usageErr("no such host %q (the hub knows %s)", host, strings.Join(names, ", "))
+}
+
 // ---- ledger ----
 
+// ledgerOpts are ledger's flags (ledgerSpec.flags binds them).
+type ledgerOpts struct {
+	asJSON       bool
+	active       bool
+	archivedOnly bool
+}
+
+func (o *ledgerOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&o.active, "active", false, "hide removed and failed handoffs")
+	fs.BoolVar(&o.archivedOnly, "archived", false, "show only the archived handoffs (`comebye archived` lists them with what they hold)")
+}
+
+var ledgerSpec = &cmdSpec{
+	name:    "ledger",
+	flags:   func(fs *flag.FlagSet) { new(ledgerOpts).bind(fs) },
+	summary: "the hub's handoffs: status, branch, worker, report, marks, hints; --archived shows only the archived ones",
+	examples: []string{
+		`comebye ledger --active`,
+		`comebye ledger --archived --json`,
+	},
+}
+
 func cmdLedger(e *Env, args []string) error {
+	var o ledgerOpts
 	fs := flag.NewFlagSet("ledger", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	active := fs.Bool("active", false, "hide removed and failed handoffs")
-	archivedOnly := fs.Bool("archived", false, "show only the archived handoffs (`comebye archived` lists them with what they hold)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, ledgerSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, active, archivedOnly := &o.asJSON, &o.active, &o.archivedOnly
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
 	}
@@ -809,16 +903,42 @@ type apiMessage struct {
 	Ms     int64  `json:"ms"`
 }
 
+// readOpts are read's flags (readSpec.flags binds them).
+type readOpts struct {
+	asJSON  bool
+	lines   int
+	report  bool
+	summary bool
+}
+
+func (o *readOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.IntVar(&o.lines, "lines", 20, "how many recent messages (raw terminal: lines)")
+	fs.BoolVar(&o.report, "report", false, "print a worker's final report from the ledger (any other agent: its last reply)")
+	fs.BoolVar(&o.summary, "summary", false, "with --report: only the report's Summary and Decisions for the user, and a list of the other sections (the full report is one command away)")
+}
+
+var readSpec = &cmdSpec{
+	name:         "read",
+	flags:        func(fs *flag.FlagSet) { new(readOpts).bind(fs) },
+	summary:      "an agent's recent messages, or its final report (--summary: just its Summary and Decisions for the user)",
+	args:         "AGENT",
+	placeholders: map[string]string{"lines": "N"},
+	examples: []string{
+		`comebye read laharl/w1Q:p1 --lines 50`,
+		`comebye read feat-x --report --summary`,
+	},
+}
+
 func cmdRead(e *Env, args []string) error {
+	var o readOpts
 	fs := flag.NewFlagSet("read", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	lines := fs.Int("lines", 20, "how many recent messages (raw terminal: lines)")
-	report := fs.Bool("report", false, "print a worker's final report from the ledger (any other agent: its last reply)")
-	summary := fs.Bool("summary", false, "with --report: only the report's Summary and Decisions for the user, and a list of the other sections (the full report is one command away)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, readSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, lines, report, summary := &o.asJSON, &o.lines, &o.report, &o.summary
 	if len(pos) != 1 {
 		return usageErr("want exactly one AGENT")
 	}
@@ -1400,28 +1520,74 @@ func shortTip(sha string) string {
 
 // ---- handoff ----
 
+// handoffOpts are handoff's flags (handoffSpec.flags binds them).
+type handoffOpts struct {
+	asJSON   bool
+	host     string
+	repo     string
+	branch   string
+	base     string
+	kind     string
+	purpose  string
+	loop     string
+	name     string
+	model    string
+	thinking string
+	brief    string
+	plan     string
+	after    stringList
+}
+
+func (o *handoffOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.host, "host", "", "the host to run the worker on")
+	fs.StringVar(&o.repo, "repo", "", "the repository's primary checkout (absolute path on that host)")
+	fs.StringVar(&o.branch, "branch", "", "the worker's branch (created from --base when new)")
+	fs.StringVar(&o.base, "base", "", "the base branch (default: the repository's default branch)")
+	fs.StringVar(&o.kind, "kind", "", "the agent kind (default: the host's own default, see `comebye settings --host H`; naming another kind is allowed but warned about, and refused outside the host's allowed kinds)")
+	fs.StringVar(&o.purpose, "purpose", "", "the branch is not meant to merge (smoke is test): its report is the deliverable, so the board lists it under Reports and the sweep apart. Left out, the hub infers it from the branch prefix (research/, plan/, poc/, eval/, test/, …) and says so")
+	fs.StringVar(&o.purpose, "workflow", "", "the same as --purpose")
+	fs.StringVar(&o.loop, "loop", "", "what this worker keeps doing, e.g. \"watch PR 118 until merged or CI red\": it is meant to keep looping, so the hub nudges it if it goes idle with nothing running (10 minutes idle, again 20 minutes later, then tells you)")
+	fs.StringVar(&o.name, "name", "", "the worker's name (default: from the branch)")
+	fs.StringVar(&o.model, "model", "", "the worker's model (see `comebye models`; default: the agent's own)")
+	fs.StringVar(&o.thinking, "thinking", "", "pi's thinking level (default: pi's own)")
+	fs.StringVar(&o.brief, "brief", "", "the brief: a markdown file, or - for stdin")
+	fs.StringVar(&o.plan, "plan", "", "join this plan (from `comebye plan create`)")
+	fs.Var(&o.after, "after", "wait for this earlier step of the plan (its id or branch; repeat or comma-separate) and start when it has reported")
+}
+
+var handoffSpec = &cmdSpec{
+	name:    "handoff",
+	flags:   func(fs *flag.FlagSet) { new(handoffOpts).bind(fs) },
+	summary: "hand work to a new worker on its own branch and worktree",
+	args:    "--host H --repo PATH --branch B --brief FILE|-",
+	enums: map[string]enum{
+		"kind":     oneOf(herdr.AgentKinds...),
+		"thinking": oneOf(thinkingLevels...),
+		"purpose":  oneOf(append(append([]string{}, ledger.DisposablePurposes...), "smoke")...),
+		"workflow": oneOf(append(append([]string{}, ledger.DisposablePurposes...), "smoke")...),
+	},
+	placeholders: map[string]string{
+		"host": "HOST", "repo": "PATH", "branch": "BRANCH", "base": "BRANCH", "brief": "FILE|-", "plan": "ID",
+		"after": "ID|BRANCH", "loop": "TEXT", "name": "NAME", "model": "MODEL",
+	},
+	examples: []string{
+		`comebye handoff --host myhost --repo /home/me/code/app --branch feat/x --brief brief.md`,
+		`comebye handoff --host myhost --repo /home/me/code/app --branch research/y --purpose research --brief - < brief.md`,
+		`comebye handoff --host myhost --repo /home/me/code/app --branch feat/z --plan p0123456789 --after feat/x --brief brief.md`,
+	},
+}
+
 func cmdHandoff(e *Env, args []string) error {
+	var o handoffOpts
 	fs := flag.NewFlagSet("handoff", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	host := fs.String("host", "", "the host to run the worker on")
-	repo := fs.String("repo", "", "the repository's primary checkout (absolute path on that host)")
-	branch := fs.String("branch", "", "the worker's branch (created from --base when new)")
-	base := fs.String("base", "", "the base branch (default: the repository's default branch)")
-	kind := fs.String("kind", "", "the agent kind (default: the host's own default, see `comebye settings --host H`; naming another kind is allowed but warned about, and refused outside the host's allowed kinds)")
-	purpose := fs.String("purpose", "", strings.Join(ledger.DisposablePurposes, ", ")+" (smoke is test) when the branch is not meant to merge: its report is the deliverable, so the board lists it under Reports and the sweep apart. Left out, the hub infers it from the branch prefix (research/, plan/, poc/, eval/, test/, …) and says so")
-	fs.StringVar(purpose, "workflow", "", "the same as --purpose")
-	loop := fs.String("loop", "", "what this worker keeps doing, e.g. \"watch PR 118 until merged or CI red\": it is meant to keep looping, so the hub nudges it if it goes idle with nothing running (10 minutes idle, again 20 minutes later, then tells you)")
-	name := fs.String("name", "", "the worker's name (default: from the branch)")
-	model := fs.String("model", "", "the worker's model (see `comebye models`; default: the agent's own)")
-	thinking := fs.String("thinking", "", "pi's thinking level: "+strings.Join(thinkingLevels, ", ")+" (default: pi's own)")
-	brief := fs.String("brief", "", "the brief: a markdown file, or - for stdin")
-	plan := fs.String("plan", "", "join this plan (from `comebye plan create`)")
-	var after stringList
-	fs.Var(&after, "after", "wait for this earlier step of the plan (its id or branch; repeat or comma-separate) and start when it has reported")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, handoffSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	after := o.after
+	asJSON, host, repo, branch, base, kind, purpose, loop, name, model, thinking, brief, plan := &o.asJSON, &o.host, &o.repo, &o.branch, &o.base, &o.kind, &o.purpose, &o.loop, &o.name, &o.model, &o.thinking, &o.brief, &o.plan
 	switch {
 	case len(pos) > 0:
 		return usageErr("unexpected argument %q", pos[0])
@@ -1523,14 +1689,37 @@ func purposeLabel(purpose, source string) string {
 
 // ---- prompt ----
 
+// promptOpts are prompt's flags (promptSpec.flags binds them).
+type promptOpts struct {
+	asJSON bool
+	queue  bool
+}
+
+func (o *promptOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&o.queue, "queue", false, "hold the prompt on the hub and send it once the agent is idle with no question open (up to 2 hours) instead of failing; for a parked agent it is held up to 7 days and sent after it is resumed")
+}
+
+var promptSpec = &cmdSpec{
+	name:    "prompt",
+	flags:   func(fs *flag.FlagSet) { new(promptOpts).bind(fs) },
+	summary: "send an agent a message; --queue holds it until the agent can take it",
+	args:    "AGENT TEXT|-",
+	examples: []string{
+		`comebye prompt laharl/w1Q:p1 "rebase onto main and rerun the tests"`,
+		`comebye prompt feat-x - --queue < note.md`,
+	},
+}
+
 func cmdPrompt(e *Env, args []string) error {
+	var o promptOpts
 	fs := flag.NewFlagSet("prompt", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	queue := fs.Bool("queue", false, "hold the prompt on the hub and send it once the agent is idle with no question open (up to 2 hours) instead of failing; for a parked agent it is held up to 7 days and sent after it is resumed")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, promptSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, queue := &o.asJSON, &o.queue
 	if len(pos) < 2 {
 		return usageErr("want AGENT and TEXT (or - to read stdin)")
 	}
@@ -1642,21 +1831,53 @@ func landPrompt(base string, deploy bool, branch string, ahead int) string {
 	return b.String()
 }
 
+// landOpts are land's flags (landSpec.flags binds them).
+type landOpts struct {
+	asJSON bool
+	queue  bool
+	base   string
+	deploy bool
+	note   string
+	branch string
+	status bool
+	move   int
+	skip   bool
+}
+
+func (o *landOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&o.queue, "queue", false, "hold the prompt on the hub and send it once the agent is idle with no question open (up to 2 hours) instead of failing")
+	fs.StringVar(&o.base, "base", "main", "the branch to land on")
+	fs.BoolVar(&o.deploy, "deploy", false, "also deploy after CI is green (only when the user asked for it)")
+	fs.StringVar(&o.note, "note", "", "how the user OKed landing, in their words (required)")
+	fs.StringVar(&o.branch, "branch", "", "the branch the work lands from, when it is not the handoff's own (a follow-on task on a new branch); the hub's landing check follows it")
+	fs.BoolVar(&o.status, "status", false, "show the landing queues (who is landing, who waits) instead of landing")
+	fs.IntVar(&o.move, "move", 0, "move AGENT's landing to this place in its queue (1 is the front; the one landing now keeps the front)")
+	fs.BoolVar(&o.skip, "skip", false, "send AGENT's landing to the back of its queue; if it is landing now, its turn passes to the next worker")
+}
+
+var landSpec = &cmdSpec{
+	name:         "land",
+	flags:        func(fs *flag.FlagSet) { new(landOpts).bind(fs) },
+	summary:      "after the user OKs it, record the approval and tell a finished worker to land its own work: rebase as plain commits, test, fast-forward push, watch CI, delete its branch, report; the hub then checks it landed. --status shows the landing queues; --move and --skip reorder them",
+	args:         "AGENT --note TEXT | --status | AGENT --move N | AGENT --skip",
+	placeholders: map[string]string{"note": `"THE USER'S OK"`, "base": "BRANCH", "branch": "BRANCH", "move": "N"},
+	examples: []string{
+		`comebye land feat-x --note "user: yes, land it"`,
+		`comebye land --status`,
+		`comebye land feat-x --move 1`,
+	},
+}
+
 func cmdLand(e *Env, args []string) error {
+	var o landOpts
 	fs := flag.NewFlagSet("land", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	queue := fs.Bool("queue", false, "hold the prompt on the hub and send it once the agent is idle with no question open (up to 2 hours) instead of failing")
-	base := fs.String("base", "main", "the branch to land on")
-	deploy := fs.Bool("deploy", false, "also deploy after CI is green (only when the user asked for it)")
-	note := fs.String("note", "", "how the user OKed landing, in their words (required)")
-	branch := fs.String("branch", "", "the branch the work lands from, when it is not the handoff's own (a follow-on task on a new branch); the hub's landing check follows it")
-	status := fs.Bool("status", false, "show the landing queues (who is landing, who waits) instead of landing")
-	move := fs.Int("move", 0, "move AGENT's landing to this place in its queue (1 is the front; the one landing now keeps the front)")
-	skip := fs.Bool("skip", false, "send AGENT's landing to the back of its queue; if it is landing now, its turn passes to the next worker")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, landSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, queue, base, deploy, note, branch, status, move, skip := &o.asJSON, &o.queue, &o.base, &o.deploy, &o.note, &o.branch, &o.status, &o.move, &o.skip
 	if *status {
 		if len(pos) != 0 {
 			return usageErr("--status takes no AGENT")
@@ -2440,27 +2661,49 @@ func loopNote(e *Env, en apiEntry) string {
 	return n + ": " + en.Loop
 }
 
+type loopOpts struct {
+	json        bool
+	every, text string
+}
+
+func (o *loopOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.json, "json", false, "machine-readable output")
+	fs.StringVar(&o.every, "every", "", "set: how often the hub sends it a pass, e.g. 1h or 90m (1m to 168h), counted from the end of the last pass; left out, no passes, only the default loop nudge (10 minutes idle)")
+	fs.StringVar(&o.text, "text", "", "set: what one pass does, sent as the pass prompt (left out, its handoff's --loop text, else a generic line)")
+}
+
+var loopSpec = &cmdSpec{
+	name:         "loop",
+	summary:      "register a running worker (handoff id, worker name or branch) as a standing loop that runs a pass every D (e.g. an hourly steward): the hub sends it the loop text as a prompt each time a pass is due, D after the last pass ended (never while one runs or is still queued), so the worker schedules nothing itself (no ScheduleWakeup or cron; pi workers can loop too). Its pass ends are \"between passes\", not finished, so no finished notice goes out and the sweep leaves it alone. clear takes the loop off and stops the passes",
+	flags:        func(fs *flag.FlagSet) { new(loopOpts).bind(fs) },
+	common:       []string{"json"},
+	placeholders: map[string]string{"every": "DURATION", "text": "TEXT"},
+	examples: []string{
+		`comebye loop set steward --every 1h --text "run a steward pass"`,
+		`comebye loop clear hd0123456789`,
+	},
+	verbs: []verbSpec{
+		{name: "set", args: "WORKER", summary: "make the worker (a handoff id, worker name or branch; see `comebye ledger`) a loop worker", flags: []string{"every", "text"},
+			examples: []string{`comebye loop set steward --every 1h --text "run a steward pass"`, `comebye loop set feat/watch-pr`}},
+		{name: "clear", args: "WORKER", summary: "take the loop off: its next pass end finishes it as usual",
+			examples: []string{`comebye loop clear steward`}},
+	},
+}
+
 func cmdLoop(e *Env, args []string) error {
-	if len(args) == 0 || (args[0] != "set" && args[0] != "clear") {
-		return usageErr("want `comebye loop set NAME [--every D] [--text T]` or `comebye loop clear NAME`")
-	}
-	verb := args[0]
-	fs := flag.NewFlagSet("loop "+verb, flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	every := fs.String("every", "", "how often the hub sends it a pass, e.g. 1h or 90m, counted from the end of the last pass (set only); left out, no passes, only the default loop nudge (10 minutes idle)")
-	text := fs.String("text", "", "what one pass does, sent as the pass prompt (set only; left out, its handoff's --loop text, else a generic line)")
-	pos, err := parse(fs, args[1:])
+	var o loopOpts
+	fs := flag.NewFlagSet("loop", flag.ContinueOnError)
+	o.bind(fs)
+	v, pos, err := parseVerb(e, loopSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	verb, asJSON, every, text := v.name, &o.json, &o.every, &o.text
 	if len(pos) != 1 {
 		return usageErr("want exactly one worker: a handoff id, worker name or branch (see `comebye ledger`)")
 	}
 	body := map[string]any{}
 	if verb == "clear" {
-		if *every != "" || *text != "" {
-			return usageErr("--every and --text go with set, not clear")
-		}
 		body["clear"] = true
 	} else {
 		if *every != "" {
@@ -2494,15 +2737,40 @@ func cmdLoop(e *Env, args []string) error {
 	return nil
 }
 
+// reportOpts are report's flags (reportSpec.flags binds them).
+type reportOpts struct {
+	asJSON   bool
+	progress bool
+	phase    string
+}
+
+func (o *reportOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&o.progress, "progress", false, "send a progress note, not a report: it never finishes or lands anything")
+	fs.StringVar(&o.phase, "phase", "", "with --progress, the step of landing you are on: rebase, tests, push or ci")
+}
+
+var reportSpec = &cmdSpec{
+	name:    "report",
+	flags:   func(fs *flag.FlagSet) { new(reportOpts).bind(fs) },
+	summary: "(workers) declare yourself done and send your final report to whoever handed you the task; --progress sends a short note on what you are doing instead, which is not a report and finishes nothing; its TEXT is the note itself (a lone - reads it from stdin, never a file name), and a failure prints an error and exits non-zero",
+	args:    "FILE|- | --progress TEXT|-",
+	enums:   map[string]enum{"phase": oneOf("rebase", "tests", "push", "ci")},
+	examples: []string{
+		`comebye report - < report.md`,
+		`comebye report --progress --phase tests "go test running"`,
+	},
+}
+
 func cmdReport(e *Env, args []string) error {
+	var o reportOpts
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	progress := fs.Bool("progress", false, "send a progress note, not a report: it never finishes or lands anything")
-	phase := fs.String("phase", "", "with --progress, the step of landing you are on: rebase, tests, push or ci")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, reportSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, progress, phase := &o.asJSON, &o.progress, &o.phase
 	if *phase != "" && !*progress {
 		return usageErr("--phase goes with --progress")
 	}

@@ -28,29 +28,65 @@ func gpgHost(e *Env) *gpgunlock.Host {
 	return h
 }
 
+// gpgOpts are gpg's flags (gpgSpec.flags binds them).
+type gpgOpts struct {
+	key, host, answer, every string
+	yes, json, force, once   bool
+}
+
+func (o *gpgOpts) bind(fs *flag.FlagSet) {
+	fs.StringVar(&o.key, "key", "", "setup: the GPG key's fingerprint (required)")
+	fs.StringVar(&o.host, "host", "", "setup: this host's name (default: the hostname)")
+	fs.BoolVar(&o.yes, "yes", false, "setup: pin the hub's passkeys without asking (you compared the fingerprints yourself); reset: do not ask")
+	fs.BoolVar(&o.json, "json", false, "machine-readable output")
+	fs.BoolVar(&o.force, "force", false, "unlock: ask even when the key is already unlocked")
+	fs.StringVar(&o.answer, "answer", "-", "complete: the answer's JSON: a file, or - for standard input")
+	fs.BoolVar(&o.once, "once", false, "watch: ignored (watch is retired; kept so an old unit still starts)")
+	fs.StringVar(&o.every, "every", "", "watch: ignored (watch is retired; kept so an old unit still starts)")
+}
+
+var gpgSpec = &cmdSpec{
+	name:         "gpg",
+	summary:      "unlock this host's GPG key with a passkey (Face ID): the passphrase is stored only encrypted under a key that exists after the passkey; the host checks the passkey itself against the ones pinned at setup; an unlock lasts a fixed 8 hours; this host only. A worker whose signed commit fails runs unlock",
+	flags:        func(fs *flag.FlagSet) { new(gpgOpts).bind(fs) },
+	placeholders: map[string]string{"key": "FPR", "host": "NAME", "answer": "FILE|-", "every": "DURATION"},
+	examples: []string{
+		`comebye gpg unlock`,
+		`comebye gpg status --json`,
+		`comebye gpg setup --key 0123456789ABCDEF0123456789ABCDEF01234567`,
+	},
+	verbs: []verbSpec{
+		{name: "setup", args: "--key FPR", summary: "configure gpg-agent, show the hub's passkeys with fingerprints computed here and pin them once you say they match the app", flags: []string{"key", "host", "yes"},
+			examples: []string{`comebye gpg setup --key 0123456789ABCDEF0123456789ABCDEF01234567`}},
+		{name: "status", summary: "locked or unlocked (and until when), the key and the pinned passkeys", flags: []string{"json"},
+			examples: []string{`comebye gpg status`, `comebye gpg status --json`}},
+		{name: "unlock", summary: "file one Face ID request with the hub (one per host: a request still waiting is reused); approve it in the app, then retry the commit", flags: []string{"force", "json"},
+			examples: []string{`comebye gpg unlock`}},
+		{name: "lock", summary: "forget the passphrase now",
+			examples: []string{`comebye gpg lock`}},
+		{name: "reset", summary: "delete the stored passphrase blob, the pinned passkeys and the host key, and lock GPG", flags: []string{"yes"},
+			examples: []string{`comebye gpg reset --yes`}},
+		{name: "complete", args: "REQUEST_ID", summary: "hand the host the app's answer to a request (the hub's relay runs it) and unlock if it checks out", flags: []string{"answer"},
+			examples: []string{`comebye gpg complete r0123456789 --answer answer.json`}},
+		{name: "watch", summary: "retired: the comebye server runs the GPG watcher itself (-gpg-watch); prints how to remove the old service", flags: []string{"once", "every"},
+			examples: []string{`comebye gpg watch`}},
+	},
+}
+
 // cmdGPG is `comebye gpg setup|status|unlock|lock|reset|complete|watch`.
 func cmdGPG(e *Env, args []string) error {
-	if len(args) == 0 {
-		return usageErr("want a subcommand: setup, status, unlock, lock, reset, complete or watch")
+	var o gpgOpts
+	fs := flag.NewFlagSet("gpg", flag.ContinueOnError)
+	o.bind(fs)
+	v, pos, err := parseVerb(e, gpgSpec, fs, args)
+	if err != nil {
+		return err
 	}
-	rest := args[1:]
-	switch args[0] {
-	case "setup":
-		return gpgSetup(e, rest)
-	case "status":
-		return gpgStatus(e, rest)
-	case "unlock":
-		return gpgUnlock(e, rest)
-	case "complete":
-		return gpgComplete(e, rest)
-	case "lock":
-		return gpgLock(e, rest)
-	case "reset":
-		return gpgReset(e, rest)
-	case "watch":
-		return gpgWatch(e, rest)
-	}
-	return usageErr("unknown gpg subcommand %q (setup, status, unlock, lock, reset, complete, watch)", args[0])
+	run := map[string]func(*Env, *gpgOpts, []string) error{
+		"setup": gpgSetup, "status": gpgStatus, "unlock": gpgUnlock, "complete": gpgComplete,
+		"lock": gpgLock, "reset": gpgReset, "watch": gpgWatch,
+	}[v.name]
+	return run(e, &o, pos)
 }
 
 func needGPG(h *gpgunlock.Host) error {
@@ -73,15 +109,9 @@ type hubPasskeys struct {
 // gpgSetup: configure the agent, find the key's signing keygrips, show the
 // hub's passkeys with fingerprints computed here, and pin them once the user
 // says they match what the app shows. The hub's list is never trusted later.
-func gpgSetup(e *Env, args []string) error {
-	fs := flag.NewFlagSet("gpg setup", flag.ContinueOnError)
-	key := fs.String("key", "", "the GPG key's fingerprint (required)")
-	host := fs.String("host", "", "this host's name (default: the hostname)")
-	yes := fs.Bool("yes", false, "pin the hub's passkeys without asking (you compared the fingerprints yourself)")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func gpgSetup(e *Env, o *gpgOpts, pos []string) error {
+	key, host, yes := &o.key, &o.host, &o.yes
+	var err error
 	if len(pos) > 0 || *key == "" {
 		return usageErr("usage: comebye gpg setup --key FPR [--host NAME] [--yes]")
 	}
@@ -198,13 +228,8 @@ func gpgLifetime(h *gpgunlock.Host) time.Duration {
 	return gpgunlock.DefaultLifetime
 }
 
-func gpgStatus(e *Env, args []string) error {
-	fs := flag.NewFlagSet("gpg status", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func gpgStatus(e *Env, o *gpgOpts, pos []string) error {
+	asJSON := &o.json
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
 	}
@@ -241,14 +266,8 @@ func gpgStatus(e *Env, args []string) error {
 // gpgUnlock files the request with the hub and says where to approve it. The
 // answer comes back through `comebye gpg complete` (the hub relay, a later
 // slice, calls it).
-func gpgUnlock(e *Env, args []string) error {
-	fs := flag.NewFlagSet("gpg unlock", flag.ContinueOnError)
-	force := fs.Bool("force", false, "ask even when the key is already unlocked")
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func gpgUnlock(e *Env, o *gpgOpts, pos []string) error {
+	force, asJSON := &o.force, &o.json
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
 	}
@@ -296,13 +315,8 @@ func gpgUnlock(e *Env, args []string) error {
 
 // gpgComplete hands the host the app's answer to a request (JSON, from a
 // file or stdin) and unlocks if it checks out.
-func gpgComplete(e *Env, args []string) error {
-	fs := flag.NewFlagSet("gpg complete", flag.ContinueOnError)
-	answer := fs.String("answer", "-", "the answer's JSON: a file, or - for standard input")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func gpgComplete(e *Env, o *gpgOpts, pos []string) error {
+	answer := &o.answer
 	if len(pos) != 1 {
 		return usageErr("usage: comebye gpg complete REQUEST_ID [--answer FILE|-]")
 	}
@@ -331,11 +345,7 @@ func gpgComplete(e *Env, args []string) error {
 	return nil
 }
 
-func gpgLock(e *Env, args []string) error {
-	pos, err := parse(flag.NewFlagSet("gpg lock", flag.ContinueOnError), args)
-	if err != nil {
-		return err
-	}
+func gpgLock(e *Env, o *gpgOpts, pos []string) error {
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
 	}
@@ -350,13 +360,8 @@ func gpgLock(e *Env, args []string) error {
 	return nil
 }
 
-func gpgReset(e *Env, args []string) error {
-	fs := flag.NewFlagSet("gpg reset", flag.ContinueOnError)
-	yes := fs.Bool("yes", false, "do not ask")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func gpgReset(e *Env, o *gpgOpts, pos []string) error {
+	yes := &o.yes
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
 	}
@@ -382,7 +387,7 @@ func gpgReset(e *Env, args []string) error {
 // (-gpg-watch), driven by its own agents instead of a 30 s look at
 // /api/agents. It says so, with the steps to remove the old service, and
 // exits 0 so a unit that still runs it does not restart in a loop.
-func gpgWatch(e *Env, _ []string) error {
+func gpgWatch(e *Env, _ *gpgOpts, _ []string) error {
 	fmt.Fprint(e.Stdout, `comebye gpg watch is no longer needed: the comebye server runs the GPG watcher itself.
 Turn it on and remove the old service:
   1. add COMEBYE_GPG_WATCH=1 to ~/.config/comebye/env (or pass -gpg-watch) and run: systemctl --user restart comebye

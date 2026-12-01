@@ -46,16 +46,44 @@ func getLog(c *client, since, kinds string, limit int) ([]logEvent, error) {
 
 // cmdLog prints what the hub handled itself: notices that are not typed
 // into the coordinator's pane any more.
+// logOpts are log's flags (logSpec.flags binds them).
+type logOpts struct {
+	since  string
+	kind   string
+	limit  int
+	asJSON bool
+}
+
+func (o *logOpts) bind(fs *flag.FlagSet) {
+	fs.StringVar(&o.since, "since", "24h", "how far back: a duration such as 90m, 24h or 2d")
+	fs.StringVar(&o.kind, "kind", "", "only these kinds, comma separated: landed, park, autoremove, cleanup, sweep, blocked, unblocked, held, relay, relay-failed")
+	fs.IntVar(&o.limit, "limit", 0, "at most this many events (newest first; 0: all)")
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output (the hub's /api/log answer)")
+}
+
+var logSpec = &cmdSpec{
+	name:    "log",
+	flags:   func(fs *flag.FlagSet) { new(logOpts).bind(fs) },
+	summary: "what the hub handled itself instead of messaging you: work that landed, agents parked or removed automatically, handoffs cleaned up, dialogs that cleared, prompts held for typing; newest first",
+	// The kinds the hub logs (internal/server: events.go and the evX
+	// constants beside each feature).
+	enums:        map[string]enum{"kind": listOf("landed", "park", "autoremove", "cleanup", "sweep", "blocked", "unblocked", "held", "relay", "relay-failed", "archive", "push-fetch")},
+	placeholders: map[string]string{"since": "DURATION", "limit": "N"},
+	examples: []string{
+		`comebye log --since 2d`,
+		`comebye log --kind landed,park --json`,
+	},
+}
+
 func cmdLog(e *Env, args []string) error {
+	var o logOpts
 	fs := flag.NewFlagSet("log", flag.ContinueOnError)
-	since := fs.String("since", "24h", "how far back: a duration such as 90m, 24h or 2d")
-	kind := fs.String("kind", "", "only these kinds, comma separated: landed, park, autoremove, cleanup, sweep, blocked, unblocked, held, relay, relay-failed")
-	limit := fs.Int("limit", 0, "at most this many events (newest first; 0: all)")
-	asJSON := fs.Bool("json", false, "machine-readable output (the hub's /api/log answer)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, logSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	since, kind, limit, asJSON := &o.since, &o.kind, &o.limit, &o.asJSON
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
 	}

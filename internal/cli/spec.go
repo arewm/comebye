@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -25,6 +26,53 @@ type cmdSpec struct {
 	examples []string
 	// schema describes an input the command reads (e.g. a JSON file).
 	schema string
+	// args are a verbless command's arguments, for its usage line
+	// ("AGENT TEXT|-", "--host H --brief FILE|-"). A spec with no verbs is
+	// verbless: every flag is the command's own.
+	args string
+	// enums are the flags whose value is one of a fixed set: an unknown
+	// value is a usage error that lists the valid ones, and the help shows
+	// them as the flag's placeholder.
+	enums map[string]enum
+	// placeholders name a flag's value in the help where its type says too
+	// little ("FILE|-" instead of STRING).
+	placeholders map[string]string
+}
+
+// An enum is the set of values a flag takes; list: a comma-separated list
+// of them (--kind landed,parked); fold: any case (the command lowercases it).
+type enum struct {
+	values     []string
+	list, fold bool
+}
+
+func oneOf(v ...string) enum  { return enum{values: v} }
+func listOf(v ...string) enum { return enum{values: v, list: true} }
+
+// checkEnums checks every enum flag that was set; an empty value is no
+// filter and passes.
+func (s *cmdSpec) checkEnums(fs *flag.FlagSet) error {
+	var err error
+	fs.Visit(func(f *flag.Flag) {
+		en, ok := s.enums[f.Name]
+		if !ok || err != nil {
+			return
+		}
+		vals := []string{f.Value.String()}
+		if en.list {
+			vals = strings.Split(vals[0], ",")
+		}
+		for _, v := range vals {
+			if v = strings.TrimSpace(v); en.fold {
+				v = strings.ToLower(v)
+			}
+			if v != "" && !slices.Contains(en.values, v) {
+				err = usageErr("--%s %q is not one of: %s", f.Name, v, strings.Join(en.values, ", "))
+				return
+			}
+		}
+	})
+	return err
 }
 
 type verbSpec struct {
@@ -106,10 +154,9 @@ func (s *cmdSpec) wantVerbs(got string) error {
 	return usageErr("unknown %s verb %q: want %s", s.name, got, want)
 }
 
-// parseVerb parses a command line of the spec's command: flags anywhere,
-// then the verb and its arguments. --help (or -h) prints the command's or
-// the verb's help and returns errHelpShown. Nothing here touches the hub.
-func parseVerb(e *Env, s *cmdSpec, fs *flag.FlagSet, args []string) (*verbSpec, []string, error) {
+// splitHelp takes -h, --help and -help out of a command line (not after
+// "--") and says whether one was there.
+func splitHelp(args []string) ([]string, bool) {
 	var rest []string
 	asked := false
 	for i, a := range args {
@@ -123,6 +170,34 @@ func parseVerb(e *Env, s *cmdSpec, fs *flag.FlagSet, args []string) (*verbSpec, 
 		}
 		rest = append(rest, a)
 	}
+	return rest, asked
+}
+
+// flagErr is the usage error for a bad flag: it names the valid ones.
+func flagErr(err error, names string, valid []string) error {
+	sort.Strings(valid)
+	for i := range valid {
+		valid[i] = "--" + valid[i]
+	}
+	if len(valid) == 0 {
+		return usageErr("%v (%s takes no flags)", err, names)
+	}
+	return usageErr("%v (%s takes %s)", err, names, strings.Join(valid, ", "))
+}
+
+func allFlags(fs *flag.FlagSet) []string {
+	var n []string
+	fs.VisitAll(func(f *flag.Flag) { n = append(n, f.Name) })
+	return n
+}
+
+// parseVerb parses a command line of the spec's command: flags anywhere,
+// then the verb and its arguments. --help (or -h) prints the command's or
+// the verb's help and returns errHelpShown. A flag of another verb, or an
+// enum flag's unknown value, is a usage error. Nothing here touches the
+// hub.
+func parseVerb(e *Env, s *cmdSpec, fs *flag.FlagSet, args []string) (*verbSpec, []string, error) {
+	rest, asked := splitHelp(args)
 	pos, err := parse(fs, rest)
 	if asked {
 		// Help wins over any other mistake on the line.
@@ -135,23 +210,10 @@ func parseVerb(e *Env, s *cmdSpec, fs *flag.FlagSet, args []string) (*verbSpec, 
 		return nil, nil, errHelpShown
 	}
 	if err != nil {
-		v, _ := s.match(pos)
-		names := fs.Name()
-		var valid []string
-		if v != nil {
-			valid = s.verbFlags(v)
-			names += " " + v.name
-		} else {
-			fs.VisitAll(func(f *flag.Flag) { valid = append(valid, f.Name) })
+		if v, _ := s.match(pos); v != nil {
+			return nil, nil, flagErr(err, fs.Name()+" "+v.name, s.verbFlags(v))
 		}
-		sort.Strings(valid)
-		for i := range valid {
-			valid[i] = "--" + valid[i]
-		}
-		if len(valid) == 0 {
-			return nil, nil, usageErr("%v (%s takes no flags)", err, names)
-		}
-		return nil, nil, usageErr("%v (%s takes %s)", err, names, strings.Join(valid, ", "))
+		return nil, nil, flagErr(err, fs.Name(), allFlags(fs))
 	}
 	if len(pos) == 0 {
 		return nil, nil, s.wantVerbs("")
@@ -160,11 +222,58 @@ func parseVerb(e *Env, s *cmdSpec, fs *flag.FlagSet, args []string) (*verbSpec, 
 	if v == nil {
 		return nil, nil, s.wantVerbs(pos[0])
 	}
+	var stray string
+	fs.Visit(func(f *flag.Flag) {
+		if stray == "" && !slices.Contains(s.verbFlags(v), f.Name) {
+			stray = f.Name
+		}
+	})
+	if stray != "" {
+		return nil, nil, flagErr(fmt.Errorf("--%s is not a flag of %s %s", stray, s.name, v.name), s.name+" "+v.name, s.verbFlags(v))
+	}
+	if err := s.checkEnums(fs); err != nil {
+		return nil, nil, err
+	}
 	return v, rest, nil
+}
+
+// parseCmd parses the command line of a verbless spec command: flags
+// anywhere, and the positional arguments it returns. --help prints the
+// help and returns errHelpShown; an enum flag's unknown value is a usage
+// error. Nothing here touches the hub.
+func parseCmd(e *Env, s *cmdSpec, fs *flag.FlagSet, args []string) ([]string, error) {
+	rest, asked := splitHelp(args)
+	pos, err := parse(fs, rest)
+	if asked {
+		writeCmdHelp(e.Stdout, s, fs)
+		return nil, errHelpShown
+	}
+	if err != nil {
+		return nil, flagErr(err, fs.Name(), allFlags(fs))
+	}
+	if err := s.checkEnums(fs); err != nil {
+		return nil, err
+	}
+	return pos, nil
+}
+
+// noArgs is the usage error for positional arguments a command does not
+// take.
+func noArgs(pos []string) error {
+	if len(pos) > 0 {
+		return usageErr("unexpected argument %q", pos[0])
+	}
+	return nil
 }
 
 // usageLine is the command's one-line usage, generated from its verbs.
 func (s *cmdSpec) usageLine() string {
+	if len(s.verbs) == 0 {
+		if len(allFlags(s.flagSet())) == 0 {
+			return s.args
+		}
+		return strings.TrimSpace(s.args + " [flags]")
+	}
 	var parts []string
 	for _, v := range s.verbs {
 		parts = append(parts, strings.TrimSpace(v.name+" "+v.args))
@@ -173,12 +282,24 @@ func (s *cmdSpec) usageLine() string {
 }
 
 func writeCmdHelp(w io.Writer, s *cmdSpec, fs *flag.FlagSet) {
+	if len(s.verbs) == 0 {
+		fmt.Fprintf(w, "usage: comebye %s\n\n%s\n", strings.TrimSpace(s.name+" "+s.usageLine()), s.summary)
+		if len(allFlags(fs)) > 0 {
+			fmt.Fprintln(w, "\nFlags:")
+			writeFlags(w, fs, nil, s)
+		}
+		writeExamples(w, s.examples)
+		if s.schema != "" {
+			fmt.Fprintf(w, "\n%s\n", strings.TrimRight(s.schema, "\n"))
+		}
+		return
+	}
 	fmt.Fprintf(w, "usage: comebye %s VERB [flags]\n\n%s\n\nVerbs:\n", s.name, s.summary)
 	for _, v := range s.verbs {
 		fmt.Fprintf(w, "  %s\n      %s\n", strings.TrimSpace(v.name+" "+v.args), v.summary)
 	}
 	fmt.Fprintln(w, "\nFlags:")
-	writeFlags(w, fs, nil)
+	writeFlags(w, fs, nil, s)
 	writeExamples(w, s.examples)
 	if s.schema != "" {
 		fmt.Fprintf(w, "\n%s\n", strings.TrimRight(s.schema, "\n"))
@@ -197,7 +318,7 @@ func writeVerbHelp(w io.Writer, s *cmdSpec, v *verbSpec, fs *flag.FlagSet) {
 	}
 	if names := s.verbFlags(v); len(names) > 0 {
 		fmt.Fprintln(w, "\nFlags:")
-		writeFlags(w, fs, names)
+		writeFlags(w, fs, names, s)
 	}
 	writeExamples(w, v.examples)
 	if v.schema != "" {
@@ -217,7 +338,8 @@ func writeExamples(w io.Writer, ex []string) {
 
 // writeFlags prints fs's flags (only those named in only, when it is not
 // nil), sorted, each with its value placeholder, description and default.
-func writeFlags(w io.Writer, fs *flag.FlagSet, only []string) {
+// s (nil for a command not on a spec) names enum values and placeholders.
+func writeFlags(w io.Writer, fs *flag.FlagSet, only []string, s *cmdSpec) {
 	keep := map[string]bool{}
 	for _, n := range only {
 		keep[n] = true
@@ -227,15 +349,55 @@ func writeFlags(w io.Writer, fs *flag.FlagSet, only []string) {
 			return
 		}
 		fmt.Fprintf(w, "  --%s", f.Name)
-		if p := flagPlaceholder(f); p != "" {
+		if p := s.placeholder(f); p != "" {
 			fmt.Fprintf(w, " %s", p)
 		}
 		fmt.Fprintf(w, "\n      %s", strings.ReplaceAll(f.Usage, "\n", "\n      "))
 		if !zeroDefault(f) {
 			fmt.Fprintf(w, " (default %s)", f.DefValue)
 		}
+		if en, ok := s.enum(f.Name); ok && len(strings.Join(en.values, "|")) > maxEnumPlaceholder {
+			list := ""
+			if en.list {
+				list = ", comma-separated"
+			}
+			fmt.Fprintf(w, "\n      one of%s: %s", list, strings.Join(en.values, ", "))
+		}
 		fmt.Fprintln(w)
 	})
+}
+
+// maxEnumPlaceholder: an enum whose values are longer than this lists them
+// on a line of their own.
+const maxEnumPlaceholder = 48
+
+func (s *cmdSpec) enum(name string) (enum, bool) {
+	if s == nil {
+		return enum{}, false
+	}
+	en, ok := s.enums[name]
+	return en, ok
+}
+
+// placeholder names a flag's value: the spec's own name for it, an enum's
+// values, else its type.
+func (s *cmdSpec) placeholder(f *flag.Flag) string {
+	if s != nil {
+		if p, ok := s.placeholders[f.Name]; ok {
+			return p
+		}
+		if en, ok := s.enums[f.Name]; ok {
+			p := strings.Join(en.values, "|")
+			if len(p) > maxEnumPlaceholder {
+				return strings.ToUpper(f.Name) // its values get a line of their own
+			}
+			if en.list {
+				p += "[,…]"
+			}
+			return p
+		}
+	}
+	return flagPlaceholder(f)
 }
 
 // flagPlaceholder names a flag's value by its type: STRING, INT, DURATION,
@@ -271,6 +433,6 @@ func flagHelp(w io.Writer, c command, fs *flag.FlagSet) {
 	fs.VisitAll(func(*flag.Flag) { n++ })
 	if n > 0 {
 		fmt.Fprintln(w, "\nFlags:")
-		writeFlags(w, fs, nil)
+		writeFlags(w, fs, nil, nil)
 	}
 }

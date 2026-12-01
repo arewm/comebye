@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jhjaggars/comebye/internal/archive"
+	"github.com/jhjaggars/comebye/internal/park"
 )
 
 // archive and recall work on this host's files and index; they do not need
@@ -45,21 +46,90 @@ func archiveFlags(e *Env, fs *flag.FlagSet) *archive.Config {
 	return c
 }
 
+// archiveOpts are archive's flags (archiveSpec.flags binds them).
+type archiveOpts struct {
+	cfg                                        *archive.Config
+	json, final, allHosts, noSource, ifChanged bool
+	publish, pull, useGit, useGH, yes          bool
+	gitEvery                                   time.Duration
+	out, ledger, to, by, toDir, toRcpt, toEnc  string
+}
+
+func (o *archiveOpts) bind(e *Env, fs *flag.FlagSet) {
+	fs.BoolVar(&o.json, "json", false, "machine-readable output")
+	o.cfg = archiveFlags(e, fs)
+	fs.StringVar(&o.out, "out", "", "keygen: directory to write identity.key and recipient.pub to (required)")
+	fs.BoolVar(&o.final, "final", false, "run: the sessions have ended: also take each file's last, unterminated line now")
+	fs.BoolVar(&o.allHosts, "all-hosts", false, "verify: check every host in the store (needs --no-source); index: index every host in the store, not only this one and the workers it uploaded")
+	fs.BoolVar(&o.noSource, "no-source", false, "verify: check the store by itself: decode every segment and report gaps and overlaps, with no session files to compare")
+	fs.BoolVar(&o.ifChanged, "if-changed", false, "index: for a frequent timer: do nothing unless the store or the ledger changed or the git check is due (needs --all-hosts)")
+	fs.DurationVar(&o.gitEvery, "git-every", archive.DefaultGitEvery, "index --if-changed: how often to fetch and check commits against main; between checks, commits keep their verdict")
+	fs.BoolVar(&o.publish, "publish", false, "index: removed: each host builds its own index")
+	fs.BoolVar(&o.pull, "pull", false, "index: removed: each host builds its own index")
+	fs.StringVar(&o.ledger, "ledger", "auto", "index: handoff links: FILE or - (the output of `comebye ledger --json`), auto (run it), or none")
+	fs.BoolVar(&o.useGit, "git", true, "index: check each commit against main in the local checkout (outcome source: git)")
+	fs.BoolVar(&o.useGH, "gh", false, "index: refresh PR state with `gh` (network; sends repo branch names to GitHub; cached in the index)")
+	fs.StringVar(&o.to, "to", "", "restore: directory to restore the session's files into (required)")
+	fs.BoolVar(&o.yes, "yes", false, "delete: really delete (without it, only say what would be deleted)")
+	fs.StringVar(&o.by, "by", "", "summary: who wrote the summary")
+	fs.StringVar(&o.toDir, "to-dir", "", "rewrap: a new, empty archive directory to write the re-encrypted copy to (required)")
+	fs.StringVar(&o.toRcpt, "to-recipient", "", "rewrap: the new recipients: age1... and/or ssh-... keys, or a file of them (with --to-encryption age)")
+	fs.StringVar(&o.toEnc, "to-encryption", "age", "rewrap: the new archive's mode")
+}
+
+var archiveSpec = &cmdSpec{
+	name:    "archive",
+	summary: "keep every agent session forever: byte-exact, encrypted, append-only copies of Claude and pi session files, and an index to search them (`comebye recall` reads it); this host only",
+	flags:   func(fs *flag.FlagSet) { new(archiveOpts).bind(&Env{}, fs) },
+	common: []string{"json", "encryption", "dir", "s3", "s3-credentials", "s3-region", "adopt-host", "recipient", "identity",
+		"claude-dir", "pi-dir", "opencode-dir", "index", "host"},
+	enums: map[string]enum{"encryption": oneOf("age", "none"), "to-encryption": oneOf("age", "none")},
+	placeholders: map[string]string{
+		"out": "DIR", "ledger": "FILE|-|auto|none", "to": "DIR", "by": "NAME", "to-dir": "DIR", "to-recipient": "KEYS|FILE",
+		"dir": "DIR", "s3": "URL", "s3-credentials": "FILE", "s3-region": "REGION", "recipient": "KEYS|FILE", "identity": "FILE",
+		"claude-dir": "DIR", "pi-dir": "DIR", "opencode-dir": "DIR", "index": "FILE", "host": "NAME",
+	},
+	examples: []string{
+		`comebye archive run --encryption age --dir /srv/archive --recipient recipient.pub`,
+		`comebye archive status`,
+		`comebye archive index --all-hosts --if-changed`,
+	},
+	verbs: []verbSpec{
+		{name: "keygen", args: "--out DIR", summary: "make an age identity and its recipient; keep the identity off the archiving host", flags: []string{"out"},
+			examples: []string{`comebye archive keygen --out ~/archive-key`}},
+		{name: "run", summary: "copy new session bytes into the archive", flags: []string{"final"},
+			examples: []string{`comebye archive run`, `comebye archive run --final`}},
+		{name: "verify", summary: "check the session files against their archive by sha256, or (--no-source) the store by itself", flags: []string{"all-hosts", "no-source"},
+			examples: []string{`comebye archive verify --identity identity.key`, `comebye archive verify --no-source --all-hosts`}},
+		{name: "status", summary: "this host's sessions, segments and sizes, and the index's freshness",
+			examples: []string{`comebye archive status --json`}},
+		{name: "index", summary: "build or refresh the recall index from the archive", flags: []string{"all-hosts", "if-changed", "git-every", "publish", "pull", "ledger", "git", "gh"},
+			examples: []string{`comebye archive index`, `comebye archive index --all-hosts --if-changed --ledger none`}},
+		{name: "restore", args: "SESSION --to DIR", summary: "write one session's files back, byte-exact", flags: []string{"to"},
+			examples: []string{`comebye archive restore 1a2b3c4d --to /tmp/restored`}},
+		{name: "delete", args: "SESSION", summary: "delete one session from the archive (tombstoned so it is not archived again)", flags: []string{"yes"},
+			examples: []string{`comebye archive delete 1a2b3c4d`, `comebye archive delete 1a2b3c4d --yes`}},
+		{name: "summary", args: "SESSION TEXT|-", summary: "attach a summary to a session", flags: []string{"by"},
+			examples: []string{`comebye archive summary 1a2b3c4d "landed the gpg unlock" --by coordinator`}},
+		{name: "rewrap", args: "--to-dir DIR", summary: "copy the archive to a new directory under new recipients or encryption", flags: []string{"to-dir", "to-recipient", "to-encryption"},
+			examples: []string{`comebye archive rewrap --to-dir /srv/archive2 --to-recipient new.pub`}},
+	},
+}
+
 func cmdArchive(e *Env, args []string) error {
-	if len(args) == 0 {
-		return usageErr("archive needs a subcommand: keygen, run, verify, status, index, restore, delete, summary")
+	var o archiveOpts
+	fs := flag.NewFlagSet("archive", flag.ContinueOnError)
+	o.bind(e, fs)
+	v, pos, err := parseVerb(e, archiveSpec, fs, args)
+	if err != nil {
+		return err
 	}
-	sub, rest := args[0], args[1:]
-	fs := flag.NewFlagSet("archive "+sub, flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	cfg := archiveFlags(e, fs)
-	switch sub {
-	case "keygen":
-		out := fs.String("out", "", "directory to write identity.key and recipient.pub to (required)")
-		pos, err := parse(fs, rest)
-		if err != nil {
-			return err
-		}
+	sub, asJSON, cfg := v.name, &o.json, o.cfg
+	ledger, to, by, toDir, toRcpt, toEnc := &o.ledger, &o.to, &o.by, &o.toDir, &o.toRcpt, &o.toEnc
+	yes, useGit, useGH, final, allHosts, noSource, publish, pull, ifChanged := &o.yes, &o.useGit, &o.useGH, &o.final, &o.allHosts, &o.noSource, &o.publish, &o.pull, &o.ifChanged
+	gitEvery := &o.gitEvery
+	if sub == "keygen" {
+		out := &o.out
 		if len(pos) > 0 || *out == "" {
 			return usageErr("usage: comebye archive keygen --out DIR")
 		}
@@ -82,42 +152,6 @@ func cmdArchive(e *Env, args []string) error {
 		}
 		fmt.Fprintf(e.Stdout, "identity (secret): %s\nrecipient (public): %s\n%s\n", idf, pubf, rcpt)
 		return nil
-	case "run", "verify", "status", "index", "restore", "delete", "summary", "rewrap":
-	default:
-		return usageErr("unknown archive subcommand %q", sub)
-	}
-	var ledger, to, by, toDir, toRcpt, toEnc *string
-	var yes, useGit, useGH, final, allHosts, noSource, publish, pull, ifChanged *bool
-	var gitEvery *time.Duration
-	switch sub {
-	case "run":
-		final = fs.Bool("final", false, "the sessions have ended: also take each file's last, unterminated line now")
-	case "verify":
-		allHosts = fs.Bool("all-hosts", false, "check every host in the store (needs --no-source)")
-		noSource = fs.Bool("no-source", false, "check the store by itself: decode every segment and report gaps and overlaps, with no session files to compare")
-	case "index":
-		allHosts = fs.Bool("all-hosts", false, "index every host in the store, not only this one and the workers it uploaded")
-		ifChanged = fs.Bool("if-changed", false, "for a frequent timer: do nothing unless the store or the ledger changed or the git check is due (needs --all-hosts)")
-		gitEvery = fs.Duration("git-every", archive.DefaultGitEvery, "with --if-changed: how often to fetch and check commits against main; between checks, commits keep their verdict")
-		publish = fs.Bool("publish", false, "removed: each host builds its own index")
-		pull = fs.Bool("pull", false, "removed: each host builds its own index")
-		ledger = fs.String("ledger", "auto", "handoff links: FILE or - (the output of `comebye ledger --json`), auto (run it), or none")
-		useGit = fs.Bool("git", true, "check each commit against main in the local checkout (outcome source: git)")
-		useGH = fs.Bool("gh", false, "refresh PR state with `gh` (network; sends repo branch names to GitHub; cached in the index)")
-	case "restore":
-		to = fs.String("to", "", "directory to restore the session's files into (required)")
-	case "delete":
-		yes = fs.Bool("yes", false, "really delete (without it, only say what would be deleted)")
-	case "summary":
-		by = fs.String("by", "", "who wrote the summary")
-	case "rewrap":
-		toDir = fs.String("to-dir", "", "a new, empty archive directory to write the re-encrypted copy to (required)")
-		toRcpt = fs.String("to-recipient", "", "the new recipients: age1... and/or ssh-... keys, or a file of them (with --to-encryption age)")
-		toEnc = fs.String("to-encryption", "age", "the new archive's mode: age or none (plaintext)")
-	}
-	pos, err := parse(fs, rest)
-	if err != nil {
-		return err
 	}
 	a, err := cfg.Open()
 	if err != nil {
@@ -524,10 +558,12 @@ func (o *recallOpts) bind(fs *flag.FlagSet) {
 var recallFilters = []string{"since", "until", "host", "kind", "project", "branch", "ledger", "limit"}
 
 var recallSpec = &cmdSpec{
-	name:    "recall",
-	summary: "answer \"we worked on something like this once, what was the outcome?\": finds the piece of work and shows how it ended (commits on main, PRs, report, deploy), its sessions, and the conversation behind a commit",
-	flags:   func(fs *flag.FlagSet) { new(recallOpts).bind(fs) },
-	common:  []string{"json", "index", "local"},
+	name:         "recall",
+	summary:      "answer \"we worked on something like this once, what was the outcome?\": finds the piece of work and shows how it ended (commits on main, PRs, report, deploy), its sessions, and the conversation behind a commit",
+	flags:        func(fs *flag.FlagSet) { new(recallOpts).bind(fs) },
+	common:       []string{"json", "index", "local"},
+	enums:        map[string]enum{"kind": oneOf(park.Kinds...)},
+	placeholders: map[string]string{"since": "DATE", "until": "DATE", "index": "FILE", "ledger": "ID", "text": "N", "limit": "N"},
 	examples: []string{
 		`comebye recall ask "the steward that posted PR comments twice"`,
 		`comebye recall search spot price --since 2026-11-01`,

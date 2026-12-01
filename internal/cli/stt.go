@@ -18,21 +18,46 @@ var sttFiles = stt.Files
 // cmdSTT is `comebye stt`: install and check the files the app's voice
 // input needs. Local to this host (no server call): it reads and writes the
 // state directory the server serves them from.
+type sttOpts struct {
+	stateDir     string
+	json, verify bool
+}
+
+func (o *sttOpts) bind(fs *flag.FlagSet) {
+	fs.StringVar(&o.stateDir, "state-dir", "", "the server's state directory (default: COMEBYE_STATE_DIR, else ~/.local/state/comebye)")
+	fs.BoolVar(&o.json, "json", false, "status: machine-readable output")
+	fs.BoolVar(&o.verify, "verify", false, "status: hash every file against its pinned SHA-256 (reads about 290 MB)")
+}
+
+var sttSpec = &cmdSpec{
+	name:         "stt",
+	summary:      "voice input for the app's mic buttons: `fetch` downloads the speech model and runtime once on this host from pinned upstream URLs, checked against pinned SHA-256s; `status` says whether they are installed (this host only)",
+	flags:        func(fs *flag.FlagSet) { new(sttOpts).bind(fs) },
+	common:       []string{"state-dir"},
+	placeholders: map[string]string{"state-dir": "DIR"},
+	examples: []string{
+		`comebye stt status`,
+		`comebye stt fetch`,
+	},
+	verbs: []verbSpec{
+		{name: "fetch", summary: "download the speech model and runtime (about 290 MB) and check them against their pinned SHA-256s",
+			examples: []string{`comebye stt fetch`}},
+		{name: "status", summary: "whether voice input is installed on this host; exits 1 when it is not", flags: []string{"json", "verify"},
+			examples: []string{`comebye stt status --verify`, `comebye stt status --json`}},
+	},
+}
+
 func cmdSTT(e *Env, args []string) error {
-	if len(args) == 0 {
-		return usageErr("want fetch or status")
-	}
-	sub, rest := args[0], args[1:]
-	fs := flag.NewFlagSet("stt "+sub, flag.ContinueOnError)
-	stateDir := fs.String("state-dir", "", "the server's state directory (default: COMEBYE_STATE_DIR, else ~/.local/state/comebye)")
-	asJSON := fs.Bool("json", false, "machine-readable output (status)")
-	verify := fs.Bool("verify", false, "status: hash every file against its pinned SHA-256 (reads about 290 MB)")
-	pos, err := parse(fs, rest)
+	var o sttOpts
+	fs := flag.NewFlagSet("stt", flag.ContinueOnError)
+	o.bind(fs)
+	v, pos, err := parseVerb(e, sttSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) > 0 {
-		return usageErr("unexpected argument %q", pos[0])
+	sub, stateDir, asJSON, verify := v.name, &o.stateDir, &o.json, &o.verify
+	if err := noArgs(pos); err != nil {
+		return err
 	}
 	root := *stateDir
 	if root == "" {
@@ -92,5 +117,5 @@ func cmdSTT(e *Env, args []string) error {
 		}
 		return nil
 	}
-	return usageErr("unknown subcommand %q: want fetch or status", sub)
+	return sttSpec.wantVerbs(sub)
 }

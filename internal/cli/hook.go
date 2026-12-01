@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -29,9 +30,26 @@ type stopInput struct {
 	TranscriptPath    string `json:"transcript_path"`
 }
 
+var hookSpec = &cmdSpec{
+	name:    "hook",
+	summary: "(a Claude Code Stop hook's body; the comebye-hub mod runs it) reads the hook's JSON on stdin and, when the turn ended with questions for the user and no `comebye todo add` ran in it, answers a block that asks the agent to file them; once per turn",
+	examples: []string{
+		`comebye hook stop < stop-input.json`,
+		`comebye hook stop --help`,
+	},
+	verbs: []verbSpec{
+		{name: "stop", summary: "read the Stop hook's JSON on stdin; print a block decision when questions went unfiled, else nothing",
+			examples: []string{`comebye hook stop < stop-input.json`}},
+	},
+}
+
 func cmdHook(e *Env, args []string) error {
-	if len(args) == 0 || args[0] != "stop" {
-		return usageErr("want hook stop")
+	v, pos, err := parseVerb(e, hookSpec, flag.NewFlagSet("hook", flag.ContinueOnError), args)
+	if err != nil {
+		return err
+	}
+	if err := noArgs(pos); err != nil {
+		return usageErr("hook %s: %v", v.name, err)
 	}
 	var in stopInput
 	data, err := io.ReadAll(io.LimitReader(e.Stdin, 4<<20))

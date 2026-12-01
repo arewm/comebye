@@ -89,21 +89,56 @@ func looksHTML(body string) bool {
 	return strings.HasPrefix(h, "<!doctype html") || strings.HasPrefix(h, "<html")
 }
 
+// publishOpts are publish's flags (publishSpec.flags binds them).
+type publishOpts struct {
+	asJSON    bool
+	title     string
+	kind      string
+	key       string
+	update    string
+	ifVersion int
+	handoff   string
+	review    string
+	try       string
+}
+
+func (o *publishOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.title, "title", "", "the page's title (default: its <title> or first heading)")
+	fs.StringVar(&o.kind, "kind", "", "html or md (default: from the file's extension, else guessed from the content)")
+	fs.StringVar(&o.key, "key", "", "a stable name: publishing again with the same key adds a version to the same page")
+	fs.StringVar(&o.update, "update", "", "the id of a page of yours to add a new version to (same link)")
+	fs.IntVar(&o.ifVersion, "if-version", 0, "with --update or --key: refuse unless the page is still at this version")
+	fs.StringVar(&o.handoff, "handoff", "", "the ledger handoff this page is about")
+	fs.StringVar(&o.review, "review", "", `also file a review for the user in To do, titled "Review: <this>" (what you built, e.g. the slice); needs a page with something to look at`)
+	fs.StringVar(&o.try, "try", "", "with --review: what to try, as markdown: a file, or - for stdin (not the page itself)")
+}
+
+var publishSpec = &cmdSpec{
+	name:    "publish",
+	flags:   func(fs *flag.FlagSet) { new(publishOpts).bind(fs) },
+	summary: "publish an HTML or Markdown page (a report, a chart, a write-up) to the hub and print its link; the user reads it in the app's Pages. --update ID or --key K adds a version to the same link; --review files a review for the user in To do",
+	args:    "FILE|-",
+	enums:   map[string]enum{"kind": {values: []string{"html", "md"}, fold: true}},
+	placeholders: map[string]string{
+		"title": "TEXT", "key": "KEY", "update": "pg_ID", "if-version": "N", "handoff": "ID", "review": `"SLICE"`, "try": "FILE|-",
+	},
+	examples: []string{
+		`comebye publish report.html --title "Slice 3 report"`,
+		`comebye publish - --kind md --key axi-audit < audit.md`,
+		`comebye publish demo.html --review "slice 3" --try try.md`,
+	},
+}
+
 func cmdPublish(e *Env, args []string) error {
+	var o publishOpts
 	fs := flag.NewFlagSet("publish", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	title := fs.String("title", "", "the page's title (default: its <title> or first heading)")
-	kind := fs.String("kind", "", "html or md (default: from the file's extension, else guessed from the content)")
-	key := fs.String("key", "", "a stable name: publishing again with the same key adds a version to the same page")
-	update := fs.String("update", "", "the id of a page of yours to add a new version to (same link)")
-	ifVersion := fs.Int("if-version", 0, "with --update or --key: refuse unless the page is still at this version")
-	handoff := fs.String("handoff", "", "the ledger handoff this page is about")
-	review := fs.String("review", "", `also file a review for the user in To do, titled "Review: <this>" (what you built, e.g. the slice); needs a page with something to look at`)
-	try := fs.String("try", "", "with --review: what to try, as markdown: a file, or - for stdin (not the page itself)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, publishSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, title, kind, key, update, ifVersion, handoff, review, try := &o.asJSON, &o.title, &o.kind, &o.key, &o.update, &o.ifVersion, &o.handoff, &o.review, &o.try
 	if len(pos) != 1 {
 		return usageErr(`want publish FILE|- [--title T] [--kind html|md] [--key K | --update ID] [--handoff ID] [--review "SLICE" [--try FILE|-]]`)
 	}
@@ -266,9 +301,11 @@ func (o *pagesOpts) bind(fs *flag.FlagSet) {
 }
 
 var pagesSpec = &cmdSpec{
-	name:    "pages",
-	summary: "the published pages: list them, show one (with its source, or --body --text as plain text), print its link, or delete one of yours; thumbs --backfill makes the gallery thumbnails of pages that have none (run by the user or a coordinator for any page; another agent only for its own); guide prints how to make a good page (the comebye-pages skill), new prints a starter page built on the Comebye page template",
-	flags:   func(fs *flag.FlagSet) { new(pagesOpts).bind(fs) },
+	name:         "pages",
+	summary:      "the published pages: list them, show one (with its source, or --body --text as plain text), print its link, or delete one of yours; thumbs --backfill makes the gallery thumbnails of pages that have none (run by the user or a coordinator for any page; another agent only for its own); guide prints how to make a good page (the comebye-pages skill), new prints a starter page built on the Comebye page template",
+	flags:        func(fs *flag.FlagSet) { new(pagesOpts).bind(fs) },
+	enums:        map[string]enum{"type": oneOf(pageskit.Types...)},
+	placeholders: map[string]string{"context": "TEXT|-", "handoff": "ID", "version": "N"},
 	examples: []string{
 		`comebye pages list --mine`,
 		`comebye pages show pg_0123456789 --body --text`,

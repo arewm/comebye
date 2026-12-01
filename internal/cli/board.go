@@ -53,13 +53,34 @@ func getBoard(c *client) ([]boardLane, error) {
 }
 
 // cmdBoard prints the hub's board as plain text lanes.
+// boardOpts are board's flags (boardSpec.flags binds them).
+type boardOpts struct {
+	asJSON bool
+}
+
+func (o *boardOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output (the hub's /api/board answer)")
+}
+
+var boardSpec = &cmdSpec{
+	name:    "board",
+	flags:   func(fs *flag.FlagSet) { new(boardOpts).bind(fs) },
+	summary: "the hub's board as plain text: needs you, running, waiting, landing, landed (recent) and what the hub did, one short line per item with its status and age; the coordinator may read it",
+	examples: []string{
+		`comebye board`,
+		`comebye board --json`,
+	},
+}
+
 func cmdBoard(e *Env, args []string) error {
+	var o boardOpts
 	fs := flag.NewFlagSet("board", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output (the hub's /api/board answer)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, boardSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON := &o.asJSON
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
 	}

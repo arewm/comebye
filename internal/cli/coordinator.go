@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jhjaggars/comebye/internal/digest"
+	"github.com/jhjaggars/comebye/internal/herdr"
 	"github.com/jhjaggars/comebye/internal/playbook"
 	"github.com/jhjaggars/comebye/internal/transcript"
 )
@@ -30,41 +31,81 @@ const stateFileName = "state.md"
 
 func coordinatorDir(e *Env) string { return filepath.Join(StateDir(e.Getenv), "coordinator") }
 
+// coordOpts are coordinator's flags (coordinatorSpec.flags binds them).
+type coordOpts struct {
+	hook, note, uninstall, json, refresh bool
+	harness, bin, login, host, dir, kind string
+	maxBytes                             int
+}
+
+const coordLoginUsage = "the Tailscale login to act as (one of the hub's -ts-allow-login; default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)"
+
+func (o *coordOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.hook, "hook", false, "digest: the SessionStart hook's mode: print the hook's JSON (the digest as additionalContext) for a coordinator, nothing for any other agent; never fails")
+	fs.BoolVar(&o.note, "note", false, "digest --hook: print the short note a session start leaves instead of the digest")
+	fs.StringVar(&o.harness, "harness", "claude", "digest: the playbook harness to point at")
+	fs.IntVar(&o.maxBytes, "max-bytes", digest.MaxBytes, "digest: the digest's size limit")
+	fs.StringVar(&o.bin, "bin", "", "install-hook: the comebye binary the hook runs (default: this one)")
+	fs.BoolVar(&o.uninstall, "uninstall", false, "install-hook: remove the settings file")
+	fs.BoolVar(&o.json, "json", false, "machine-readable output")
+	fs.BoolVar(&o.refresh, "refresh", false, "status: read each coordinator's context size now (the user's alone)")
+	fs.StringVar(&o.login, "login", "", "status --refresh, reset, main AGENT, new: "+coordLoginUsage)
+	fs.StringVar(&o.host, "host", "", "new: the host to start it on (default: the host COMEBYE_URL talks to)")
+	fs.StringVar(&o.dir, "dir", "", "new: the directory it works in, an absolute path inside the host's launch roots (default <state>/coordinators/NAME on that host)")
+	fs.StringVar(&o.kind, "kind", "", "new: the agent kind (default: the host's default kind)")
+}
+
+var coordinatorSpec = &cmdSpec{
+	name:    "coordinator",
+	summary: "the coordinator's in-place context reset: `digest` prints what a fresh session needs (the SessionStart hook injects it after the hub's /clear), `install-hook` writes the coordinator-only Claude settings that do so, `status` shows the last reset, `reset` (the user's alone) clears the coordinator's context now, `main` shows or sets (the user's alone) the main coordinator that events nobody owns go to, `new` (the user's alone) starts another coordinator with its own context, notes and digest, `list` shows each one with its host, pane, notes file and open work",
+	flags:   func(fs *flag.FlagSet) { new(coordOpts).bind(fs) },
+	enums: map[string]enum{
+		"harness": oneOf("pi", "claude", "generic"),
+		"kind":    oneOf(herdr.AgentKinds...),
+	},
+	placeholders: map[string]string{"bin": "PATH", "login": "LOGIN", "host": "HOST", "dir": "DIR", "max-bytes": "N"},
+	examples: []string{
+		`comebye coordinator digest`,
+		`comebye coordinator list --json`,
+		`comebye coordinator new infra --host myhost --login you@example.com`,
+	},
+	verbs: []verbSpec{
+		{name: "digest", summary: "print what a fresh coordinator session needs: the board, open work, notes and the playbook pointer", flags: []string{"hook", "note", "harness", "max-bytes"},
+			examples: []string{`comebye coordinator digest --harness pi`, `comebye coordinator digest --hook`}},
+		{name: "install-hook", summary: "write the coordinator-only Claude settings whose SessionStart hook injects the digest", flags: []string{"bin", "uninstall"},
+			examples: []string{`comebye coordinator install-hook`, `comebye coordinator install-hook --uninstall`}},
+		{name: "status", summary: "each coordinator's last reset and context size", flags: []string{"json", "refresh", "login"},
+			examples: []string{`comebye coordinator status`, `comebye coordinator status --refresh --login you@example.com`}},
+		{name: "reset", args: "[AGENT]", summary: "clear a coordinator's context now and hand it the digest (the user's alone)", flags: []string{"json", "login"},
+			examples: []string{`comebye coordinator reset --login you@example.com`}},
+		{name: "main", args: "[AGENT]", summary: "show the main coordinator (the one events nobody owns go to), or make AGENT main (the user's alone)", flags: []string{"login"},
+			examples: []string{`comebye coordinator main`, `comebye coordinator main infra --login you@example.com`}},
+		{name: "new", args: "NAME", summary: "start another coordinator with its own context, notes and digest (the user's alone)", flags: []string{"host", "dir", "kind", "json", "login"},
+			examples: []string{`comebye coordinator new infra --host myhost --login you@example.com`}},
+		{name: "list", summary: "each coordinator with its host, pane, notes file and open work", flags: []string{"json"},
+			examples: []string{`comebye coordinator list`}},
+	},
+}
+
 func cmdCoordinator(e *Env, args []string) error {
-	if len(args) == 0 {
-		return usageErr("want digest, install-hook, status, reset, main, new or list")
+	var o coordOpts
+	fs := flag.NewFlagSet("coordinator", flag.ContinueOnError)
+	o.bind(fs)
+	v, pos, err := parseVerb(e, coordinatorSpec, fs, args)
+	if err != nil {
+		return err
 	}
-	switch args[0] {
-	case "digest":
-		return cmdCoordDigest(e, args[1:])
-	case "install-hook":
-		return cmdCoordInstall(e, args[1:])
-	case "status":
-		return cmdCoordStatus(e, args[1:])
-	case "reset":
-		return cmdCoordReset(e, args[1:])
-	case "main":
-		return cmdCoordMain(e, args[1:])
-	case "new":
-		return cmdCoordNew(e, args[1:])
-	case "list":
-		return cmdCoordList(e, args[1:])
-	}
-	return usageErr("unknown coordinator command %q (want digest, install-hook, status, reset, main, new or list)", args[0])
+	run := map[string]func(*Env, *coordOpts, []string) error{
+		"digest": cmdCoordDigest, "install-hook": cmdCoordInstall, "status": cmdCoordStatus,
+		"reset": cmdCoordReset, "main": cmdCoordMain, "new": cmdCoordNew, "list": cmdCoordList,
+	}[v.name]
+	return run(e, &o, pos)
 }
 
 // ---- digest ----
 
-func cmdCoordDigest(e *Env, args []string) error {
-	fs := flag.NewFlagSet("coordinator digest", flag.ContinueOnError)
-	hook := fs.Bool("hook", false, "the SessionStart hook's mode: print the hook's JSON (the digest as additionalContext) for a coordinator, nothing for any other agent; never fails")
-	note := fs.Bool("note", false, "with --hook: print the short note a session start leaves instead of the digest")
-	harness := fs.String("harness", "claude", "the playbook harness to point at: pi, claude or generic")
-	max := fs.Int("max-bytes", digest.MaxBytes, "the digest's size limit")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func cmdCoordDigest(e *Env, o *coordOpts, pos []string) error {
+	hook, note, harness, max := &o.hook, &o.note, &o.harness, &o.maxBytes
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
 	}
@@ -78,7 +119,7 @@ func cmdCoordDigest(e *Env, args []string) error {
 	if *max > 0 && len(text) > *max {
 		text = text[:*max]
 	}
-	_, err = io.WriteString(e.Stdout, text)
+	_, err := io.WriteString(e.Stdout, text)
 	return err
 }
 
@@ -360,14 +401,9 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func cmdCoordInstall(e *Env, args []string) error {
-	fs := flag.NewFlagSet("coordinator install-hook", flag.ContinueOnError)
-	bin := fs.String("bin", "", "the comebye binary the hook runs (default: this one)")
-	uninstall := fs.Bool("uninstall", false, "remove the settings file")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func cmdCoordInstall(e *Env, o *coordOpts, pos []string) error {
+	bin, uninstall := &o.bin, &o.uninstall
+	var err error
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
 	}
@@ -412,15 +448,8 @@ that was not started with it.
 
 // ---- status / reset ----
 
-func cmdCoordStatus(e *Env, args []string) error {
-	fs := flag.NewFlagSet("coordinator status", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	refresh := fs.Bool("refresh", false, "read each coordinator's context size now (the user's alone)")
-	login := fs.String("login", "", "with --refresh: the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func cmdCoordStatus(e *Env, o *coordOpts, pos []string) error {
+	asJSON, refresh, login := &o.json, &o.refresh, &o.login
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
 	}
@@ -493,14 +522,8 @@ func cmdCoordStatus(e *Env, args []string) error {
 	return nil
 }
 
-func cmdCoordReset(e *Env, args []string) error {
-	fs := flag.NewFlagSet("coordinator reset", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	login := fs.String("login", "", "the Tailscale login to act as (one of the hub's -ts-allow-login; default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func cmdCoordReset(e *Env, o *coordOpts, pos []string) error {
+	asJSON, login := &o.json, &o.login
 	if len(pos) > 1 {
 		return usageErr("want at most one coordinator (its agent id, host/pane)")
 	}
@@ -544,13 +567,8 @@ func cmdCoordReset(e *Env, args []string) error {
 // cmdCoordMain: `comebye coordinator main [AGENT]` shows which coordinator is
 // main (the one events nobody owns go to), or, with an agent (id, pane or
 // name), marks it main. The user's alone.
-func cmdCoordMain(e *Env, args []string) error {
-	fs := flag.NewFlagSet("coordinator main", flag.ContinueOnError)
-	login := fs.String("login", "", "the Tailscale login to act as when setting main (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func cmdCoordMain(e *Env, o *coordOpts, pos []string) error {
+	login := &o.login
 	if len(pos) > 1 {
 		return usageErr("want at most one agent")
 	}

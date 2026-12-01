@@ -7,6 +7,7 @@ import (
 	"flag"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -18,19 +19,17 @@ import (
 // the hub. Commands not yet moved are on notOnSpec; each slice moves some
 // and takes them off.
 //
-// Still to come with later slices: enum flags that check their values,
-// "0 …" empty states and "total":0, and a byte budget for --json lists.
+// Enum flags check their values (TestConformanceEnums). Still to come
+// with later slices: "0 …" empty states and "total":0, and a byte budget for --json lists.
 // The front door (Front: a bare or unknown first word never reaches the
 // server) is held at the end of this file.
 
 // notOnSpec are the commands not yet on a spec. Shrink it; never grow it.
 var notOnSpec = []string{
-	"agents", "board", "log", "ledger", "archived", "read", "inspect", "handoff",
-	"model", "models", "plan", "release", "cancel", "loop", "report", "prompt",
-	"land", "queue", "publish", "coordinator", "hook", "skill", "mod", "mark",
+	"archived", "inspect", "model", "models", "plan", "release", "cancel", "queue", "skill", "mod", "mark",
 	"show", "deliver", "scratch", "park", "restart", "parked", "resume", "sweep",
-	"unmark", "reask", "usage", "settings", "peer", "stt", "playbook", "presets",
-	"archive", "gpg", "idle", "upgrade", "signin", "whoami", "api", "steward",
+	"unmark", "reask", "settings", "peer", "playbook", "presets",
+	"idle", "upgrade", "signin", "whoami", "api", "steward",
 }
 
 // noNetwork fails the test on any HTTP request.
@@ -112,7 +111,7 @@ func TestConformanceSpecShape(t *testing.T) {
 			t.Errorf("%s: %d examples, want 2 or 3", name, n)
 		}
 		for _, ex := range s.examples {
-			if !strings.HasPrefix(ex, "comebye "+name+" ") {
+			if ex != "comebye "+name && !strings.HasPrefix(ex, "comebye "+name+" ") {
 				t.Errorf("%s: example %q is not a %s command", name, ex, name)
 			}
 		}
@@ -153,6 +152,27 @@ func TestConformanceSpecShape(t *testing.T) {
 					t.Errorf("%s %s: its args name --%s, which is not one of its flags", name, v.name, m[1])
 				}
 			}
+		}
+		for f := range s.enums {
+			if !defined[f] {
+				t.Errorf("%s: enum --%s is no flag", name, f)
+			}
+		}
+		for f := range s.placeholders {
+			if !defined[f] {
+				t.Errorf("%s: placeholder for --%s, which is no flag", name, f)
+			}
+		}
+		if len(s.verbs) == 0 {
+			for _, m := range flagRefRE.FindAllStringSubmatch(s.args, -1) {
+				if !defined[m[1]] {
+					t.Errorf("%s: its args name --%s, which is no flag", name, m[1])
+				}
+			}
+			continue // a verbless command's flags are all its own
+		}
+		if s.args != "" {
+			t.Errorf("%s has verbs and args: args belong to the verbs", name)
 		}
 		for f := range defined {
 			if !used[f] {
@@ -224,7 +244,11 @@ func TestConformanceHelp(t *testing.T) {
 func TestConformanceUsageErrors(t *testing.T) {
 	for name, s := range specs {
 		want := strings.Join(s.verbNames(), ", ")
-		for _, args := range [][]string{{name}, {name, "zz-unknown-verb"}} {
+		var noVerb [][]string
+		if len(s.verbs) > 0 {
+			noVerb = [][]string{{name}, {name, "zz-unknown-verb"}}
+		}
+		for _, args := range noVerb {
 			code, out, errb := runOffline(t, args...)
 			if code != 2 || out != "" {
 				t.Errorf("%v: exit %d, stdout %q; want 2 and nothing on stdout", args, code, out)
@@ -247,9 +271,24 @@ func TestConformanceUsageErrors(t *testing.T) {
 				t.Errorf("%v: the error names no valid flag: %q", args, errb)
 			}
 		}
-		check([]string{name, "--zz-unknown"}, specFlagNames(s))
+		check([]string{name, "--zz-unknown"}, sorted(specFlagNames(s)))
 		for _, v := range s.verbs {
 			check(append(append([]string{name}, strings.Fields(v.name)...), "--zz-unknown"), sorted(s.verbFlags(&v)))
+			// Another verb's flag is not this verb's.
+			fs := s.flagSet()
+			for _, f := range specFlagNames(s) {
+				if slices.Contains(s.verbFlags(&v), f) {
+					continue
+				}
+				args := append(append([]string{name}, strings.Fields(v.name)...), "--"+f)
+				if b, ok := fs.Lookup(f).Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
+					args = append(args, fs.Lookup(f).DefValue) // a value its type takes
+				}
+				if code, out, errb := runOffline(t, args...); code != 2 || out != "" || !strings.Contains(errb, "is not a flag of") {
+					t.Errorf("%v: exit %d, stdout %q, stderr %q; want 2: not a flag of the verb", args, code, out, errb)
+				}
+				break
+			}
 		}
 	}
 	if code, out, _ := runOffline(t, "zz-unknown"); code != 2 || out != "" {
@@ -257,12 +296,62 @@ func TestConformanceUsageErrors(t *testing.T) {
 	}
 }
 
+// Every enum flag fed a bogus value exits 2 and lists the valid values;
+// the help shows them.
+func TestConformanceEnums(t *testing.T) {
+	n := 0
+	for name, s := range specs {
+		for f, en := range s.enums {
+			args := []string{name}
+			for _, v := range s.verbs {
+				if slices.Contains(s.verbFlags(&v), f) {
+					args = append(args, strings.Fields(v.name)...)
+					break
+				}
+			}
+			help := append(append([]string{}, args...), "--help")
+			args = append(args, "--"+f, "zz-bogus")
+			code, out, errb := runOffline(t, args...)
+			if code != 2 || out != "" || !strings.Contains(errb, `"zz-bogus" is not one of: `+strings.Join(en.values, ", ")) {
+				t.Errorf("%v: exit %d, stdout %q, stderr %q; want 2 listing %v", args, code, out, errb, en.values)
+			}
+			if en.list {
+				args[len(args)-1] = en.values[0] + ",zz-bogus"
+				if code, _, _ := runOffline(t, args...); code != 2 {
+					t.Errorf("%v: exit %d, want 2", args, code)
+				}
+			}
+			if _, out, _ := runOffline(t, help...); !strings.Contains(out, "  --"+f+" "+strings.Join(en.values, "|")) && !strings.Contains(out, ": "+strings.Join(en.values, ", ")+"\n") {
+				t.Errorf("%v does not show --%s's values %v:\n%s", help, f, en.values, out)
+			}
+			n++
+		}
+	}
+	if n == 0 {
+		t.Fatal("no enum flags")
+	}
+}
+
+// agents --host names a host the hub knows, or exits 2 with "no such
+// host"; a known host with no agents (bee) is an empty list, not an error.
+func TestAgentsNoSuchHost(t *testing.T) {
+	_, e, out, errb := newFake(t)
+	if code := run(e, "agents", "--host", "nosuchhost"); code != 2 || out.Len() != 0 ||
+		!strings.Contains(errb.String(), `no such host "nosuchhost" (the hub knows bee, kube, laharl)`) {
+		t.Fatalf("agents --host nosuchhost: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+	errb.Reset()
+	if code := run(e, "agents", "--host", "bee", "--json"); code != 0 || errb.Len() != 0 || !strings.Contains(out.String(), `"agents": []`) {
+		t.Fatalf("agents --host bee: exit %d, stdout %q, stderr %q", code, out, errb)
+	}
+}
+
 // A command not yet on a spec still prints its own flags for --help.
 func TestFlagHelpOffSpec(t *testing.T) {
-	code, out, errb := runOffline(t, "ledger", "--help")
-	if code != 0 || errb != "" || !strings.Contains(out, "usage: comebye ledger ") ||
-		!strings.Contains(out, "  --active\n      hide removed and failed handoffs") {
-		t.Fatalf("ledger --help: exit %d, stderr %q:\n%s", code, errb, out)
+	code, out, errb := runOffline(t, "sweep", "--help")
+	if code != 0 || errb != "" || !strings.Contains(out, "usage: comebye sweep ") ||
+		!strings.Contains(out, "  --mark-delivered\n      also mark the report-only workers") {
+		t.Fatalf("sweep --help: exit %d, stderr %q:\n%s", code, errb, out)
 	}
 }
 

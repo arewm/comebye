@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"flag"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -165,13 +164,8 @@ func applyScope(in *digest.Input, sc coordScope, plans []apiPlan) {
 
 // ---- list ----
 
-func cmdCoordList(e *Env, args []string) error {
-	fs := flag.NewFlagSet("coordinator list", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func cmdCoordList(e *Env, o *coordOpts, pos []string) error {
+	asJSON := &o.json
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
 	}
@@ -238,17 +232,8 @@ func onOtherHost(c *client, host string) bool {
 
 // ---- new ----
 
-func cmdCoordNew(e *Env, args []string) error {
-	fs := flag.NewFlagSet("coordinator new", flag.ContinueOnError)
-	host := fs.String("host", "", "the host to start it on (default: the host COMEBYE_URL talks to)")
-	dir := fs.String("dir", "", "the directory it works in, an absolute path inside the host's launch roots (default <state>/coordinators/NAME on that host)")
-	kind := fs.String("kind", "", "the agent kind (default: the host's default kind)")
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	login := fs.String("login", "", "the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func cmdCoordNew(e *Env, o *coordOpts, pos []string) error {
+	host, dir, kind, asJSON, login := &o.host, &o.dir, &o.kind, &o.json, &o.login
 	if len(pos) != 1 {
 		return usageErr("want one name: comebye coordinator new NAME [--host H] [--dir DIR]")
 	}

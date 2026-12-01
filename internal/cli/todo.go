@@ -264,6 +264,12 @@ var todoSpec = &cmdSpec{
 	summary: "the to-do list: questions and follow-ups the user has to deal with, with context; any agent adds, the user answers in the app, the coordinator relays answers (answer, done and drop are the coordinator's). add prints an `Open: URL` line (and url in --json); link ID prints one item's full URL: give the user that link, not the id",
 	flags:   func(fs *flag.FlagSet) { new(todoOpts).bind(fs) },
 	common:  []string{"json"},
+	enums: map[string]enum{
+		"kind":      oneOf("decision", "action", "followup", "review", "release"),
+		"state":     oneOf("open", "answered", "done", "dropped"),
+		"note-kind": oneOf("fix", "idea", "looks_off"),
+	},
+	placeholders: map[string]string{"context": "FILE|-", "from": "FILE|-", "page": "pg_ID[@vN]", "version": "vX.Y.Z", "commit": "REV", "option": `"LABEL[|DETAIL]"`, "recommend": "N[,N]", "link": "[LABEL=]URL", "handoff": "ID", "waiting": "AGENT"},
 	examples: []string{
 		`comebye todo add "Ship v0.6 today?" --option "yes|tag it now" --option "no|wait for the fix" --recommend 1`,
 		`comebye todo list --state answered`,

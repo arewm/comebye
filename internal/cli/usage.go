@@ -8,6 +8,8 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/jhjaggars/comebye/internal/herdr"
 )
 
 // apiUsage is the part of GET /api/usage the command prints.
@@ -89,23 +91,61 @@ func dollars(t usageTotal) string {
 	return s
 }
 
-func cmdUsage(e *Env, args []string) error {
-	fs := flag.NewFlagSet("usage", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	by := fs.String("by", "kind", "group by: kind, model, host, project, role, purpose, handoff, session or token")
-	since := fs.String("since", "14d", "from: a span back from now (36h, 14d) or a date (2026-11-01)")
-	until := fs.String("until", "", "to: a date or span (default: now)")
-	bucket := fs.String("bucket", "", "hour or day (default: hour for up to 3 days, else day)")
-	limit := fs.Int("limit", 10, "how many top sessions and handoffs")
-	login := fs.String("login", "", "act as the user (Tailscale login; default: the agent token, which works for a coordinator)")
-	filters := map[string]*string{}
+// usageOpts are usage's flags (usageSpec.flags binds them).
+type usageOpts struct {
+	asJSON  bool
+	by      string
+	since   string
+	until   string
+	bucket  string
+	limit   int
+	login   string
+	filters map[string]*string
+}
+
+func (o *usageOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.by, "by", "kind", "group by: kind, model, host, project, role, purpose, handoff, session or token")
+	fs.StringVar(&o.since, "since", "14d", "from: a span back from now (36h, 14d) or a date (2026-11-01)")
+	fs.StringVar(&o.until, "until", "", "to: a date or span (default: now)")
+	fs.StringVar(&o.bucket, "bucket", "", "hour or day (default: hour for up to 3 days, else day)")
+	fs.IntVar(&o.limit, "limit", 10, "how many top sessions and handoffs")
+	fs.StringVar(&o.login, "login", "", "act as the user (Tailscale login; default: the agent token, which works for a coordinator)")
+	o.filters = map[string]*string{}
 	for _, d := range []string{"kind", "model", "host", "project", "role", "purpose", "handoff"} {
-		filters[d] = fs.String(d, "", "only this "+d)
+		o.filters[d] = fs.String(d, "", "only this "+d)
 	}
-	pos, err := parse(fs, args)
+}
+
+var usageSpec = &cmdSpec{
+	name:    "usage",
+	flags:   func(fs *flag.FlagSet) { new(usageOpts).bind(fs) },
+	summary: "tokens spent by agents: fresh tokens (input + output + cache writes) with cache reads apart, by kind, model, host, project, role, purpose, handoff or session, with top handoffs and sessions and cache efficiency; dollars are list-price estimates. The user's, and a coordinator's",
+	enums: map[string]enum{
+		"by":     oneOf("kind", "model", "host", "project", "role", "purpose", "handoff", "session", "token"),
+		"bucket": oneOf("hour", "day"),
+		"kind":   oneOf(herdr.AgentKinds...),
+	},
+	placeholders: map[string]string{
+		"since": "SPAN|DATE", "until": "SPAN|DATE", "limit": "N", "login": "LOGIN", "model": "MODEL", "host": "HOST",
+		"project": "PROJECT", "role": "ROLE", "purpose": "PURPOSE", "handoff": "ID",
+	},
+	examples: []string{
+		`comebye usage --by model --since 7d`,
+		`comebye usage --by session --handoff hd0123456789 --json`,
+	},
+}
+
+func cmdUsage(e *Env, args []string) error {
+	var o usageOpts
+	fs := flag.NewFlagSet("usage", flag.ContinueOnError)
+	o.bind(fs)
+	pos, err := parseCmd(e, usageSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	filters := o.filters
+	asJSON, by, since, until, bucket, limit, login := &o.asJSON, &o.by, &o.since, &o.until, &o.bucket, &o.limit, &o.login
 	if len(pos) > 0 {
 		return usageErr("usage takes flags only")
 	}
