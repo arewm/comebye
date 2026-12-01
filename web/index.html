@@ -1827,6 +1827,22 @@
     .nv .badge { position: absolute; top: 0; right: 0; min-width: 16px; padding: 0 var(--sp-4); border-radius: var(--r-10); background: var(--orange); color: var(--on-orange); font-size: var(--fs-11); font-weight: 700; text-align: center; line-height: 16px; }
     .nv .bdot.bdot-o { background: var(--orange); box-shadow: 0 0 6px var(--orange); }
     .nv-dot { display: inline-block; width: 8px; height: 8px; margin-left: var(--sp-8); border-radius: 50%; background: var(--orange); vertical-align: middle; } .nv-dot[hidden] { display: none; }
+    /* The label under each icon (data-tip; the aria-label is its accessible name): on hover where there is a mouse, and on
+       keyboard focus. Not a native title, which waits a second, never shows on focus, and would show twice under this one.
+       Drawn only while shown, so a hidden label takes no room; the ends align to their edge so the label stays in the column. */
+    .nv[data-tip]::after {
+      content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: var(--z-pop);
+      display: none; padding: var(--sp-4) var(--sp-8); border-radius: var(--r-8); white-space: nowrap; pointer-events: none;
+      background: var(--panel2); color: var(--text); border: 1px solid var(--border); box-shadow: var(--elev-2);
+      font-family: var(--ff-sys); font-size: var(--fs-12); font-weight: 500; line-height: 1.3;
+      animation: nv-tip 120ms ease-out 250ms both;
+    }
+    .nv[data-tip]:first-child::after { left: 0; transform: none; }
+    .nv[data-tip]:last-child::after { left: auto; right: 0; transform: none; }
+    @media (hover: hover) { .nv[data-tip]:hover::after { display: block; } }
+    .nv[data-tip]:focus-visible::after { display: block; animation-delay: 0ms; }
+    @keyframes nv-tip { from { opacity: 0; } to { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .nv[data-tip]::after { animation: none; } }
     .nv .bdot { position: absolute; top: 5px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 6px var(--blue); }
 
     /* Status: one card per project, built from live data. Used on the desktop page and on the phone's Status screen. */
@@ -2116,7 +2132,8 @@
       header .count .short { display: inline; }
       /* Five icons share the 360px header: the count keeps "N need" (the totals are in the chips and the list). */
       #list header .count .run, #list header .count .sep, #list header .count .tot { display: none; }
-      #nav { grid-column: 1; grid-row: 3; display: flex; flex-direction: row; gap: var(--sp-2); padding: var(--sp-6) var(--sp-8); border-bottom: 1px solid var(--border); }
+      /* Lifted (under the header and its menus), so a button's label (.nv::after) draws over the host filter and the list below it. */
+      #nav { grid-column: 1; grid-row: 3; display: flex; flex-direction: row; gap: var(--sp-2); padding: var(--sp-6) var(--sp-8); border-bottom: 1px solid var(--border); position: relative; z-index: var(--z-raised); }
       #nav:empty { display: none; }
       #host-filter { grid-column: 1; grid-row: 4; margin: var(--sp-10) var(--sp-12) 0; }
       #list-filter { grid-column: 1; grid-row: 5; margin: var(--sp-10) var(--sp-12) 0; }

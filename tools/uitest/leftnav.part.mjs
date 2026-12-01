@@ -82,13 +82,14 @@ for (const dark of [false, true]) {
   await check(`${scheme} @1280: eight buttons, >= 36px, tooltip, aria-label, badges (To do 3, Ready to remove 5)`, async () => {
     const { browser, page } = await open(1280, dark);
     try {
-      const bs = await page.locator("#nav button.nv").evaluateAll((els) => els.map((e) => { const b = e.getBoundingClientRect(); return { key: e.dataset.page, w: b.width, h: b.height, title: e.title, aria: e.getAttribute("aria-label"), badge: e.querySelector(".badge")?.textContent || "", text: e.textContent.trim(), cur: e.getAttribute("aria-current") }; }));
+      const bs = await page.locator("#nav button.nv").evaluateAll((els) => els.map((e) => { const b = e.getBoundingClientRect(); return { key: e.dataset.page, w: b.width, h: b.height, title: e.title, tip: e.dataset.tip, aria: e.getAttribute("aria-label"), badge: e.querySelector(".badge")?.textContent || "", text: e.textContent.trim(), cur: e.getAttribute("aria-current") }; }));
       // Peers shows with more than one host: the fleet has five.
       const keys = bs.map((b) => b.key).join(",");
       if (keys !== SCREENS.map((s) => s[0]).join(",")) throw new Error("buttons: " + keys);
       for (const b of bs) {
         if (b.w < 36 || b.h < 36) throw new Error(`${b.key} is ${b.w}x${b.h}, want >= 36`);
-        if (b.title !== LABEL[b.key]) throw new Error(`${b.key} tooltip ${JSON.stringify(b.title)}`);
+        if (b.tip !== LABEL[b.key]) throw new Error(`${b.key} tooltip ${JSON.stringify(b.tip)}`);
+        if (b.title) throw new Error(`${b.key} has a native title ${JSON.stringify(b.title)} as well as the tooltip`);
         const want = b.key === "todo" ? "To do, 3 open" : b.key === "removals" ? "Ready to remove, 5 open" : LABEL[b.key];
         if (b.aria !== want) throw new Error(`${b.key} aria-label ${JSON.stringify(b.aria)}, want ${JSON.stringify(want)}`);
         if (b.key !== "todo" && b.key !== "removals" && b.badge) throw new Error(`${b.key} has a badge ${b.badge}`);
@@ -103,6 +104,43 @@ for (const dark of [false, true]) {
       // The row fits the column: nothing scrolls sideways, every button inside it.
       const fit = await page.evaluate(() => { const n = document.querySelector("#nav"); return n.scrollWidth <= n.clientWidth && [...n.children].every((c) => c.getBoundingClientRect().right <= n.getBoundingClientRect().right + 0.5); });
       if (!fit) throw new Error("the row overflows the column");
+    } finally { await browser.close(); }
+  });
+
+  await check(`${scheme} @1280: the label shows on hover and on keyboard focus, inside the column, over the list`, async () => {
+    const { browser, page } = await open(1280, dark);
+    try {
+      const tip = (key) => page.evaluate((k) => {
+        const e = document.querySelector(`#nav .nv[data-page="${k}"]`), s = getComputedStyle(e, "::after");
+        if (s.display === "none") return null;
+        // The pseudo-element has no box of its own to measure: its edges from the button's and its computed offsets.
+        const b = e.getBoundingClientRect(), w = parseFloat(s.width) + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight);
+        const left = s.right !== "auto" && s.left === "auto" ? b.right - parseFloat(s.right) - w : s.transform === "none" ? b.left + parseFloat(s.left) : b.left + b.width / 2 - w / 2;
+        const col = document.querySelector("#agents").getBoundingClientRect();
+        // Painted over the list: the element under the label's middle is the button (its ::after), not a row below it.
+        // The label lets the pointer through (pointer-events: none), so it takes hits just for this look.
+        const st = document.createElement("style"); st.textContent = ".nv[data-tip]::after { pointer-events: auto !important; }"; document.head.append(st);
+        const top = b.bottom + 6 + 4, hit = document.elementFromPoint(left + w / 2, top); st.remove();
+        return { text: s.content, left, right: left + w, colL: col.left, colR: col.right, over: !!(hit && hit.closest(`#nav .nv[data-page="${k}"]`)) };
+      }, key);
+      if (await tip("settings")) throw new Error("a label shows with nothing hovered");
+      for (const key of ["status", "settings", "removals"]) { // the first, a middle one and the last
+        await page.hover(`#nav .nv[data-page="${key}"]`);
+        await page.waitForTimeout(450);
+        const t = await tip(key);
+        if (!t) throw new Error(`${key}: no label on hover`);
+        if (t.text !== JSON.stringify(LABEL[key])) throw new Error(`${key}: label ${t.text}`);
+        if (t.left < t.colL - 0.5 || t.right > t.colR + 0.5) throw new Error(`${key}: label ${Math.round(t.left)}..${Math.round(t.right)} leaves the column ${Math.round(t.colL)}..${Math.round(t.colR)}`);
+        if (!t.over) throw new Error(`${key}: the label is drawn under what is below the row`);
+        if (key === "settings") await page.screenshot({ path: `${out}/leftnav-tip-${scheme}.png`, clip: { x: 0, y: 0, width: 420, height: 220 } });
+      }
+      await page.mouse.move(900, 600);
+      if (await tip("removals")) throw new Error("the label stays after the mouse leaves");
+      // Keyboard: Tab onto a button shows its label straight away.
+      await page.evaluate(() => document.querySelector('#nav .nv[data-page="pages"]').previousElementSibling.focus());
+      await page.keyboard.press("Tab");
+      const k = await tip("pages");
+      if (!k || k.text !== '"Pages"') throw new Error("no label on keyboard focus: " + JSON.stringify(k));
     } finally { await browser.close(); }
   });
 

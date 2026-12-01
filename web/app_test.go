@@ -3,6 +3,7 @@ package web
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"regexp"
@@ -889,5 +890,101 @@ console.log(JSON.stringify(got));
 	want := `{"identity":true,"updated":"B2|agent blocked","identityMoves":0,"reorder":"d,a,b,c","reorderSame":true,"reorderMoves":1,"insert":"a,b,c","insertKept":true,"remove":"a,c","removeKept":true,"loose":true,"tag":true,"keep":"agent working is-pressed was-open|animation-delay: -200ms|false","typed":"typed","changed":"x|true","across":"a/b,c|true|agent blocked","across2":"a,b,c|true","run":"0,1,2,5"}`
 	if strings.TrimSpace(string(out)) != want {
 		t.Fatalf("patchHTML:\n got %s\nwant %s", out, want)
+	}
+}
+
+// The icon row above the agent list: every icon names itself on hover and on keyboard focus (data-tip, drawn by
+// .nv::after) and to a screen reader (aria-label), with the plain labels below; there is no native title as well,
+// which would show a second label under the first. Settings is a gear, not the rays that read as brightness.
+func TestNavIconLabels(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	src, err := FS.ReadFile("app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var js strings.Builder
+	js.WriteString(`
+const ledger = { on: true, marked: new Set(["a", "b"]) }, todos = { on: true, open: 3 }, rc = {}, pgs = {}, us = {}, prs = {}, sx = {}, review = {}, arch = {}, state = { view: "status" }, rls = {};
+const multiHost = () => true, archCount = () => 1, relNeedsYou = () => false, ARCHIVED_HASH = "#/archived";
+const escAttr = (s) => String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+const el = { dataset: {}, html: "" }; const $ = () => el; const patchHTML = (e, h) => { e.html = h; };
+`)
+	for _, re := range []string{`(?s)\nconst NAV_ICON = \{.*?\n\};\n`, `(?s)\nconst NAV_ROWS = \[.*?\n\];\n`} {
+		b := regexp.MustCompile(re).Find(src)
+		if b == nil {
+			t.Fatalf("app.js does not match %s", re)
+		}
+		js.Write(b)
+	}
+	b := regexp.MustCompile(`(?s)\nfunction renderNav\(.*?\n\}\n`).Find(src)
+	if b == nil {
+		t.Fatal("app.js has no renderNav")
+	}
+	js.Write(b)
+	js.WriteString(`
+renderNav();
+const out = [];
+for (const m of el.html.matchAll(/<button ([^>]*)>(.*?)<\/button>/g)) {
+  const a = (k) => (m[1].match(new RegExp(" " + k + '="([^"]*)"')) || [])[1];
+  out.push({ key: a("data-page"), tip: a("data-tip"), aria: a("aria-label"), title: a("title") || null, svg: m[2] });
+}
+console.log(JSON.stringify(out));
+`)
+	cmd := exec.Command(node, "-")
+	cmd.Stdin = strings.NewReader(js.String())
+	got, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, got)
+	}
+	var rows []struct {
+		Key, Tip, Aria, Svg string
+		Title               *string
+	}
+	if err := json.Unmarshal(got, &rows); err != nil {
+		t.Fatalf("%v: %s", err, got)
+	}
+	want := map[string][2]string{
+		"status": {"Status", "Status"}, "todo": {"To do", "To do, 3 open"}, "search": {"Search", "Search"},
+		"pages": {"Pages", "Pages"}, "usage": {"Usage", "Usage"}, "peers": {"Peers", "Peers"}, "settings": {"Settings", "Settings"},
+		"removals": {"Ready to remove", "Ready to remove, 2 open"}, "archived": {"Archived", "Archived"},
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("%d buttons, want %d: %s", len(rows), len(want), got)
+	}
+	for _, r := range rows {
+		w, ok := want[r.Key]
+		if !ok {
+			t.Errorf("unexpected button %q", r.Key)
+			continue
+		}
+		if r.Tip != w[0] || r.Aria != w[1] {
+			t.Errorf("%s: data-tip %q aria-label %q, want %q %q", r.Key, r.Tip, r.Aria, w[0], w[1])
+		}
+		if r.Title != nil {
+			t.Errorf("%s: has a native title %q as well as the tooltip", r.Key, *r.Title)
+		}
+		if !strings.Contains(r.Svg, `aria-hidden="true"`) {
+			t.Errorf("%s: icon is not aria-hidden", r.Key)
+		}
+		if r.Key == "settings" && (strings.Contains(r.Svg, "M12 3v3") || strings.Count(r.Svg, "A7 7 0 0 1") != 8) {
+			t.Errorf("settings icon is not the eight-tooth gear: %s", r.Svg)
+		}
+	}
+
+	html, err := FS.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, re := range []string{
+		`\.nv\[data-tip\]::after \{\s*content: attr\(data-tip\)`,
+		`@media \(hover: hover\) \{ \.nv\[data-tip\]:hover::after \{ display: block; \} \}`, // no stuck label after a tap
+		`\.nv\[data-tip\]:focus-visible::after \{ display: block;`,
+	} {
+		if !regexp.MustCompile(re).Match(html) {
+			t.Errorf("index.html does not match %s", re)
+		}
 	}
 }

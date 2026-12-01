@@ -12962,7 +12962,8 @@ const NAV_ICON = {
   search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
   pages: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/></svg>',
   usage: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>',
-  settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>',
+  // A gear: eight teeth on a ring, the hub a circle (the old rays read as brightness).
+  settings: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.31 5.21L10.47 2.83 13.53 2.83 13.69 5.21A7 7 0 0 1 15.61 6L17.4 4.43 19.57 6.6 18 8.39A7 7 0 0 1 18.79 10.31L21.17 10.47 21.17 13.53 18.79 13.69A7 7 0 0 1 18 15.61L19.57 17.4 17.4 19.57 15.61 18A7 7 0 0 1 13.69 18.79L13.53 21.17 10.47 21.17 10.31 18.79A7 7 0 0 1 8.39 18L6.6 19.57 4.43 17.4 6 15.61A7 7 0 0 1 5.21 13.69L2.83 13.53 2.83 10.47 5.21 10.31A7 7 0 0 1 6 8.39L4.43 6.6 6.6 4.43 8.39 6A7 7 0 0 1 10.31 5.21z"/><circle cx="12" cy="12" r="3"/></svg>',
   peers: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><path d="M7 7h.01M7 17h.01"/></svg>',
   removals: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
   archived: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/></svg>',
@@ -12989,7 +12990,7 @@ function renderNav() {
     const n = r.count ? r.count() : 0;
     const on = r.on ? r.on() : state.view === r.key;
     const tip = n ? `${r.label}, ${n} open` : r.label;
-    return `<button type="button" class="nv${on ? " on" : ""}" data-page="${r.key}" title="${escAttr(r.label)}" aria-label="${escAttr(tip)}"${on ? ' aria-current="page"' : ""}>${NAV_ICON[r.key]}${
+    return `<button type="button" class="nv${on ? " on" : ""}" data-page="${r.key}" data-tip="${escAttr(r.label)}" aria-label="${escAttr(tip)}"${on ? ' aria-current="page"' : ""}>${NAV_ICON[r.key]}${
       n ? `<span class="badge" aria-hidden="true">${n}</span>` : r.odot && r.odot() ? `<span class="bdot bdot-o" role="img" aria-label="a release needs you: ${escAttr((rls.data && rls.data.needs_text) || "")}"></span>` : r.dot && r.dot() ? '<span class="bdot" aria-label="new"></span>' : ""}</button>`;
   }).join("");
   if (el.dataset.sig !== html) { el.dataset.sig = html; patchHTML(el, html); }
