@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jhjaggars/comebye/internal/goose"
 	"io"
 	"io/fs"
 	"os"
@@ -29,9 +30,9 @@ import (
 type Record struct {
 	ID   string `json:"id"` // pk_ + 10 hex
 	Name string `json:"name"`
-	Kind string `json:"kind"` // claude, pi or opencode
+	Kind string `json:"kind"` // claude, pi, opencode or goose
 	Host string `json:"host,omitempty"`
-	// SessionKind is "id" (claude, opencode) or "path" (pi); Session is its value.
+	// SessionKind is "id" (claude, opencode, goose) or "path" (pi); Session is its value.
 	SessionKind string    `json:"session_kind"`
 	Session     string    `json:"session"`
 	CWD         string    `json:"cwd"`
@@ -318,7 +319,7 @@ func LaunchArgs(args []string) []string {
 var idRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 // Kinds are the agent kinds that can be parked.
-var Kinds = []string{"claude", "pi", "opencode"}
+var Kinds = []string{"claude", "pi", "opencode", "goose"}
 
 // Supported reports whether kind can be parked and resumed.
 func Supported(kind string) bool {
@@ -346,6 +347,12 @@ func ResumeArgs(kind, sessionKind, session string, launch []string) ([]string, e
 			return nil, fmt.Errorf("opencode resumes by session id; %q is not one", session)
 		}
 		flag = "-s"
+	case "goose":
+		if sessionKind != "id" || !goose.ValidID(session) {
+			return nil, fmt.Errorf("goose resumes by session id; %q is not one", session)
+		}
+		// goose session -r --session-id ID (see goose.Argv).
+		return append([]string{"-r", "--session-id", session}, LaunchArgs(launch)...), nil
 	case "pi":
 		if sessionKind != "path" || !filepath.IsAbs(session) || strings.ContainsRune(session, 0) {
 			return nil, fmt.Errorf("pi resumes by session file path; %q is not one", session)
@@ -355,6 +362,15 @@ func ResumeArgs(kind, sessionKind, session string, launch []string) ([]string, e
 		return nil, fmt.Errorf("agent kind %q cannot be parked", kind)
 	}
 	return append([]string{flag, session}, LaunchArgs(launch)...), nil
+}
+
+// ResumePrefix is how many of ResumeArgs' arguments pick the session; the
+// launch arguments follow.
+func ResumePrefix(kind string) int {
+	if kind == "goose" {
+		return 3
+	}
+	return 2
 }
 
 // sessionFlags are, per kind, the flags that pick or continue a session. They are
@@ -387,6 +403,13 @@ var sessionFlags = map[string]map[string]struct{ value, optional bool }{
 // value that is itself spelled like a session flag (--append-system-prompt -r)
 // would be dropped; no real launch does that.
 func RestartArgs(kind string, argv []string, sessionKind, session string) ([]string, error) {
+	if kind == "goose" {
+		_, _, launch, ok := goose.FromArgv(argv)
+		if !ok {
+			return nil, fmt.Errorf("goose's command line is not an interactive session")
+		}
+		return ResumeArgs(kind, sessionKind, session, launch)
+	}
 	flags, ok := sessionFlags[kind]
 	if !ok {
 		return nil, fmt.Errorf("agent kind %q cannot be restarted", kind)

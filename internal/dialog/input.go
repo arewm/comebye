@@ -38,6 +38,9 @@ func DetectInput(screen, agentKind string) Input {
 	if agentKind == "opencode" {
 		return detectOpencodeInput(screen)
 	}
+	if agentKind == "goose" {
+		return detectGooseInput(screen)
+	}
 	if agentKind != "claude" && agentKind != "pi" {
 		return Input{}
 	}

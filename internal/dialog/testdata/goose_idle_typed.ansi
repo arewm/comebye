@@ -1,0 +1,39 @@
+
+  [0m[38;5;7m  __( O)>[0m  [0m[38;5;2m●[0m [0m[2mnew session[0m [0m[2m·[0m [0m[2mopenai[0m [0m[38;5;6mmock[0m
+  [0m[38;5;7m \____)[0m  [0m[2m [0m [0m[2m20261201_1[0m [0m[2m· /home/user/src/demo[0m
+
+  [0m[38;5;7m   L L[0m  [0m[38;5;7m   goose is ready[0m
+  [0m[2m⏳ loading extensions in background...[0m
+  [0m[2m[38;5;2m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[0m [0m[2m0%[0m [0m[2m0/128k[0m
+> RUN: echo hello-goose-161
+please
+  [0m[38;5;2m✓ extensions ready[0m
+
+[0m[38;5;7mDone: ran 1 command(s).[0m
+[0m[2m  ⏱ 3.07s[0m
+  [0m[2m[38;5;2m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[0m [0m[2m1%[0m [0m[2m1k/128k[0m
+> RUN: echo hello-goose-161
+
+
+  [0m[2m────────────────────────────────────────[0m
+  [0m[2m▸[0m [0m[2mshell[0m
+    [0m[2mcommand[0m: [0m[38;5;2mecho hello-goose-161[0m
+
+
+  [0m[1mTool approval request[0m
+    [0m[2m{[0m
+    [0m[2m  "tool_name": "shell",[0m
+    [0m[2m  "arguments": {[0m
+    [0m[2m    "command": "echo hello-goose-161"[0m
+    [0m[2m  }[0m
+    [0m[2m}[0m
+
+[0m[38;5;2m◇[0m  Goose would like to call the above tool, do you allow?
+[0m[38;5;8m│[0m  [0m[2mAllow[0m 
+[0m[38;5;8m│[0m
+    [0m[2mhello-goose-161[0m
+[0m[38;5;7mDone: ran 1 command(s).[0m
+[0m[2m  ⏱ 11.86s[0m
+  [0m[2m[38;5;2m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[0m [0m[2m1%[0m [0m[2m1k/128k[0m
+> first line typed
+second line

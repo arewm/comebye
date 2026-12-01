@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jhjaggars/comebye/internal/goose"
 	"log"
 	"net/http"
 	"os"
@@ -133,7 +134,7 @@ func (s *Server) parkAgent(ctx context.Context, b parkBody, by string) (*parkRes
 	}
 	kind := agent.Agent
 	if !park.Supported(kind) {
-		return nil, &launchError{status: http.StatusConflict, code: "kind_not_parkable", message: "only claude, pi and opencode agents can be parked, not " + kind}
+		return nil, &launchError{status: http.StatusConflict, code: "kind_not_parkable", message: "only claude, pi, opencode and goose agents can be parked, not " + kind}
 	}
 	if agent.Status == herdr.StatusWorking || agent.Status == herdr.StatusBlocked {
 		return nil, &launchError{status: http.StatusConflict, code: "agent_working", message: "the agent is " + string(agent.Status) + "; park it when it is idle"}
@@ -271,7 +272,7 @@ func (s *Server) recordForRemoval(ctx context.Context, agent *herdr.AgentInfo, l
 	case agent == nil:
 		return no("no_record", "no agent runs there, so there is no session to keep a record of")
 	case !park.Supported(agent.Agent):
-		return no("no_record", "only claude, pi and opencode sessions can be resumed, not "+agent.Agent)
+		return no("no_record", "only claude, pi, opencode and goose sessions can be resumed, not "+agent.Agent)
 	case agent.Name == "":
 		return no("no_record", "the agent has no name to resume it under")
 	case !c.Exists || c.Path == "" || c.Primary:
@@ -388,6 +389,12 @@ func (s *Server) sessionRef(ctx context.Context, a herdr.AgentInfo, live []herdr
 			return fail(err.Error())
 		}
 		return "id", id, nil
+	case goose.Kind:
+		sess, err := s.gooseSession(ctx, a)
+		if err != nil {
+			return fail(err.Error())
+		}
+		return "id", sess.ID, nil
 	}
 	return fail("unsupported agent kind")
 }
@@ -661,6 +668,16 @@ func (s *Server) sessionStillThere(ctx context.Context, rec park.Record, dir str
 			}
 		}
 		return gone("opencode no longer lists session " + rec.Session)
+	case goose.Kind:
+		ctx, cancel := context.WithTimeout(ctx, opencodeListTimeout)
+		defer cancel()
+		rows, err := goose.ListSessions(ctx, lookExec(goose.Kind))
+		if err != nil {
+			return &launchError{status: http.StatusBadGateway, code: "goose_failed", message: err.Error()}
+		}
+		if _, ok := goose.FindSession(rows, "", rec.Session, ""); !ok {
+			return gone("goose no longer lists session " + rec.Session)
+		}
 	}
 	return nil
 }

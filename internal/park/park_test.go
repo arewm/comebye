@@ -232,3 +232,20 @@ func TestPruneDropsOldAutoRemovedRecords(t *testing.T) {
 		t.Fatalf("after prune = %v, want %v", got, want)
 	}
 }
+
+func TestGooseResumeAndRestartArgs(t *testing.T) {
+	got, err := ResumeArgs("goose", "id", "20261201_3", []string{"--model", "gpt-5.5"})
+	if err != nil || strings.Join(got, " ") != "-r --session-id 20261201_3 --model gpt-5.5" {
+		t.Fatalf("ResumeArgs = %q, %v", got, err)
+	}
+	if _, err := ResumeArgs("goose", "path", "/x.jsonl", nil); err == nil {
+		t.Error("goose resumed by path")
+	}
+	got, err = RestartArgs("goose", []string{"/home/u/.local/bin/goose", "session", "-n", "w1-20261201-160000", "--model", "m"}, "id", "20261201_3")
+	if err != nil || strings.Join(got, " ") != "-r --session-id 20261201_3 --model m" || strings.Join(got[ResumePrefix("goose"):], " ") != "--model m" {
+		t.Fatalf("RestartArgs = %q, %v", got, err)
+	}
+	if !Supported("goose") {
+		t.Error("goose not parkable")
+	}
+}

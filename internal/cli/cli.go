@@ -1696,7 +1696,7 @@ var handoffSpec = &cmdSpec{
 	summary: "hand work to a new worker on its own branch and worktree",
 	args:    "--host H --repo PATH --branch B --brief FILE|-",
 	enums: map[string]enum{
-		"kind":     oneOf(herdr.AgentKinds...),
+		"kind":     oneOf(herdr.LaunchKinds...),
 		"thinking": oneOf(thinkingLevels...),
 		"purpose":  oneOf(append(append([]string{}, ledger.DisposablePurposes...), "smoke")...),
 		"workflow": oneOf(append(append([]string{}, ledger.DisposablePurposes...), "smoke")...),
@@ -3469,8 +3469,8 @@ func cmdPlaybook(e *Env, args []string) error {
 
 var presetsSpec = &cmdSpec{
 	name:    "presets",
-	summary: "print how to let a harness run comebye without prompts (codex, opencode and gemini take the generic one)",
-	args:    "claude|pi|generic",
+	summary: "print how to let a harness run comebye without prompts (codex, opencode and gemini take the generic one; goose has its own note)",
+	args:    "claude|pi|goose|generic",
 	examples: []string{
 		`comebye presets claude`,
 		`comebye presets pi`,
@@ -3483,7 +3483,7 @@ func cmdPresets(e *Env, args []string) error {
 		return err
 	}
 	if len(pos) != 1 {
-		return usageErr("want one harness: claude, pi or generic")
+		return usageErr("want one harness: claude, pi, goose or generic")
 	}
 	text, err := playbook.Preset(pos[0])
 	if err != nil {
@@ -3921,7 +3921,7 @@ func (o *parkOpts) bind(fs *flag.FlagSet) {
 var parkSpec = &cmdSpec{
 	name:         "park",
 	flags:        func(fs *flag.FlagSet) { new(parkOpts).bind(fs) },
-	summary:      "close an idle agent but keep its worktree, branch and session, and write a park record on its host (claude, pi, opencode); --dirty confirms parking a worktree with uncommitted edits, which stay in place. Bring it back with `resume`. The user's alone",
+	summary:      "close an idle agent but keep its worktree, branch and session, and write a park record on its host (claude, pi, opencode, goose); --dirty confirms parking a worktree with uncommitted edits, which stay in place. Bring it back with `resume`. The user's alone",
 	args:         "AGENT",
 	placeholders: map[string]string{"login": "LOGIN"},
 	examples: []string{
@@ -4142,7 +4142,7 @@ func (o *resumeOpts) bind(fs *flag.FlagSet) {
 var resumeSpec = &cmdSpec{
 	name:         "resume",
 	flags:        func(fs *flag.FlagSet) { new(resumeOpts).bind(fs) },
-	summary:      "start a parked agent again: a new pane in the same worktree on its own session (claude --resume, pi --session, opencode -s), its scratchpad moved back, and a catch-up note. The user's alone",
+	summary:      "start a parked agent again: a new pane in the same worktree on its own session (claude --resume, pi --session, opencode -s, goose session -r --session-id), its scratchpad moved back, and a catch-up note. The user's alone",
 	args:         "ID|NAME",
 	placeholders: map[string]string{"host": "HOST", "login": "LOGIN"},
 	examples: []string{
@@ -4271,7 +4271,7 @@ var restartRefusals = map[string]string{
 	"schedule_pending":     "its session has a loop or wakeup scheduled, which a restart ends; add --force-schedule to restart anyway",
 	"schedule_uncertain":   "its session could not be read for a loop or wakeup; add --force-schedule to restart anyway",
 	"no_session":           "it has no known session to come back on",
-	"kind_not_restartable": "only claude, pi and opencode agents can be restarted",
+	"kind_not_restartable": "only claude, pi, opencode and goose agents can be restarted",
 	"not_restartable":      "its launch cannot be repeated",
 	"args_unknown":         "its command line could not be read, so its flags cannot be kept",
 	"agent_changed":        "another agent runs in that pane now",
@@ -4303,7 +4303,7 @@ func (o *restartOpts) bind(fs *flag.FlagSet) {
 var restartSpec = &cmdSpec{
 	name:         "restart",
 	flags:        func(fs *flag.FlagSet) { new(restartOpts).bind(fs) },
-	summary:      "restart an idle agent in its own pane on the same session, keeping its flags where they can be read (claude, pi, opencode); use it after a key or config change a running agent does not pick up; --all restarts every eligible agent of one kind on one host in turn (coordinators are skipped, a refusal does not stop the rest, --dry-run only lists). The user's alone",
+	summary:      "restart an idle agent in its own pane on the same session, keeping its flags where they can be read (claude, pi, opencode, goose); use it after a key or config change a running agent does not pick up; --all restarts every eligible agent of one kind on one host in turn (coordinators are skipped, a refusal does not stop the rest, --dry-run only lists). The user's alone",
 	args:         "AGENT | --all --kind KIND --host HOST",
 	enums:        map[string]enum{"kind": oneOf(park.Kinds...)},
 	placeholders: map[string]string{"host": "HOST", "login": "LOGIN"},

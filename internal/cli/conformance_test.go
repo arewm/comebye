@@ -373,8 +373,8 @@ func TestConformanceMovedHelp(t *testing.T) {
 		"settings set --help": "  --max-workers N\n",
 		"upgrade --help":      "  --restart auto|systemd|launchd|exit\n",
 		"parked --help":       "  --host HOST\n      the host (default: this one)",
-		"restart --help":      "  --kind claude|pi|opencode\n",
-		"models --help":       "  --kind pi|claude|codex|gemini|opencode\n",
+		"restart --help":      "  --kind claude|pi|opencode|goose\n",
+		"models --help":       "  --kind pi|claude|codex|gemini|opencode|goose\n",
 	} {
 		code, out, errb := runOffline(t, strings.Fields(args)...)
 		if code != 0 || errb != "" || !strings.Contains(out, want) {

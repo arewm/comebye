@@ -112,3 +112,10 @@ func TestPlaybookHasNoAgentsFile(t *testing.T) {
 		}
 	}
 }
+
+func TestGoosePreset(t *testing.T) {
+	p, err := Preset("goose")
+	if err != nil || !strings.Contains(p, "GOOSE_MODE") || !strings.Contains(p, "smart_approve") {
+		t.Fatalf("%q %v", p, err)
+	}
+}

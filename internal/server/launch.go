@@ -259,7 +259,7 @@ func (s *Server) launchKindsDetail(running []herdr.AgentInfo) (kinds []string, r
 	}
 	now := time.Now()
 	remembered = map[string]bool{}
-	for _, k := range herdr.AgentKinds {
+	for _, k := range herdr.LaunchKinds {
 		ok := have[k] || find(k)
 		for _, alt := range kindExecutables[k] {
 			ok = ok || find(alt)
@@ -787,6 +787,9 @@ func firstPromptArgs(kind, prompt string) []string {
 // activated ("is not an active named agent") — the wait mirrors what
 // herdr's own CLI does after agent.start.
 func (s *Server) startAgent(ctx context.Context, name, kind, pane string, args ...string) (herdr.AgentInfo, error) {
+	if herdr.IsReported(kind) {
+		return s.startGoose(ctx, name, pane, args...)
+	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		a, err := s.client.StartAgent(ctx, name, kind, pane, launchStartTimeout.Milliseconds(), args...)
@@ -824,6 +827,10 @@ func (s *Server) waitForNamedAgent(ctx context.Context, name string) error {
 		a, err := s.client.GetAgent(waitCtx, name)
 		switch {
 		case err == nil && a.InteractiveReady:
+			return nil
+		case err == nil && herdr.IsReported(a.Agent) && a.Status != herdr.StatusUnknown && a.Status != "":
+			// A kind comebye starts itself (goose): herdr never marks it
+			// interactive-ready; its reported state says it is up.
 			return nil
 		case err == nil && a.Status == herdr.StatusBlocked:
 			// Blocked before it is ready: the harness stopped at a startup

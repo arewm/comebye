@@ -67,8 +67,10 @@ func Preset(harness string) (string, error) {
 		return piPreset, nil
 	case "generic", "codex", "opencode", "gemini":
 		return genericPreset, nil
+	case "goose":
+		return goosePreset, nil
 	}
-	return "", fmt.Errorf("unknown harness %q (want claude, pi or generic)", harness)
+	return "", fmt.Errorf("unknown harness %q (want claude, pi, goose or generic)", harness)
 }
 
 const claudePreset = `{
@@ -125,6 +127,20 @@ const genericPreset = `Allow the coordinator's harness to run shell commands tha
 "comebye"). The CLI only talks to the local Comebye server, which limits
 agents to the coordinator workflow: reading, handing off, prompting,
 marking and the state file. Nothing else needs to be allowed.
+`
+
+const goosePreset = `goose has no allow list for a command prefix: its permission mode
+(GOOSE_MODE in ~/.config/goose/config.yaml, or ` + "`goose configure`" + `) covers every
+tool call. Pick one:
+
+1. approve (or manual_approve): goose asks before each tool call; the
+   question shows in Comebye as a dialog to answer (Allow, Always Allow,
+   Deny, Cancel). "Always Allow" allows the shell tool for good, not just
+   comebye.
+2. smart_approve: goose asks only for calls its own check deems risky.
+3. auto: goose never asks.
+
+Comebye starts goose with the mode it is configured with and changes none.
 `
 
 // PresetNote is printed after a preset on stderr (claude only).

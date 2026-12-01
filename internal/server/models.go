@@ -49,6 +49,7 @@ var modelFlag = map[string]string{
 	"codex":    "-m",
 	"gemini":   "-m",
 	"opencode": "-m",
+	"goose":    "--model", // goose session --model (1.61); the provider stays goose's configured one
 }
 
 // modelKinds lists the kinds that take a model, in the order they are shown.
@@ -236,6 +237,8 @@ func discoverModels(ctx context.Context, kind string) *modelCatalog {
 		}}
 	case "opencode":
 		return discoverOpencode(ctx)
+	case "goose":
+		return discoverGoose(home)
 	}
 	return &modelCatalog{Kind: kind, Source: "none", Error: "no model list for " + kind}
 }
@@ -403,6 +406,38 @@ func discoverCodex(home string) *modelCatalog {
 	}
 	if len(c.Models) == 0 {
 		c.Source = "none"
+	}
+	return c
+}
+
+// gooseConfigRe reads a top-level GOOSE_MODEL or GOOSE_PROVIDER from goose's
+// config.yaml.
+var gooseConfigRe = regexp.MustCompile(`(?m)^(GOOSE_MODEL|GOOSE_PROVIDER):\s*['"]?([^'"#\s]+)`)
+
+// discoverGoose offers goose's configured model: goose has no command that
+// lists a provider's models, so any name may be typed (it must suit the
+// configured provider).
+func discoverGoose(home string) *modelCatalog {
+	c := &modelCatalog{Kind: "goose", Source: "none"}
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		dir = filepath.Join(home, ".config")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "goose", "config.yaml"))
+	if err != nil {
+		return c
+	}
+	var model, provider string
+	for _, m := range gooseConfigRe.FindAllSubmatch(b, -1) {
+		if string(m[1]) == "GOOSE_MODEL" {
+			model = string(m[2])
+		} else {
+			provider = string(m[2])
+		}
+	}
+	if model != "" && modelRe.MatchString(model) {
+		c.Source, c.Default = "goose config", model
+		c.Models = []modelInfo{{ID: model, Provider: provider, Note: "configured"}}
 	}
 	return c
 }

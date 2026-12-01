@@ -160,9 +160,10 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 
 // restartExit is how a kind's process is ended: text typed as a prompt, or a
 // key. Checked live: claude and opencode take /exit; pi leaves on Ctrl+D at an
-// empty editor (the input guard has just checked it is empty).
+// empty editor (the input guard has just checked it is empty), and so does
+// goose at its empty input box.
 func restartExit(kind string) (text, key string) {
-	if kind == "pi" {
+	if kind == "pi" || kind == "goose" {
 		return "", "ctrl+d"
 	}
 	return "/exit", ""
@@ -225,7 +226,7 @@ func (s *Server) restartAgent(ctx context.Context, b restartBody, by string) (*r
 	}
 	kind := agent.Agent
 	if !park.Supported(kind) {
-		return nil, restartRefusal(http.StatusConflict, "kind_not_restartable", "only claude, pi and opencode agents can be restarted, not "+kind)
+		return nil, restartRefusal(http.StatusConflict, "kind_not_restartable", "only claude, pi, opencode and goose agents can be restarted, not "+kind)
 	}
 	if agent.Status == herdr.StatusWorking || agent.Status == herdr.StatusBlocked {
 		return nil, restartRefusal(http.StatusConflict, "agent_working", "the agent is "+string(agent.Status)+"; restart it when it is idle")
@@ -291,7 +292,7 @@ func (s *Server) restartAgent(ctx context.Context, b restartBody, by string) (*r
 		p.args, err = park.RestartArgs(kind, proc.Argv, sk, sv)
 		p.from = "process"
 		if err == nil {
-			p.base = p.args[2:]
+			p.base = p.args[park.ResumePrefix(kind):]
 		}
 	case kind == "pi":
 		// pi rewrites its process title: its flags are not readable.

@@ -227,8 +227,8 @@ var settingsSpec = &cmdSpec{
 	common:      []string{"json", "host", "login"},
 	defaultVerb: "show",
 	enums: map[string]enum{
-		"default-kind":   oneOf(herdr.AgentKinds...),
-		"allow":          listOf(append(append([]string{}, herdr.AgentKinds...), "any")...),
+		"default-kind":   oneOf(herdr.LaunchKinds...),
+		"allow":          listOf(append(append([]string{}, herdr.LaunchKinds...), "any")...),
 		"pushless-fetch": oneOf("on", "off"),
 		"field":          oneOf("default-kind", "allowed", "models", "max-workers", "pushless"),
 	},

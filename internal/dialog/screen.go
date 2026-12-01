@@ -47,6 +47,13 @@ type row struct {
 // decides which shortcut keys are safe. Returns nil when nothing is
 // recognized.
 func Detect(screen, agentKind string) *Dialog {
+	if agentKind == "goose" {
+		// goose draws its own lists ("◆", "●"/"○"); nothing else applies.
+		if d := detectGoose(screen); d != nil {
+			return d.finish()
+		}
+		return nil
+	}
 	if agentKind == "opencode" {
 		if d := detectOpencode(screen); d != nil {
 			return d.finish()

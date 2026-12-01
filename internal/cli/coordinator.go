@@ -73,7 +73,7 @@ var coordinatorSpec = &cmdSpec{
 	flags:   func(fs *flag.FlagSet) { new(coordOpts).bind(fs) },
 	enums: map[string]enum{
 		"harness": oneOf(playbook.Harnesses...),
-		"kind":    oneOf(herdr.AgentKinds...),
+		"kind":    oneOf(herdr.LaunchKinds...),
 	},
 	placeholders: map[string]string{"bin": "PATH", "login": "LOGIN", "host": "HOST", "dir": "DIR", "max-bytes": "N", "fields": "a,b|all", "limit": "N"},
 	examples: []string{

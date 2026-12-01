@@ -590,6 +590,9 @@ func serverMain(args []string, bare bool) {
 	transcript.DefaultResolver.OpencodeDir = acfg.OpencodeDir
 	go srv.RunUsage(context.Background())
 	go srv.RunOpencodeMirror(context.Background())
+	if sockPath != "" {
+		go srv.RunGooseWatch(context.Background()) // goose: herdr neither starts nor recognises it
+	}
 	go srv.RunRelease(context.Background()) // rollout (with the catch-up), auto rollout, release sweep
 	go srv.RunProvision(context.Background())
 	go srv.RunRepoHealth(context.Background())
@@ -707,8 +710,8 @@ func parseKinds(flagName string, values hostList) []string {
 }
 
 func checkKind(flagName, k string) string {
-	if k != "" && !slices.Contains(herdr.AgentKinds, k) {
-		log.Fatalf("%s: %q is not an agent kind (%s)", flagName, k, strings.Join(herdr.AgentKinds, ", "))
+	if k != "" && !slices.Contains(herdr.LaunchKinds, k) {
+		log.Fatalf("%s: %q is not an agent kind (%s)", flagName, k, strings.Join(herdr.LaunchKinds, ", "))
 	}
 	return k
 }

@@ -280,3 +280,21 @@ func TestWorkerAndHandoffWithModel(t *testing.T) {
 		t.Fatalf("inspect = %d %s", w.Code, w.Body)
 	}
 }
+
+func TestGooseCatalog(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", "")
+	if c := discoverGoose(home); c.Source != "none" || len(c.Models) != 0 {
+		t.Fatalf("no config: %+v", c)
+	}
+	os.MkdirAll(filepath.Join(home, ".config", "goose"), 0o755)
+	os.WriteFile(filepath.Join(home, ".config", "goose", "config.yaml"), []byte("GOOSE_PROVIDER: openai\nGOOSE_MODEL: 'gpt-5.5'\nextensions:\n  developer:\n    GOOSE_MODEL: nested\n"), 0o600)
+	c := discoverGoose(home)
+	if c.Default != "gpt-5.5" || len(c.Models) != 1 || c.Models[0].Provider != "openai" || c.Exact {
+		t.Fatalf("goose = %+v", c)
+	}
+	args, merr := modelArgs("goose", "gpt-5.5-mini", "", nil)
+	if merr != nil || strings.Join(args, " ") != "--model gpt-5.5-mini" {
+		t.Fatalf("modelArgs = %q, %v", args, merr)
+	}
+}

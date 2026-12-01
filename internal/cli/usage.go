@@ -125,7 +125,7 @@ var usageSpec = &cmdSpec{
 	enums: map[string]enum{
 		"by":     oneOf(append(append([]string{}, usage.Dimensions...), "token")...),
 		"bucket": oneOf(usage.Buckets...),
-		"kind":   oneOf(herdr.AgentKinds...),
+		"kind":   oneOf(herdr.LaunchKinds...),
 	},
 	placeholders: map[string]string{
 		"since": "SPAN|DATE", "until": "SPAN|DATE", "limit": "N", "login": "LOGIN", "model": "MODEL", "host": "HOST",

@@ -482,7 +482,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		badSettings(w, fmt.Sprintf("max_workers_per_repo: want 0 (no cap) to %d", maxWorkersCeiling))
 		return
 	}
-	known := func(k string) bool { return slices.Contains(herdr.AgentKinds, k) }
+	known := func(k string) bool { return slices.Contains(herdr.LaunchKinds, k) }
 	for _, k := range n.AllowedKinds {
 		if !known(k) {
 			badSettings(w, "allowed_kinds: unknown agent kind "+plainText(k, 30))

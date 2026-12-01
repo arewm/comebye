@@ -240,9 +240,11 @@ type Server struct {
 	// viewerKey signs the viewer value of /api/version (viewer.go).
 	viewerKey []byte
 	client    *herdr.Client
-	manager   *state.Manager
-	fleet     *fleet.Fleet
-	mux       *http.ServeMux
+	// goose is the watch over goose panes (goose.go).
+	goose   gooseWatch
+	manager *state.Manager
+	fleet   *fleet.Fleet
+	mux     *http.ServeMux
 	// version is this build's app version (a hash of the embedded web
 	// assets). Pages compare it to the one they loaded with and reload
 	// after a deploy.
@@ -596,6 +598,10 @@ func New(cfg Config, client *herdr.Client, manager *state.Manager) *Server {
 	s.relLoop = newReleaseLoop(s)
 	s.wireChanged()
 	s.routes()
+	if client != nil {
+		// A prompt typed into a goose pane marks it working at once (goose.go).
+		client.OnReportedInput = s.noteGooseInput
+	}
 	return s
 }
 

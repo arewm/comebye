@@ -54,4 +54,4 @@ var ThinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh"
 
 // ModelKinds are the agent kinds that take a model at launch, in the order
 // they are shown (`comebye models --kind`).
-var ModelKinds = []string{"pi", "claude", "codex", "gemini", "opencode"}
+var ModelKinds = []string{"pi", "claude", "codex", "gemini", "opencode", "goose"}

@@ -77,7 +77,7 @@ func (s *Server) handleRestartBulk(w http.ResponseWriter, r *http.Request) {
 		body.Host = s.fleet.LocalName()
 	}
 	if body.Kind == "" || !park.Supported(body.Kind) {
-		writeLaunchError(w, &launchError{status: http.StatusBadRequest, code: "bad_request", message: "which kind? (kind: claude, pi or opencode)"})
+		writeLaunchError(w, &launchError{status: http.StatusBadRequest, code: "bad_request", message: "which kind? (kind: claude, pi, opencode or goose)"})
 		return
 	}
 	local := body.Host == s.fleet.LocalName()
