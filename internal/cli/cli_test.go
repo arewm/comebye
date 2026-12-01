@@ -230,11 +230,12 @@ func TestAgentsCommand(t *testing.T) {
 		t.Fatalf("headers = %v", r.hdr)
 	}
 	out.Reset()
-	run(e, "agents", "--json", "--host", "kube")
+	run(e, "agents", "--json", "--host", "kube", "--fields", "all")
 	var v struct {
-		Agents []agentRow `json:"agents"`
+		Agents []agentRow `json:"items"`
+		Total  int        `json:"total"`
 	}
-	if err := json.Unmarshal(out.Bytes(), &v); err != nil || len(v.Agents) != 2 || v.Agents[0].Host != "kube" {
+	if err := json.Unmarshal(out.Bytes(), &v); err != nil || len(v.Agents) != 2 || v.Agents[0].Host != "kube" || v.Total != 2 {
 		t.Fatalf("json: %v %s", err, out)
 	}
 }
@@ -262,9 +263,9 @@ func TestAgentsLong(t *testing.T) {
 		t.Errorf("--long lists a short or idle worker:\n%s", s)
 	}
 	out.Reset()
-	run(e, "agents", "--long", "--over", "20m", "--json")
+	run(e, "agents", "--long", "--over", "20m", "--json", "--fields", "all")
 	var v struct {
-		Agents []agentRow `json:"agents"`
+		Agents []agentRow `json:"items"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &v); err != nil || len(v.Agents) != 2 {
 		t.Fatalf("json: %v %s", err, out)
@@ -565,7 +566,7 @@ func TestMarkAsk(t *testing.T) {
 		t.Fatalf("mark --wait: %d %d %s %s", code, sleeps, out, errb)
 	}
 	out.Reset()
-	if code := run(e, "mark", "solo", "--reason", "merged", "--wait", "--json"); code != 0 || !strings.Contains(out.String(), `"state": "unsafe"`) {
+	if code := run(e, "mark", "solo", "--reason", "merged", "--wait", "--json"); code != 0 || !strings.Contains(out.String(), `"state":"unsafe"`) {
 		t.Fatalf("mark --wait --json: %d %s", code, out)
 	}
 	if code := run(e, "mark", "solo", "--reason", "merged", "--no-ask"); code != 0 || !strings.Contains(f.find("POST", "/api/marks").body, `"no_ask":true`) {
@@ -861,8 +862,8 @@ func TestModelColumnsAndInspect(t *testing.T) {
 		}
 	}
 	out.Reset()
-	run(e, "agents", "--json")
-	if !strings.Contains(out.String(), `"model": "homelab/fast"`) {
+	run(e, "agents", "--json", "--fields", "id,model")
+	if !strings.Contains(out.String(), `"model":"homelab/fast"`) {
 		t.Errorf("agents --json lacks the model:\n%s", out)
 	}
 }
@@ -1027,9 +1028,9 @@ func TestLedgerShowsRecheckedAnswersAndReask(t *testing.T) {
 			t.Errorf("ledger lacks %q:\n%s", want, out)
 		}
 	}
-	// --json is the hub's own body, asks included.
+	// --json --fields all carries the hub's asks.
 	out.Reset()
-	if code := run(e, "ledger", "--json"); code != 0 || !strings.Contains(out.String(), `"asks"`) || !strings.Contains(out.String(), `"merged 5 h ago"`) {
+	if code := run(e, "ledger", "--json", "--fields", "all"); code != 0 || !strings.Contains(out.String(), `"asks"`) || !strings.Contains(out.String(), `"merged 5 h ago"`) {
 		t.Fatalf("ledger --json: %d %s", code, out)
 	}
 	f.answers["POST /api/marks/reask"] = answer{body: `{"asking":true}`}

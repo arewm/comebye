@@ -43,6 +43,8 @@ type cmdSpec struct {
 	// placeholders name a flag's value in the help where its type says too
 	// little ("FILE|-" instead of STRING).
 	placeholders map[string]string
+	// list: a verbless command that prints a list through emitList.
+	list *listSpec
 }
 
 // An enum is the set of values a flag takes; list: a comma-separated list
@@ -93,6 +95,8 @@ type verbSpec struct {
 	flags    []string
 	examples []string
 	schema   string
+	// list: the verb prints a list through emitList.
+	list *listSpec
 }
 
 // errHelpShown: the help was printed; the command exits 0.
@@ -310,6 +314,9 @@ func writeCmdHelp(w io.Writer, s *cmdSpec, fs *flag.FlagSet) {
 		if s.schema != "" {
 			fmt.Fprintf(w, "\n%s\n", strings.TrimRight(s.schema, "\n"))
 		}
+		if s.list != nil {
+			fmt.Fprintf(w, "\n%s\n", s.list.helpText())
+		}
 		return
 	}
 	verb := "VERB"
@@ -350,6 +357,9 @@ func writeVerbHelp(w io.Writer, s *cmdSpec, v *verbSpec, fs *flag.FlagSet) {
 	writeExamples(w, v.examples)
 	if v.schema != "" {
 		fmt.Fprintf(w, "\n%s\n", strings.TrimRight(v.schema, "\n"))
+	}
+	if v.list != nil {
+		fmt.Fprintf(w, "\n%s\n", v.list.helpText())
 	}
 }
 

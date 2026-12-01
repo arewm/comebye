@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -337,7 +338,7 @@ func TestAgentsNoSuchHost(t *testing.T) {
 		t.Fatalf("agents --host nosuchhost: exit %d, stdout %q, stderr %q", code, out, errb)
 	}
 	errb.Reset()
-	if code := run(e, "agents", "--host", "bee", "--json"); code != 0 || errb.Len() != 0 || !strings.Contains(out.String(), `"agents": []`) {
+	if code := run(e, "agents", "--host", "bee", "--json"); code != 0 || errb.Len() != 0 || !strings.Contains(out.String(), `"items":[],"total":0`) {
 		t.Fatalf("agents --host bee: exit %d, stdout %q, stderr %q", code, out, errb)
 	}
 }
@@ -403,7 +404,7 @@ func TestLedgerActiveJSON(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	var got struct {
-		Entries []struct{ ID, Status string }
+		Entries []struct{ ID, Status string } `json:"items"`
 		Marks   []any
 		Roles   map[string]any
 	}
@@ -522,5 +523,153 @@ func TestFrontServe(t *testing.T) {
 	Front([]string{"--version"}, ae, func([]string, bool) int { n++; return 0 })
 	if n != 1 {
 		t.Errorf("--version in an agent env did not reach the flag parser")
+	}
+}
+
+// listBudget is how many bytes a list's --json may print by default.
+const listBudget = 20 << 10
+
+// bigHub answers every list with n items, each carrying a 3000-character
+// string (a brief, a report, a context, a cwd) outside the default fields;
+// the log's notices, its default text, are 200 characters but for one.
+func bigHub(n int) (map[string]answer, string) {
+	long := strings.Repeat("0123456789", 300)
+	var ledger, agents, parked, events, todos []string
+	for i := range n {
+		ledger = append(ledger, fmt.Sprintf(`{"id":"h%03d","host":"laharl","repo":"/r","repo_name":"proj","branch":"b%d","agent_name":"w%d","agent_id":"laharl/w%d:p1","status":"finished","brief":%q,"final_report":%q,"created_at":"2026-10-22T08:00:00Z"}`, i, i, i, i, long, long))
+		agents = append(agents, fmt.Sprintf(`{"id":"laharl/w%d:p1","host":"laharl","pane_id":"w%d:p1","name":"w%d","agent":"claude","agent_status":"idle","cwd":"/home/u/%s"}`, i, i, i, long))
+		parked = append(parked, fmt.Sprintf(`{"id":"pk_%010d","name":"w%d","kind":"claude","branch":"b%d","worktree":"/w","why":%q,"parked_at":"2026-10-22T08:00:00Z"}`, i, i, i, long))
+		// A hub notice is a sentence or two; one is a long outlier.
+		text := long[:200]
+		if i == 0 {
+			text = long
+		}
+		events = append(events, fmt.Sprintf(`{"id":"e%d","at":"2026-10-22T08:00:00Z","kind":"landed","subject":"h%d","text":%q}`, i, i, text))
+		todos = append(todos, fmt.Sprintf(`{"id":"t%010d","question":"q%d","context":%q,"kind":"decision","state":"open","created_at":"2026-10-22T08:00:00Z"}`, i, i, long))
+	}
+	j := func(s []string) string { return strings.Join(s, ",") }
+	return map[string]answer{
+		"GET /api/ledger":              {body: `{"entries":[` + j(ledger) + `],"marks":[],"roles":{}}`},
+		"GET /api/agents":              {body: `{"agents":[` + j(agents) + `],"hosts":[{"name":"laharl","local":true,"status":"ok"}]}`},
+		"GET /api/hosts/laharl/parked": {body: `{"host":"laharl","parked":[` + j(parked) + `]}`},
+		"GET /api/log":                 {body: `{"events":[` + j(events) + `]}`},
+		"GET /api/todos":               {body: fmt.Sprintf(`{"todos":[%s],"open":%d,"answered":0}`, j(todos), n)},
+	}, long
+}
+
+// listCommands are the command lines of every list on the spec.
+func listCommands() [][]string {
+	var out [][]string
+	for name, s := range specs {
+		if s.list != nil {
+			out = append(out, []string{name})
+		}
+		for _, v := range s.verbs {
+			if v.list != nil {
+				out = append(out, append([]string{name}, strings.Fields(v.name)...))
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.Join(out[i], " ") < strings.Join(out[j], " ") })
+	return out
+}
+
+// Every list's --json stays under the budget by default against a hub
+// with 200 items, says how many there are, and with --fields all --full
+// --limit 0 prints every item whole; the table ends with "N of M". An empty
+// hub gives "total":0.
+func TestConformanceListBudget(t *testing.T) {
+	lists := listCommands()
+	if len(lists) < 5 {
+		t.Fatalf("lists on the spec: %v", lists)
+	}
+	type result struct {
+		Items []map[string]any
+		Total int
+		Shown int
+		Help  []string
+	}
+	runList := func(n int, args ...string) (int, []byte, string) {
+		f, e, out, errb := newFake(t)
+		hub, _ := bigHub(n)
+		for k, v := range hub {
+			f.answers[k] = v
+		}
+		code := run(e, args...)
+		return code, out.Bytes(), errb.String()
+	}
+	_, long := bigHub(0)
+	for _, l := range lists {
+		args := append(append([]string{}, l...), "--json")
+		code, out, errb := runList(200, args...)
+		var r result
+		if code != 0 || json.Unmarshal(out, &r) != nil {
+			t.Errorf("%v: exit %d, stderr %q, stdout %.300s", args, code, errb, out)
+			continue
+		}
+		if len(out) > listBudget {
+			t.Errorf("%v: %d bytes, over the %d-byte budget", args, len(out), listBudget)
+		}
+		if r.Total != 200 || r.Shown != defaultLimit || len(r.Items) != defaultLimit || len(r.Help) == 0 {
+			t.Errorf("%v: total %d, shown %d, %d items, help %q; want 200, %d, %d and a hint", args, r.Total, r.Shown, len(r.Items), r.Help, defaultLimit, defaultLimit)
+		}
+		if bytes.Contains(out, []byte(long[:cutChars+1])) {
+			t.Errorf("%v: a string over %d characters is not cut", args, cutChars)
+		}
+		if !bytes.HasPrefix(out, []byte(`{"items":[`)) || bytes.Contains(out, []byte("\n  ")) {
+			t.Errorf("%v: not compact JSON with items first: %.200s", args, out)
+		}
+
+		all := append(append([]string{}, args...), "--fields", "all", "--full", "--limit", "0")
+		code, out, errb = runList(200, all...)
+		if code != 0 || json.Unmarshal(out, &r) != nil || r.Total != 200 || len(r.Items) != 200 || !bytes.Contains(out, []byte(long)) {
+			t.Errorf("%v: exit %d, stderr %q, %d items of %d, the long text whole: %v", all, code, errb, len(r.Items), r.Total, bytes.Contains(out, []byte(long)))
+		}
+
+		code, out, _ = runList(200, l...)
+		if code != 0 || !bytes.Contains(out, []byte(fmt.Sprintf("\n%d of 200 ", defaultLimit))) {
+			t.Errorf("%v: exit %d, no \"%d of 200\" line:\n%.400s", l, code, defaultLimit, out)
+		}
+		if bytes.Contains(out, []byte(long[:cellChars+1])) {
+			t.Errorf("%v: a table cell over %d characters is not cut", l, cellChars)
+		}
+
+		code, out, _ = runList(0, args...)
+		if code != 0 || json.Unmarshal(out, &r) != nil || r.Total != 0 || !bytes.Contains(out, []byte(`"items":[],"total":0`)) {
+			t.Errorf("%v on an empty hub: exit %d: %s", args, code, out)
+		}
+	}
+}
+
+// --fields picks the fields, in its order; an unknown one, or --fields
+// without --json, is a usage error.
+func TestListFields(t *testing.T) {
+	f, e, out, errb := newFake(t)
+	hub, _ := bigHub(3)
+	f.answers["GET /api/ledger"] = hub["GET /api/ledger"]
+	if code := run(e, "ledger", "--json", "--fields", "branch,id"); code != 0 || !strings.HasPrefix(out.String(), `{"items":[{"branch":"b0","id":"h000"},`) {
+		t.Errorf("--fields branch,id: exit %d: %.200s", code, out)
+	}
+	for _, args := range [][]string{
+		{"ledger", "--json", "--fields", "nosuch"},
+		{"ledger", "--fields", "id"},
+		{"todo", "list", "--limit", "-1"},
+	} {
+		out.Reset()
+		errb.Reset()
+		if code := run(e, args...); code != 2 || out.Len() != 0 {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q; want 2", args, code, out, errb)
+		}
+	}
+	// --limit keeps the newest handoffs: the ledger runs oldest first.
+	out.Reset()
+	if code := run(e, "ledger", "--json", "--limit", "1"); code != 0 || !strings.Contains(out.String(), `"id":"h002"`) || strings.Contains(out.String(), `"id":"h000"`) {
+		t.Errorf("ledger --limit 1: exit %d: %s", code, out)
+	}
+	// On a terminal --json is indented.
+	out.Reset()
+	e.TTY = true
+	if code := run(e, "ledger", "--json", "--limit", "1"); code != 0 || !strings.HasPrefix(out.String(), "{\n  \"items\": [") {
+		t.Errorf("ledger --json on a terminal: exit %d: %.100s", code, out)
 	}
 }

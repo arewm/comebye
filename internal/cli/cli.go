@@ -7,6 +7,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -45,11 +46,14 @@ type Env struct {
 	// Sleep is time.Sleep).
 	Now   func() time.Time
 	Sleep func(time.Duration)
+	// TTY: Stdout is a terminal, so --json is indented; otherwise it is
+	// compact.
+	TTY bool
 }
 
 // OSEnv is the real environment.
 func OSEnv() *Env {
-	return &Env{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, Getenv: os.Getenv, Hostname: os.Hostname, Now: time.Now}
+	return &Env{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, Getenv: os.Getenv, Hostname: os.Hostname, Now: time.Now, TTY: isTerminal(os.Stdout)}
 }
 
 type command struct {
@@ -312,20 +316,32 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	}
 }
 
+// jsonOut prints v as JSON: indented on a terminal, compact otherwise
+// (piped to jq or read by an agent).
 func jsonOut(e *Env, v any) error {
 	enc := json.NewEncoder(e.Stdout)
-	enc.SetIndent("", "  ")
+	if e.TTY {
+		enc.SetIndent("", "  ")
+	}
 	return enc.Encode(v)
 }
 
-// rawJSON pretty-prints a JSON answer.
+// rawJSON prints a JSON answer as jsonOut does.
 func rawJSON(e *Env, data []byte) error {
-	var v any
-	if err := json.Unmarshal(data, &v); err != nil {
+	var b bytes.Buffer
+	var err error
+	if e.TTY {
+		err = json.Indent(&b, data, "", "  ")
+	} else {
+		err = json.Compact(&b, data)
+	}
+	if err != nil {
 		_, err := e.Stdout.Write(data)
 		return err
 	}
-	return jsonOut(e, v)
+	b.WriteByte('\n')
+	_, err = e.Stdout.Write(b.Bytes())
+	return err
 }
 
 // readInput reads FILE, or stdin for "-".
@@ -444,10 +460,10 @@ func worktreeParts(cwd string) (repo, branch string, ok bool) {
 
 // agentsOpts are agents's flags (agentsSpec.flags binds them).
 type agentsOpts struct {
-	asJSON bool
-	hostF  string
-	long   bool
-	overF  string
+	outOpts
+	hostF string
+	long  bool
+	overF string
 }
 
 func (o *agentsOpts) bind(fs *flag.FlagSet) {
@@ -455,13 +471,26 @@ func (o *agentsOpts) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.hostF, "host", "", "only this host's agents")
 	fs.BoolVar(&o.long, "long", false, "only workers that have run longer than --over, with their latest progress note and its age")
 	fs.StringVar(&o.overF, "over", "2h", "with --long, how long a worker must have run (a duration such as 90m or 2h)")
+	o.bindOut(fs)
+}
+
+// agentsList is agents's items: agentRow, coordinators first, then by
+// project.
+var agentsList = &listSpec{
+	cmd:      "agents",
+	noun:     "agents",
+	defaults: []string{"id", "name", "kind", "status", "project", "role"},
+	fields: []string{"id", "name", "kind", "status", "project", "role", "host", "pane_id", "model", "thinking", "branch",
+		"cwd", "main", "ledger_status", "self", "instance", "quiet_since", "running_sec", "note", "note_at", "note_age_sec"},
+	extras: []string{"hosts"},
 }
 
 var agentsSpec = &cmdSpec{
 	name:         "agents",
 	flags:        func(fs *flag.FlagSet) { new(agentsOpts).bind(fs) },
 	summary:      "every agent on every host: project, branch, status, role; --long lists only workers running longer than --over, with their latest progress note and its age",
-	placeholders: map[string]string{"host": "HOST", "over": "DURATION"},
+	list:         agentsList,
+	placeholders: map[string]string{"host": "HOST", "over": "DURATION", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
 		`comebye agents`,
 		`comebye agents --host myhost --json`,
@@ -477,9 +506,12 @@ func cmdAgents(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	asJSON, hostF, long, overF := &o.asJSON, &o.hostF, &o.long, &o.overF
-	if len(pos) > 0 {
-		return usageErr("unexpected argument %q", pos[0])
+	hostF, long, overF := &o.hostF, &o.long, &o.overF
+	if err := noArgs(pos); err != nil {
+		return err
+	}
+	if err := o.check(); err != nil {
+		return err
 	}
 	over, derr := time.ParseDuration(*overF)
 	if derr != nil || over < 0 {
@@ -577,12 +609,16 @@ func cmdAgents(e *Env, args []string) error {
 		}
 		return a.ID < b.ID
 	})
-	if *asJSON {
-		if rows == nil {
-			rows = []agentRow{}
-		}
-		return jsonOut(e, map[string]any{"agents": rows, "hosts": ar.Hosts})
-	}
+	l := listOut[agentRow]{items: rows, extra: map[string]any{"hosts": ar.Hosts}}
+	return emitList(e, &o.outOpts, agentsList, l, func(rows []agentRow, total string) error {
+		return printAgents(e, &o, ar, rows, total)
+	})
+}
+
+// printAgents is agents's table (or --long's lines), then the peers that
+// did not answer.
+func printAgents(e *Env, o *agentsOpts, ar *agentsResp, rows []agentRow, total string) error {
+	hostF, long, overF := &o.hostF, &o.long, &o.overF
 	if *long {
 		if len(rows) == 0 {
 			fmt.Fprintf(e.Stdout, "(no workers running longer than %s)\n", *overF)
@@ -593,9 +629,10 @@ func cmdAgents(e *Env, args []string) error {
 			if r.Note == "" {
 				fmt.Fprintln(e.Stdout, "  no progress note yet")
 			} else {
-				fmt.Fprintf(e.Stdout, "  note %s ago: %s\n", shortDur(time.Duration(r.NoteAgeSec)*time.Second), r.Note)
+				fmt.Fprintf(e.Stdout, "  note %s ago: %s\n", shortDur(time.Duration(r.NoteAgeSec)*time.Second), o.cell(r.Note))
 			}
 		}
+		fmt.Fprintln(e.Stdout, total)
 		return nil
 	}
 	tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
@@ -614,6 +651,9 @@ func cmdAgents(e *Env, args []string) error {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, dash(r.Name), dash(r.Kind), dash(modelLabel(r.Model, r.Thinking)), statusText(e, r), dash(r.Project), dash(r.Branch), dash(role))
 	}
 	tw.Flush()
+	if total != "" {
+		fmt.Fprintln(e.Stdout, total)
+	}
 	for _, h := range ar.Hosts {
 		if !h.Local && h.Status != "ok" && (*hostF == "" || *hostF == h.Name) {
 			// "peer bee unreachable: dns (since 3h ago): cannot resolve
@@ -731,7 +771,7 @@ func knownHost(ar *agentsResp, host string) error {
 
 // ledgerOpts are ledger's flags (ledgerSpec.flags binds them).
 type ledgerOpts struct {
-	asJSON       bool
+	outOpts
 	active       bool
 	archivedOnly bool
 }
@@ -740,15 +780,35 @@ func (o *ledgerOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
 	fs.BoolVar(&o.active, "active", false, "hide removed and failed handoffs")
 	fs.BoolVar(&o.archivedOnly, "archived", false, "show only the archived handoffs (`comebye archived` lists them with what they hold)")
+	o.bindOut(fs)
+}
+
+// ledgerList is the ledger's items: the hub's ledger entries (entryView in
+// internal/server/handoff.go), oldest first.
+var ledgerList = &listSpec{
+	cmd:      "ledger",
+	noun:     "handoffs",
+	defaults: []string{"id", "status", "host", "repo_name", "branch", "agent_name"},
+	fields: []string{"id", "status", "host", "repo_name", "branch", "agent_name", "agent_id", "pane_id", "host_instance",
+		"repo", "base", "worktree", "kind", "purpose", "model", "thinking", "brief", "from", "error", "created_at",
+		"finished_at", "removed_at", "final_report", "report_at", "report_source", "report_age", "newer_reply_age",
+		"loop", "loop_every_minutes", "last_pass_at", "last_pass_report", "progress", "plan_id", "after", "wait_kind",
+		"wait_note", "callback", "mark", "archive", "approval", "land_check", "live", "candidate", "checks", "queue"},
+	tail:      true,
+	extras:    []string{"marks", "roles"},
+	allExtras: []string{"asks", "plans"},
 }
 
 var ledgerSpec = &cmdSpec{
-	name:    "ledger",
-	flags:   func(fs *flag.FlagSet) { new(ledgerOpts).bind(fs) },
-	summary: "the hub's handoffs: status, branch, worker, report, marks, hints; --archived shows only the archived ones",
+	name:         "ledger",
+	flags:        func(fs *flag.FlagSet) { new(ledgerOpts).bind(fs) },
+	summary:      "the hub's handoffs: status, branch, worker, report, marks, hints; --archived shows only the archived ones",
+	list:         ledgerList,
+	placeholders: map[string]string{"fields": "a,b|all", "limit": "N"},
 	examples: []string{
 		`comebye ledger --active`,
-		`comebye ledger --archived --json`,
+		`comebye ledger --json --fields id,status,final_report --limit 5`,
+		`comebye ledger --archived --json --fields all --full`,
 	},
 }
 
@@ -760,67 +820,69 @@ func cmdLedger(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	asJSON, active, archivedOnly := &o.asJSON, &o.active, &o.archivedOnly
-	if len(pos) > 0 {
-		return usageErr("unexpected argument %q", pos[0])
+	if err := noArgs(pos); err != nil {
+		return err
+	}
+	if err := o.check(); err != nil {
+		return err
 	}
 	c, err := newClient(e)
 	if err != nil {
 		return err
 	}
-	if *asJSON {
-		data, err := c.raw("GET", "/api/ledger", nil, nil)
-		if err != nil {
-			return err
-		}
-		if !*archivedOnly && !*active {
-			return rawJSON(e, data)
-		}
-		// The same filters as the table.
-		var all map[string]json.RawMessage
-		var entries []map[string]any
-		if err := json.Unmarshal(data, &all); err != nil {
-			return err
-		}
-		if err := json.Unmarshal(all["entries"], &entries); err != nil {
-			return err
-		}
-		kept := []map[string]any{}
-		for _, en := range entries {
-			if *archivedOnly && en["status"] != "archived" {
-				continue
-			}
-			if *active && (en["status"] == "removed" || en["status"] == "failed") {
-				continue
-			}
-			kept = append(kept, en)
-		}
-		if *archivedOnly {
-			return jsonOut(e, map[string]any{"entries": kept})
-		}
-		// --active keeps the rest of the ledger (marks, roles) as it is.
-		out := map[string]any{}
-		for k, v := range all {
-			out[k] = v
-		}
-		out["entries"] = kept
-		return jsonOut(e, out)
-	}
-	lg, err := c.getLedger()
+	data, err := c.raw("GET", "/api/ledger", nil, nil)
 	if err != nil {
 		return err
 	}
-	shown := 0
+	var lg ledgerResp
+	var all map[string]json.RawMessage
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &lg); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &all); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(all["entries"], &raw); err != nil && all["entries"] != nil {
+		return err
+	}
+	// The filters, once, for the table and the JSON alike.
+	l := listOut[apiEntry]{extra: map[string]any{}, more: map[string]any{}}
+	for i, en := range lg.Entries {
+		if o.active && (en.Status == "removed" || en.Status == "failed") {
+			continue
+		}
+		if o.archivedOnly && en.Status != "archived" {
+			continue
+		}
+		l.items = append(l.items, en)
+		if i < len(raw) {
+			l.raw = append(l.raw, raw[i])
+		}
+	}
+	if len(l.raw) != len(l.items) {
+		l.raw = nil
+	}
+	for _, k := range ledgerList.extras {
+		if v, ok := all[k]; ok {
+			l.extra[k] = v
+		}
+	}
+	for _, k := range ledgerList.allExtras {
+		if v, ok := all[k]; ok {
+			l.more[k] = v
+		}
+	}
+	return emitList(e, &o.outOpts, ledgerList, l, func(entries []apiEntry, total string) error {
+		return printLedger(e, &o.outOpts, &lg, entries, total)
+	})
+}
+
+// printLedger is the ledger's table, then the marks and asks.
+func printLedger(e *Env, o *outOpts, lg *ledgerResp, entries []apiEntry, total string) error {
 	tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ENTRY\tSTATUS\tHOST\tREPO\tBRANCH\tWORKER\tMODEL\tREPORT\tNOTES")
-	for _, en := range lg.Entries {
-		if *active && (en.Status == "removed" || en.Status == "failed") {
-			continue
-		}
-		if *archivedOnly && en.Status != "archived" {
-			continue
-		}
-		shown++
+	for _, en := range entries {
 		worker := en.AgentName
 		if en.AgentID != "" {
 			worker = strings.TrimSpace(worker + " " + en.AgentID)
@@ -903,11 +965,13 @@ func cmdLedger(e *Env, args []string) error {
 		if r := newerReply(en); r != nil {
 			report += ", newer reply " + ago(e, *r)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", en.ID, en.Status, en.Host, dash(en.RepoName), en.Branch, dash(worker), dash(modelLabel(en.Model, en.Thinking)), report, strings.Join(notes, "; "))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", en.ID, en.Status, en.Host, dash(en.RepoName), en.Branch, dash(worker), dash(modelLabel(en.Model, en.Thinking)), report, o.cell(strings.Join(notes, "; ")))
 	}
 	tw.Flush()
-	if shown == 0 {
+	if total == "" {
 		fmt.Fprintln(e.Stdout, "(no handoffs)")
+	} else {
+		fmt.Fprintln(e.Stdout, total)
 	}
 	if len(lg.Marks) > 0 {
 		fmt.Fprintln(e.Stdout, "\nOther sessions marked ready to remove:")
@@ -2603,7 +2667,7 @@ type reaskOpts struct {
 
 func (o *reaskOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
-	fs.IntVar(&o.item, "item", 0, "look again at this item (1-based, as `comebye ledger --json` lists them)")
+	fs.IntVar(&o.item, "item", 0, "look again at this item (1-based, as `comebye ledger` lists them under the session)")
 }
 
 var reaskSpec = &cmdSpec{
@@ -3753,25 +3817,41 @@ func listParked(c *client, host string, all bool) ([]byte, []parkedRow, error) {
 
 // parkedOpts are parked's flags (parkedSpec.flags binds them).
 type parkedOpts struct {
-	asJSON, all bool
-	host        string
+	outOpts
+	all  bool
+	host string
 }
 
 func (o *parkedOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
 	fs.BoolVar(&o.all, "all", false, "include agents already resumed (kept 30 days as history)")
 	fs.StringVar(&o.host, "host", "", "the host (default: this one)")
+	o.bindOut(fs)
+}
+
+// parkedList is parked's items: park records (park.Record in
+// internal/park), newest first.
+var parkedList = &listSpec{
+	cmd:      "parked",
+	noun:     "parked agents",
+	defaults: []string{"id", "name", "kind", "branch", "parked_at", "resumed_at"},
+	fields: []string{"id", "name", "kind", "branch", "parked_at", "resumed_at", "host", "session_kind", "session", "cwd",
+		"worktree", "launch_args", "pane_id", "why", "by", "last_status", "dirty", "dirty_files", "scratch_from",
+		"scratch_to", "scratch_bytes", "worktree_bytes", "session_bytes", "build_freed", "resumed_pane", "pinned"},
+	extras: []string{"host"},
+	newest: true,
 }
 
 var parkedSpec = &cmdSpec{
 	name:         "parked",
 	flags:        func(fs *flag.FlagSet) { new(parkedOpts).bind(fs) },
 	summary:      "the agents parked on a host (this one by default); --all includes the resumed ones, kept 30 days as history",
-	placeholders: map[string]string{"host": "HOST"},
+	list:         parkedList,
+	placeholders: map[string]string{"host": "HOST", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
 		`comebye parked`,
 		`comebye parked --host myhost --all`,
-		`comebye parked --json`,
+		`comebye parked --json --fields id,name,why`,
 	},
 }
 
@@ -3783,44 +3863,53 @@ func cmdParked(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	asJSON, all, host := &o.asJSON, &o.all, &o.host
 	if err := noArgs(pos); err != nil {
+		return err
+	}
+	if err := o.check(); err != nil {
 		return err
 	}
 	c, err := newClient(e)
 	if err != nil {
 		return err
 	}
-	if err := checkHost(c, *host); err != nil {
+	if err := checkHost(c, o.host); err != nil {
 		return err
 	}
-	h, err := parkedHost(c, *host)
+	h, err := parkedHost(c, o.host)
 	if err != nil {
 		return err
 	}
-	data, rows, err := listParked(c, h, *all)
+	data, rows, err := listParked(c, h, o.all)
 	if err != nil {
 		return err
 	}
-	if *asJSON {
-		return rawJSON(e, data)
+	var r struct {
+		Parked []json.RawMessage `json:"parked"`
 	}
-	if len(rows) == 0 {
-		fmt.Fprintf(e.Stdout, "Nothing is parked on %s.\n", h)
+	l := listOut[parkedRow]{items: rows, extra: map[string]any{"host": h}}
+	if json.Unmarshal(data, &r) == nil && len(r.Parked) == len(rows) {
+		l.raw = r.Parked
+	}
+	return emitList(e, &o.outOpts, parkedList, l, func(rows []parkedRow, total string) error {
+		if total == "" {
+			fmt.Fprintf(e.Stdout, "Nothing is parked on %s.\n", h)
+			return nil
+		}
+		for _, r := range rows {
+			state := "parked " + r.ParkedAt.Local().Format("2006-01-02 15:04")
+			if r.ResumedAt != nil {
+				state = "resumed " + r.ResumedAt.Local().Format("2006-01-02 15:04")
+			}
+			extra := ""
+			if r.Dirty {
+				extra = "  (had uncommitted edits)"
+			}
+			fmt.Fprintf(e.Stdout, "%s  %-24s %-8s %s  %s%s\n", r.ID, o.cell(r.Name), r.Kind, state, o.cell(r.Branch), extra)
+		}
+		fmt.Fprintln(e.Stdout, total)
 		return nil
-	}
-	for _, r := range rows {
-		state := "parked " + r.ParkedAt.Local().Format("2006-01-02 15:04")
-		if r.ResumedAt != nil {
-			state = "resumed " + r.ResumedAt.Local().Format("2006-01-02 15:04")
-		}
-		extra := ""
-		if r.Dirty {
-			extra = "  (had uncommitted edits)"
-		}
-		fmt.Fprintf(e.Stdout, "%s  %-24s %-8s %s  %s%s\n", r.ID, r.Name, r.Kind, state, r.Branch, extra)
-	}
-	return nil
+	})
 }
 
 // resumeOpts are resume's flags (resumeSpec.flags binds them).

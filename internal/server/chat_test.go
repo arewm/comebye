@@ -44,8 +44,8 @@ func TestChatBriefLeavesOutWhatIsUnknown(t *testing.T) {
 		}
 	}
 	b = chatBrief(chatBriefIn{Page: "pg_0123456789", Version: 1, Title: "t", By: "me", Handoff: "h1"})
-	if !strings.Contains(b, "Its report  comebye ledger --json") || strings.Contains(b, "comebye read") {
-		t.Errorf("no agent name, so the report is the ledger's:\n%s", b)
+	if !strings.Contains(b, "Its report  comebye read h1 --report\n") {
+		t.Errorf("no agent name, so the report is read by the handoff's id:\n%s", b)
 	}
 }
 

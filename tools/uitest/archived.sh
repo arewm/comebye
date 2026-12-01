@@ -99,7 +99,7 @@ parks="$(jq -r '[.archived[].archive.park_id | select(. != null and . != "")] | 
 [ "$parks" = 4 ] || fail "want 4 park ids, got $parks"
 live="$(curl -sf "http://127.0.0.1:$port/api/agents" | jq -r '[.. | objects | select(has("name")) | .name | select(startswith("pi-"))] | unique | join(",")')"
 [ -z "$live" ] || fail "panes still open: $live"
-cb parked --json | jq -e '[.parked[] | select(.why=="archive")] | length == 4' >/dev/null || { cb parked --json; fail "want 4 park records with why=archive"; }
+cb parked --json --fields id,why --limit 0 | jq -e '[.items[] | select(.why=="archive")] | length == 4' >/dev/null || { cb parked --json --fields id,why --limit 0; fail "want 4 park records with why=archive"; }
 # The board counts them and lists none of them.
 board="$(curl -sf "http://127.0.0.1:$port/api/board")"
 [ "$(jq '.loose.archived' <<<"$board")" = 4 ] || fail "board loose.archived = $(jq '.loose' <<<"$board")"
@@ -108,7 +108,7 @@ echo "--- hub did"; jq -r '.lanes[] | select(.key=="hub_did") | .items[] | .titl
 
 # Restore one, with its pane.
 echo "--- comebye archived restore pi-a --resume"; cb archived restore pi-a --resume
-st="$(cb ledger --json | jq -r '.entries[] | select(.agent_name=="pi-a") | .status')"
+st="$(cb ledger --json --limit 0 | jq -r '.items[] | select(.agent_name=="pi-a") | .status')"
 [ "$st" = finished ] || [ "$st" = running ] || fail "pi-a is $st after restore"
 for _ in $(seq 20); do
   curl -sf "http://127.0.0.1:$port/api/agents" | jq -e '[.. | objects | select(.name? == "pi-a")] | length > 0' >/dev/null && break; sleep 0.5

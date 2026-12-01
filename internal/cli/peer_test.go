@@ -68,7 +68,7 @@ func TestPeerListShowsVersions(t *testing.T) {
 		t.Fatalf("headers = %v", h)
 	}
 	e, out, _, _ = peerEnv(t, map[string]string{"COMEBYE_LOGIN": "me@example.com"}, map[string]answer{"GET /api/peers": {200, peersJSON}})
-	if code := run(e, "peer", "list", "--json"); code != 0 || !strings.Contains(out.String(), `"version_mismatch": true`) {
+	if code := run(e, "peer", "list", "--json"); code != 0 || !strings.Contains(out.String(), `"version_mismatch":true`) {
 		t.Fatalf("json: %d %s", code, out)
 	}
 }

@@ -66,7 +66,7 @@ func (o *archiveOpts) bind(e *Env, fs *flag.FlagSet) {
 	fs.DurationVar(&o.gitEvery, "git-every", archive.DefaultGitEvery, "index --if-changed: how often to fetch and check commits against main; between checks, commits keep their verdict")
 	fs.BoolVar(&o.publish, "publish", false, "index: removed: each host builds its own index")
 	fs.BoolVar(&o.pull, "pull", false, "index: removed: each host builds its own index")
-	fs.StringVar(&o.ledger, "ledger", "auto", "index: handoff links: FILE or - (the output of `comebye ledger --json`), auto (run it), or none")
+	fs.StringVar(&o.ledger, "ledger", "auto", "index: handoff links: FILE or - (the output of `comebye ledger --json --fields all --full --limit 0`), auto (run it), or none")
 	fs.BoolVar(&o.useGit, "git", true, "index: check each commit against main in the local checkout (outcome source: git)")
 	fs.BoolVar(&o.useGH, "gh", false, "index: refresh PR state with `gh` (network; sends repo branch names to GitHub; cached in the index)")
 	fs.StringVar(&o.to, "to", "", "restore: directory to restore the session's files into (required)")
@@ -294,7 +294,8 @@ func cmdArchive(e *Env, args []string) error {
 		case "auto":
 			exe, _ := os.Executable()
 			var b bytes.Buffer
-			cmd := exec.Command(exe, "ledger", "--json")
+			// Every handoff with every field whole: the index keeps briefs.
+			cmd := exec.Command(exe, "ledger", "--json", "--fields", "all", "--full", "--limit", "0")
 			cmd.Stdout = &b
 			if err := cmd.Run(); err != nil {
 				ledgerOK = false

@@ -174,7 +174,7 @@ func TestStewardPassAgainstAHub(t *testing.T) {
 			t.Errorf("the message has %q:\n%s", gone, msg)
 		}
 	}
-	_, out, _ = h.cli(dir, "", env, "todo", "list", "--json")
+	_, out, _ = h.cli(dir, "", env, "todo", "list", "--json", "--fields", "all", "--full")
 	if !strings.Contains(out, "Steward: PR OWNER/REPO#13 \\\"Red and nobody on it\\\" is open with red CI") || !strings.Contains(out, "Filed by the steward") {
 		t.Errorf("no to-do for #13:\n%s", out)
 	}

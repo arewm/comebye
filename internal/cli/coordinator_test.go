@@ -339,7 +339,7 @@ func TestReadReportShowsHubChecked(t *testing.T) {
 		t.Fatalf("no hubcheck route: %d\n%s", code, out)
 	}
 	e, out, _, _ = peerEnv(t, nil, map[string]answer{"GET /api/ledger": {200, ledger}, "GET /api/ledger/h1/hubcheck": {200, hub}})
-	if code := run(e, "read", "h1", "--report", "--json"); code != 0 || !strings.Contains(out.String(), `"hub_checked"`) || !strings.Contains(out.String(), `"contradictions": 1`) {
+	if code := run(e, "read", "h1", "--report", "--json"); code != 0 || !strings.Contains(out.String(), `"hub_checked"`) || !strings.Contains(out.String(), `"contradictions":1`) {
 		t.Fatalf("json: %d\n%s", code, out)
 	}
 }
@@ -471,7 +471,11 @@ func TestLogText(t *testing.T) {
 	if strings.Index(got, "handoff h9") > strings.Index(got, "home was parked") {
 		t.Errorf("not newest first:\n%s", got)
 	}
-	if len(*reqs) != 1 || (*reqs)[0].path != "/api/log" || (*reqs)[0].query != "kind=park%2Clanded&limit=9&since=2d" {
+	if !strings.Contains(got, "\n3 events in the last 2d\n") {
+		t.Errorf("no total line:\n%s", got)
+	}
+	// --limit cuts here, so the hub sends every event and the total is known.
+	if len(*reqs) != 1 || (*reqs)[0].path != "/api/log" || (*reqs)[0].query != "kind=park%2Clanded&since=2d" {
 		t.Fatalf("requests = %+v", *reqs)
 	}
 }
@@ -482,9 +486,10 @@ func TestLogJSON(t *testing.T) {
 		t.Fatalf("exit %d", code)
 	}
 	var v struct {
-		Events []struct{ ID, Kind, Text string } `json:"events"`
+		Events []struct{ ID, Kind, Text string } `json:"items"`
+		Total  int
 	}
-	if err := json.Unmarshal(out.Bytes(), &v); err != nil || len(v.Events) != 3 || v.Events[0].Kind != "landed" {
+	if err := json.Unmarshal(out.Bytes(), &v); err != nil || len(v.Events) != 3 || v.Events[0].Kind != "landed" || v.Total != 3 || v.Events[0].ID != "" {
 		t.Fatalf("json = %v %s", err, out)
 	}
 }

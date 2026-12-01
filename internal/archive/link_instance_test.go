@@ -1,6 +1,9 @@
 package archive
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Two VMs have been called w1. A session of the second VM must not be linked
 // to a handoff that ran on the first, even though both are "w1" in the ledger.
@@ -32,5 +35,20 @@ func TestBestLinkSeparatesInstancesOfAReusedName(t *testing.T) {
 	a, b := Link{ID: "x"}, Link{ID: "x", HostInstance: "i-1"}
 	if a.sig() == b.sig() {
 		t.Fatal("sig ignores the instance")
+	}
+}
+
+// LoadLinks reads the CLI's list ({"items": […]}, `comebye ledger --json
+// --fields all --full --limit 0`) and the hub's own body ({"entries": […]},
+// older CLIs and saved files).
+func TestLoadLinksShapes(t *testing.T) {
+	for _, in := range []string{
+		`{"items":[{"id":"h1","host":"a","brief":"b"}],"total":1,"shown":1,"help":[]}`,
+		`{"entries":[{"id":"h1","host":"a","brief":"b"}],"marks":[]}`,
+	} {
+		l, err := LoadLinks(strings.NewReader(in))
+		if err != nil || len(l) != 1 || l[0].ID != "h1" || l[0].Brief != "b" {
+			t.Errorf("%s: %v %+v", in, err, l)
+		}
 	}
 }

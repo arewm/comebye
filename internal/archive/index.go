@@ -220,7 +220,8 @@ func (w *stmtWriter) close() error {
 }
 
 // Link ties a session to a Comebye handoff. It is built from
-// `comebye ledger --json` (the "entries" array).
+// `comebye ledger --json --fields all --full --limit 0` (the "items" array;
+// "entries" in the hub's own /api/ledger and older CLIs).
 type Link struct {
 	ID      string `json:"id"`
 	Host    string `json:"host"`
@@ -276,13 +277,18 @@ func instSig(in string) string {
 	return "\x00" + in
 }
 
-// LoadLinks reads the output of `comebye ledger --json`.
+// LoadLinks reads the output of `comebye ledger --json --fields all --full
+// --limit 0`, or the hub's /api/ledger (older CLIs printed it as it was).
 func LoadLinks(r io.Reader) ([]Link, error) {
 	var d struct {
+		Items   []Link `json:"items"`
 		Entries []Link `json:"entries"`
 	}
 	if err := json.NewDecoder(r).Decode(&d); err != nil {
 		return nil, err
+	}
+	if d.Items != nil {
+		return d.Items, nil
 	}
 	return d.Entries, nil
 }

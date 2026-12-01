@@ -210,6 +210,8 @@ type todoOpts struct {
 	kind, version, commit, ctxFile, waiting, pageRef, note string
 	noteKind, state, reason, from                          string
 	links, handoffs, options, recommends                   listFlag
+	// out: list's --fields, --limit and --full (asJSON is json).
+	out outOpts
 }
 
 func (o *todoOpts) bind(fs *flag.FlagSet) {
@@ -232,6 +234,20 @@ func (o *todoOpts) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.reason, "reason", "", "drop: why")
 	fs.BoolVar(&o.skipOffline, "skip-offline", false, "done, on a release item: close it although offline hosts still run an older version (named on the item; a rollout that skipped them upgrades them when they are back)")
 	fs.StringVar(&o.from, "from", "", "set create: the set as JSON: a file, or - for stdin")
+	o.out.bindOut(fs)
+}
+
+// todoList is todo list's items: the hub's to-do items (Todo in
+// internal/server/todo.go).
+var todoList = &listSpec{
+	cmd:      "todo list",
+	noun:     "items",
+	defaults: []string{"id", "state", "kind", "question", "waiting", "created_at"},
+	fields: []string{"id", "state", "kind", "question", "waiting", "created_at", "context", "options", "recommend", "links",
+		"updated_at", "created_by", "created_by_id", "answer", "closed_by", "closed_at", "drop_reason", "notice", "release",
+		"approval", "set", "source", "dialog", "auto_key", "suggested", "page", "review", "review_of", "relay", "version", "items"},
+	extras:    []string{"open", "answered"},
+	allExtras: []string{"auto"},
 }
 
 // todoSetSchema is the JSON `todo set create --from` reads: TodoSet and its
@@ -271,7 +287,7 @@ var todoSpec = &cmdSpec{
 		"state":     oneOf(vocab.TodoStates...),
 		"note-kind": oneOf(vocab.ReviewNoteKinds...),
 	},
-	placeholders: map[string]string{"context": "FILE|-", "from": "FILE|-", "page": "pg_ID[@vN]", "version": "vX.Y.Z", "commit": "REV", "option": `"LABEL[|DETAIL]"`, "recommend": "N[,N]", "link": "[LABEL=]URL", "handoff": "ID", "waiting": "AGENT"},
+	placeholders: map[string]string{"fields": "a,b|all", "limit": "N", "context": "FILE|-", "from": "FILE|-", "page": "pg_ID[@vN]", "version": "vX.Y.Z", "commit": "REV", "option": `"LABEL[|DETAIL]"`, "recommend": "N[,N]", "link": "[LABEL=]URL", "handoff": "ID", "waiting": "AGENT"},
 	examples: []string{
 		`comebye todo add "Ship v0.6 today?" --option "yes|tag it now" --option "no|wait for the fix" --recommend 1`,
 		`comebye todo list --state answered`,
@@ -291,8 +307,9 @@ var todoSpec = &cmdSpec{
 			schema:   todoSetSchema},
 		{name: "from-last", args: "[AGENT]", summary: "file one item per question in an agent's last message: yours by default",
 			examples: []string{`comebye todo from-last`, `comebye todo from-last myhost/w3:p1`}},
-		{name: "list", summary: "the open items (or --all, or one --state)", flags: []string{"all", "state"},
-			examples: []string{`comebye todo list`, `comebye todo list --all --json`}},
+		{name: "list", summary: "the open items (or --all, or one --state)", flags: []string{"all", "state", "fields", "limit", "full"},
+			list:     todoList,
+			examples: []string{`comebye todo list`, `comebye todo list --all --json --fields id,state,question,answer`}},
 		{name: "show", args: "ID", summary: "one item: question, context, links, answer and relay",
 			examples: []string{`comebye todo show t0123456789`}},
 		{name: "link", args: "ID", summary: "print one item's full URL, nothing else",
@@ -549,6 +566,10 @@ func cmdTodo(e *Env, args []string) error {
 		if len(pos) != 0 {
 			return usageErr("todo list takes flags only")
 		}
+		o.out.asJSON = o.json
+		if err := o.out.check(); err != nil {
+			return err
+		}
 		q := url.Values{}
 		switch {
 		case o.all:
@@ -560,41 +581,52 @@ func cmdTodo(e *Env, args []string) error {
 		if err != nil {
 			return err
 		}
-		if o.json {
-			return rawJSON(e, data)
-		}
 		var r struct {
 			Todos    []apiTodo `json:"todos"`
 			Open     int       `json:"open"`
 			Answered int       `json:"answered"`
 		}
+		var raw struct {
+			Todos []json.RawMessage `json:"todos"`
+			Auto  json.RawMessage   `json:"auto"`
+		}
 		if err := json.Unmarshal(data, &r); err != nil {
 			return err
 		}
-		if len(r.Todos) == 0 {
-			fmt.Fprintln(e.Stdout, "Nothing on the to-do list.")
+		l := listOut[apiTodo]{items: r.Todos, extra: map[string]any{"open": r.Open, "answered": r.Answered}, more: map[string]any{}}
+		if json.Unmarshal(data, &raw) == nil && len(raw.Todos) == len(r.Todos) {
+			l.raw = raw.Todos
+			if raw.Auto != nil {
+				l.more["auto"] = raw.Auto
+			}
+		}
+		return emitList(e, &o.out, todoList, l, func(todos []apiTodo, total string) error {
+			if total == "" {
+				fmt.Fprintln(e.Stdout, "Nothing on the to-do list.")
+				return nil
+			}
+			tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(tw, "ID\tSTATE\tKIND\tWAITING\tAGE\tQUESTION")
+			for _, t := range todos {
+				q := t.Question
+				if rs := []rune(q); len(rs) > 70 && !o.out.full {
+					q = string(rs[:70]) + "…"
+				}
+				st := t.State
+				if st == "answered" {
+					st = "answered*"
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, st, t.Kind, o.out.cell(t.waiter()), ago(e, t.CreatedAt), q)
+			}
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+			fmt.Fprintln(e.Stdout, total)
+			if r.Answered > 0 {
+				fmt.Fprintf(e.Stdout, "\n* answered: relay the answer to whoever waits, then `comebye todo done ID`.\n")
+			}
 			return nil
-		}
-		tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "ID\tSTATE\tKIND\tWAITING\tAGE\tQUESTION")
-		for _, t := range r.Todos {
-			q := t.Question
-			if rs := []rune(q); len(rs) > 70 {
-				q = string(rs[:70]) + "…"
-			}
-			st := t.State
-			if st == "answered" {
-				st = "answered*"
-			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", t.ID, st, t.Kind, t.waiter(), ago(e, t.CreatedAt), q)
-		}
-		if err := tw.Flush(); err != nil {
-			return err
-		}
-		if r.Answered > 0 {
-			fmt.Fprintf(e.Stdout, "\n* answered: relay the answer to whoever waits, then `comebye todo done ID`.\n")
-		}
-		return nil
+		})
 	case "link":
 		// One full URL on stdout, nothing else; a typo exits non-zero.
 		id, err := one("ID")

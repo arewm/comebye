@@ -308,9 +308,9 @@ func chatBrief(in chatBriefIn) string {
 	}
 	if in.Handoff != "" {
 		if in.Agent != "" {
-			fmt.Fprintf(&b, "Its report  comebye read %s --report        (if the agent is gone: comebye ledger --json)\n", chatClean(in.Agent, 40))
+			fmt.Fprintf(&b, "Its report  comebye read %s --report        (if the agent is gone: comebye read %s --report)\n", chatClean(in.Agent, 40), chatClean(in.Handoff, 40))
 		} else {
-			b.WriteString("Its report  comebye ledger --json\n")
+			fmt.Fprintf(&b, "Its report  comebye read %s --report\n", chatClean(in.Handoff, 40))
 		}
 	}
 	if in.Repo != "" {

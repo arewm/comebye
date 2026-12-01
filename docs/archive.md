@@ -197,7 +197,7 @@ dataset can read every transcript, tokens and keys included. Setting
 ## Recall
 
 `archive index` reads the archive (it needs the identity), joins each session
-to its handoff from `comebye ledger --json`, and groups sessions into
+to its handoff from `comebye ledger --json --fields all --full --limit 0`, and groups sessions into
 **threads**: one piece of work, linked by handoff, plan, backlog ref, or repo
 plus a non-default branch. A thread's outcome comes from structured sources
 and every line names its source: the ledger (status, report, discard marks,
