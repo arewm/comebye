@@ -11,6 +11,7 @@ import (
 
 	"github.com/jhjaggars/comebye/internal/goose"
 	"github.com/jhjaggars/comebye/internal/herdr"
+	"github.com/jhjaggars/comebye/internal/opencode"
 )
 
 // goose agents. herdr 0.9.5 neither starts goose (agent.start refuses the
@@ -44,6 +45,10 @@ type gooseTrack struct {
 	idleRun  int       // consecutive idle reads
 	grace    time.Time // working until then, whatever the screen says
 	resume   []string  // the command that resumes its session
+	session  string    // its goose session id, once found
+	looked   time.Time // when the session was last looked for
+	synced   time.Time // when its mirror was last refreshed by the watch
+	meter    goose.Meter
 }
 
 type gooseWatch struct {
@@ -128,7 +133,10 @@ func gooseNext(t *gooseTrack, screen goose.Status, now time.Time) herdr.AgentSta
 	case goose.Idle:
 		st = herdr.StatusIdle
 	default:
-		return ""
+		// goose runs in the pane (herdr lists it) and the screen is neither
+		// its box nor a dialog: it is working, though a long tool output
+		// can scroll the meter and every other mark off the screen.
+		st = herdr.StatusWorking
 	}
 	if st == herdr.StatusIdle {
 		t.idleRun++
@@ -144,11 +152,18 @@ func gooseNext(t *gooseTrack, screen goose.Status, now time.Time) herdr.AgentSta
 	return st
 }
 
-// gooseScreen reads a goose pane's visible screen.
+// gooseScreen reads a goose pane's visible screen, and keeps its context
+// meter for the context chip.
 func (s *Server) gooseScreen(ctx context.Context, pane string) (goose.Status, error) {
 	r, err := s.client.ReadPane(ctx, pane, "visible", 0)
 	if err != nil {
 		return goose.Unknown, err
+	}
+	if m, ok := goose.ReadMeter(r.Text); ok {
+		t := s.goose.track(pane)
+		s.goose.mu.Lock()
+		t.meter = m
+		s.goose.mu.Unlock()
 	}
 	return goose.Classify(r.Text), nil
 }
@@ -342,6 +357,7 @@ func (s *Server) gooseWatchOnce(ctx context.Context) {
 				logGooseOnce(a.PaneID, err)
 			}
 		}
+		s.gooseKeepSession(ctx, a, t)
 		if a.Name == "" && name != "" {
 			// herdr drops a reported agent's name with its report (goose
 			// restarted in the pane): give it back.
@@ -436,4 +452,115 @@ func (s *Server) gooseSession(ctx context.Context, a herdr.AgentInfo) (goose.Ses
 		return sess, nil
 	}
 	return goose.Session{}, errors.New("goose lists no session " + name + id)
+}
+
+const (
+	// gooseLookEvery paces looking up the session of a goose whose session
+	// is not known yet (it costs a goose process).
+	gooseLookEvery = 15 * time.Second
+	// gooseSyncEvery is how often the watch refreshes a goose's mirror.
+	gooseSyncEvery = time.Minute
+)
+
+// gooseKeepSession finds the session of the goose agent a once, and keeps its
+// mirror fresh.
+func (s *Server) gooseKeepSession(ctx context.Context, a herdr.AgentInfo, t *gooseTrack) {
+	s.goose.mu.Lock()
+	id, look := t.session, t.session == "" && time.Since(t.looked) >= gooseLookEvery
+	sync := id != "" && time.Since(t.synced) >= gooseSyncEvery
+	if look {
+		t.looked = time.Now()
+	}
+	if sync {
+		t.synced = time.Now()
+	}
+	s.goose.mu.Unlock()
+	if look {
+		sess, err := s.gooseSession(ctx, a)
+		if err != nil {
+			logGooseOnce(a.PaneID+" session", err)
+			return
+		}
+		s.goose.mu.Lock()
+		t.session, t.synced = sess.ID, time.Now()
+		s.goose.mu.Unlock()
+		id, sync = sess.ID, true
+		if s.manager != nil {
+			s.manager.Refresh() // stamp the session on the agent
+		}
+	}
+	if sync {
+		a.AgentSession = gooseSessionInfo(id)
+		s.syncGoose(ctx, a, false)
+	}
+}
+
+func gooseSessionInfo(id string) *herdr.AgentSessionInfo {
+	return &herdr.AgentSessionInfo{Source: herdr.ReportSource, Agent: goose.Kind, Kind: "id", Value: id}
+}
+
+// annotateGoose stamps their session on goose agents: herdr knows none for an
+// agent it did not start, and the transcript, archive and park read it there.
+func (s *Server) annotateGoose(agents []herdr.AgentInfo) {
+	s.goose.mu.Lock()
+	defer s.goose.mu.Unlock()
+	for i := range agents {
+		a := &agents[i]
+		if a.Agent != goose.Kind || a.AgentSession != nil {
+			continue
+		}
+		if t := s.goose.panes[a.PaneID]; t != nil && t.session != "" {
+			a.AgentSession = gooseSessionInfo(t.session)
+		}
+	}
+}
+
+// gooseWindow is the context window goose's own meter shows for the agent in
+// pane, 0 when unknown.
+func (s *Server) gooseWindow(pane string) int {
+	s.goose.mu.Lock()
+	defer s.goose.mu.Unlock()
+	if t := s.goose.panes[pane]; t != nil {
+		return t.meter.Window
+	}
+	return 0
+}
+
+var (
+	gooseMirrorOnce sync.Once
+	gooseMirrorM    *opencode.Mirror
+)
+
+// gooseMirror is this host's mirror of goose sessions (opencode.Mirror with
+// goose's export and converter).
+func (s *Server) gooseMirror() *opencode.Mirror {
+	gooseMirrorOnce.Do(func() {
+		dir := s.cfg.GooseDir
+		if dir == "" {
+			dir = goose.DefaultDir()
+		}
+		gooseMirrorM = &opencode.Mirror{Dir: dir, Convert: goose.Convert, Valid: goose.ValidID,
+			Export: func(ctx context.Context, id string) ([]byte, error) {
+				return goose.Export(ctx, lookExec(goose.Kind), id)
+			}}
+	})
+	return gooseMirrorM
+}
+
+// syncGoose refreshes the mirror of a's session (a goose agent on this host
+// whose session is known), at once when force is set.
+func (s *Server) syncGoose(ctx context.Context, a herdr.AgentInfo, force bool) {
+	if a.Agent != goose.Kind || a.AgentSession == nil || !goose.ValidID(a.AgentSession.Value) {
+		return
+	}
+	id := a.AgentSession.Value
+	m := s.gooseMirror()
+	if force {
+		m.Forget(id)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
+	if _, err := m.Sync(ctx, id); err != nil {
+		logGooseOnce(id+" mirror", err)
+	}
 }

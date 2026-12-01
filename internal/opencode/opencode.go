@@ -260,9 +260,14 @@ func ValidID(id string) bool {
 	return regexp.MustCompile(`^ses_[A-Za-z0-9]{8,64}$`).MatchString(id)
 }
 
-// Mirror writes mirrored sessions under Dir.
+// Mirror writes mirrored sessions under Dir. It mirrors OpenCode's sessions
+// by default; Convert and Valid make it mirror another kind's (goose).
 type Mirror struct {
 	Dir string
+	// Convert turns an export into a Pi-format file (default: Convert).
+	Convert func(export []byte) (jsonl []byte, id, cwd string, err error)
+	// Valid says whether id is a session id (default: ValidID).
+	Valid func(id string) bool
 	// Export runs `opencode export id` and returns its JSON. Nil runs the
 	// opencode program at Bin (or on PATH).
 	Export func(ctx context.Context, id string) ([]byte, error)
@@ -304,8 +309,15 @@ func (m *Mirror) Forget(id string) {
 }
 
 // Path is the mirrored file of session id when one exists.
+func (m *Mirror) valid(id string) bool {
+	if m.Valid != nil {
+		return m.Valid(id)
+	}
+	return ValidID(id)
+}
+
 func (m *Mirror) Path(id string) string {
-	if !ValidID(id) {
+	if !m.valid(id) {
 		return ""
 	}
 	matches, _ := filepath.Glob(filepath.Join(m.Dir, "*", id+".jsonl"))
@@ -318,8 +330,8 @@ func (m *Mirror) Path(id string) string {
 // Sync refreshes the mirror of session id and returns its path. Exports of
 // one session are at least MinGap apart; in between the file as it is serves.
 func (m *Mirror) Sync(ctx context.Context, id string) (string, error) {
-	if !ValidID(id) {
-		return "", fmt.Errorf("not an opencode session id: %q", id)
+	if !m.valid(id) {
+		return "", fmt.Errorf("not a session id: %q", id)
 	}
 	m.mu.Lock()
 	if m.last == nil {
@@ -340,12 +352,16 @@ func (m *Mirror) Sync(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return m.Path(id), err
 	}
-	jsonl, sid, cwd, err := Convert(raw)
+	convert := m.Convert
+	if convert == nil {
+		convert = Convert
+	}
+	jsonl, sid, cwd, err := convert(raw)
 	if err != nil {
 		return m.Path(id), err
 	}
 	if sid != id {
-		return m.Path(id), fmt.Errorf("opencode export gave session %s, wanted %s", sid, id)
+		return m.Path(id), fmt.Errorf("the export gave session %s, wanted %s", sid, id)
 	}
 	dir := filepath.Join(m.Dir, Slug(cwd))
 	path := filepath.Join(dir, id+".jsonl")

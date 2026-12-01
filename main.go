@@ -426,6 +426,9 @@ func serverMain(args []string, bare bool) {
 		// its OpenCode mirror there, never in the user's real one.
 		acfg.OpencodeDir = filepath.Join(expandHome(*stateDir), "opencode-sessions")
 	}
+	if acfg.GooseDir = getenv("COMEBYE_GOOSE_MIRROR_DIR"); acfg.GooseDir == "" && *stateDir != defaultStateDir() {
+		acfg.GooseDir = filepath.Join(expandHome(*stateDir), "goose-sessions") // as for OpenCode's
+	}
 	if acfg.Configured() {
 		var err error
 		if arch, err = acfg.OpenDeferred(); err != nil {
@@ -523,6 +526,7 @@ func serverMain(args []string, bare bool) {
 		Archive:        arch,
 		ArchiveSources: acfg.Sources(),
 		OpencodeDir:    acfg.OpencodeDir,
+		GooseDir:       acfg.GooseDir,
 		Usage:          server.UsageConfig{Off: !*usageOn, Interval: *usageEvery, Sources: usageSources(acfg.Sources())},
 		RecallIndex:    (&archive.Config{Index: *recallIndex}).IndexPath(),
 		ArchiveShip:    archiveShip(arch != nil, acfg, *archiveWorkers, *addr, expandHome(*stateDir), (&archive.Config{Index: *recallIndex}).IndexPath()),
@@ -588,6 +592,7 @@ func serverMain(args []string, bare bool) {
 	go srv.RunWatch(context.Background())   // report, quiet, auto to-do, blocked relay, loop nudge, park suggest, reset
 	go srv.RunJanitor(context.Background()) // auto-clean, auto-remove, sweep, archive, auto-park, park retention, reask, scratch, ship
 	transcript.DefaultResolver.OpencodeDir = acfg.OpencodeDir
+	transcript.DefaultResolver.GooseDir = acfg.GooseDir
 	go srv.RunUsage(context.Background())
 	go srv.RunOpencodeMirror(context.Background())
 	if sockPath != "" {
@@ -1110,7 +1115,7 @@ func archiveShip(on bool, c archive.Config, workers bool, addr, stateDir, index 
 	env := []string{
 		"COMEBYE_ARCHIVE_ENCRYPTION=" + c.Encryption, "COMEBYE_ARCHIVE_DIR=" + c.Dir, "COMEBYE_ARCHIVE_S3=" + c.S3,
 		"COMEBYE_ARCHIVE_S3_CREDENTIALS=" + c.S3Credentials, "COMEBYE_ARCHIVE_RECIPIENT=" + c.Recipient,
-		"COMEBYE_HOST_NAME=" + c.Host, "COMEBYE_OPENCODE_MIRROR_DIR=" + c.OpencodeDir,
+		"COMEBYE_HOST_NAME=" + c.Host, "COMEBYE_OPENCODE_MIRROR_DIR=" + c.OpencodeDir, "COMEBYE_GOOSE_MIRROR_DIR=" + c.GooseDir,
 		"COMEBYE_RECALL_INDEX=" + index, "COMEBYE_STATE_DIR=" + stateDir, "COMEBYE_URL=http://" + addr,
 	}
 	return &server.ArchiveShip{Bin: exe, Env: env, Workers: workers}

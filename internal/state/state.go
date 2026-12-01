@@ -41,6 +41,17 @@ type Manager struct {
 	subRebuild   bool
 
 	hub *Hub
+
+	annotate func([]herdr.AgentInfo)
+}
+
+// SetAnnotate sets a function every refresh passes the agents to before they
+// are stored, to add what herdr does not know (the session of an agent kind
+// comebye reports itself).
+func (m *Manager) SetAnnotate(fn func([]herdr.AgentInfo)) {
+	m.mu.Lock()
+	m.annotate = fn
+	m.mu.Unlock()
 }
 
 // New wires up a Manager and performs the initial snapshot + subscription.
@@ -209,6 +220,12 @@ func (m *Manager) refresh(ctx context.Context) error {
 
 	m.surfaceDialogs(ctx, agents)
 	m.verifyBlocked(ctx, agents)
+	m.mu.Lock()
+	annotate := m.annotate
+	m.mu.Unlock()
+	if annotate != nil {
+		annotate(agents)
+	}
 
 	m.mu.Lock()
 	for i := range agents {

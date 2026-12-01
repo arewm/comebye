@@ -605,11 +605,11 @@ id "x"; `comebye agents` lists them".
 | `comebye reask AGENT [--item N]` | Ask a marked session again what is left to finish. The old answer stands until it replies; `comebye ledger` shows each UNSAFE answer's items as the hub last checked them, with the answer's age. |
 | `comebye mark AGENT --reason R [--discard] [--no-ask] [--wait]` / `comebye unmark AGENT` | Propose a session for removal (a reason is required), or discarding its work as well; or withdraw it. Marking an idle session asks it whether it is safe to remove (see below); `--wait` waits for and prints the answer, `--no-ask` skips asking. |
 | `comebye scratch [--dry-run] [--json]` | Prune this host's temporary directory (see [Scratch space](#scratch-space-tmp)): scratchpads whose worktree is gone and your old `tmp.*` / `hl.*` directories, never a live agent's. `--dry-run` lists what would go, how big it is and which processes would be stopped, and changes nothing. |
-| `comebye park AGENT [--dirty] [--login L]` | Close an idle agent but keep its worktree, branch and session (claude, pi, opencode). The host writes a park record (`parked.json` in its state directory) before it closes the pane. A claude agent's `/tmp` scratchpad moves to disk and comes back on resume. Refused while the agent works or is blocked, has a background task, has no known session, or its worktree has uncommitted edits (`--dirty` confirms; the edits stay in place). The user's alone: pass `--login`. |
-| `comebye restart AGENT [--force-schedule] [--login L] [--json]` | Restart an idle agent in its own pane on the same session, with the flags it was started with where they can be read (claude, pi, opencode). It says when flags could not be recovered. The user's alone: pass `--login`. |
+| `comebye park AGENT [--dirty] [--login L]` | Close an idle agent but keep its worktree, branch and session (claude, pi, opencode, goose). The host writes a park record (`parked.json` in its state directory) before it closes the pane. A claude agent's `/tmp` scratchpad moves to disk and comes back on resume. Refused while the agent works or is blocked, has a background task, has no known session, or its worktree has uncommitted edits (`--dirty` confirms; the edits stay in place). The user's alone: pass `--login`. |
+| `comebye restart AGENT [--force-schedule] [--login L] [--json]` | Restart an idle agent in its own pane on the same session, with the flags it was started with where they can be read (claude, pi, opencode, goose). It says when flags could not be recovered. The user's alone: pass `--login`. |
 | `comebye restart --kind K --host H --all [--dry-run] [--login L] [--json]` | Restart every eligible agent of one kind on one host, one at a time (after a key rotation). Coordinators are skipped; an agent that is working, has a background task or a dialog is refused and the rest go on. One line per agent and a total; `--dry-run` lists what would happen and changes nothing. Exits 1 when any agent failed. |
 | `comebye parked [--host H] [--all] [--json [--fields F]] [--limit N] [--full]` | The agents parked on a host (this one by default); `--all` adds the resumed ones, kept 30 days as history. |
-| `comebye resume ID\|NAME [--host H] [--no-note] [--login L]` | Start a parked agent again: a new pane in the same worktree on its own session (`claude --resume <id>`, `pi --session <path>`, `opencode -s <id>`) with the arguments it was launched with, then a catch-up note saying it was parked and what to re-check. The user's alone. |
+| `comebye resume ID\|NAME [--host H] [--no-note] [--login L]` | Start a parked agent again: a new pane in the same worktree on its own session (`claude --resume <id>`, `pi --session <path>`, `opencode -s <id>`, `goose session -r --session-id <id>`) with the arguments it was launched with, then a catch-up note saying it was parked and what to re-check. The user's alone. |
 
 **Park and resume.** `comebye park` closes an idle agent's pane and keeps its worktree, branch and session; the app lists it under *Recently closed* on the Agents screen (every host, a host that is down greyed from the hub's last copy) with Resume and Keep (pin). A prompt queued for a parked agent (`comebye prompt NAME --queue`) waits up to 7 days and is delivered to its new pane after a resume; a to-do waiting on it shows *parked* and follows it. The hub suggests parking agents idle for a day with every guard passing (`-park-suggest-after`): a *can park* chip, a banner and a one-tap review; with `-park-mode auto` (the default) the hub parks such an agent itself once it has been idle a full day, and it shows in *Recently closed* as *parked automatically*. Park records are kept on the agent's host; resumed ones stay 30 days as history, and a ledger worker's entry records `park_history` and follows its agent to the new pane. After `-park-retention` (14 days) the hub proposes removal in *Ready to remove*, which you confirm (only for a parked session the ledger has no entry for: a worker's finished session is archived instead, see `comebye archived`); the sheet's Remove… sends one there now, and the section header shows what the closed agents keep on disk. An archived session's pane is listed on the *Archived* screen (`#/archived`, linked from the board's footer, from *Ready to remove* and from the foot of *Recently closed*), not under *Recently closed*: each row says why it was archived, the commits its base lacks, what is left (follow-ups as *Owes you*) and the build output that was cleared, with Unarchive, Resume and Propose removal. A session parked in the middle of its work shows as *paused* on its board card (finished work parked shows *pane closed*), with resume.
 
@@ -725,6 +725,8 @@ the app. A worker on a tagged VM gets
   `COMEBYE_COORDINATOR_ARGS="pi=--auto"` so the Coordinator preset starts
   with it and `comebye` calls are judged rather than each waiting for you;
   `comebye presets pi` explains the other options.
+- *goose*: goose has no allow list for a command prefix; its
+  `GOOSE_MODE` covers every tool call (`comebye presets goose`).
 - *Anything else* (Codex, OpenCode, …): start it with
   "Run `comebye playbook` and follow it", and allow shell commands
   starting with `comebye` in its permission settings
@@ -903,8 +905,8 @@ or test an interactive program, drive it from a script over a pty (Python's
 ## Choosing a model
 
 The launch sheet (agent, worker and coordinator) shows a **Model** picker
-under the agent kind for the kinds that take one: pi, claude, codex, gemini
-and opencode. Tap it for a searchable list grouped by provider, with the
+under the agent kind for the kinds that take one: pi, claude, codex, gemini,
+opencode and goose. Tap it for a searchable list grouped by provider, with the
 host's default marked; **Default** (the first row) passes no flag, so the
 agent uses its own configured model. pi also gets a **Thinking** level
 (`--thinking`). A name that is not listed can be typed for the kinds whose
@@ -921,6 +923,7 @@ minutes; `comebye models` prints it):
 | codex | `-m` | codex's own `~/.codex/models_cache.json`, when it has one | `model` in `~/.codex/config.toml` |
 | gemini | `-m` | curated | none known |
 | opencode | `-m provider/model` | `opencode models` | none known |
+| goose | `--model` (on `goose session`; the provider stays goose's configured one) | none: goose cannot list a provider's models, so only the configured model is offered and any name may be typed | `GOOSE_MODEL` in `~/.config/goose/config.yaml` |
 
 The model is passed as arguments to `agent.start`, before the Coordinator
 or worker arguments (claude's `--allowedTools` would otherwise swallow it).
@@ -939,6 +942,48 @@ command (`/model <name>`; pi also `/thinking <level>`). The agent must be
 idle with no dialog open, and a pi model must be one pi lists on that host,
 since pi opens its selector for a name it does not know. The switch is not
 read back from the agent; the new model shows on the worker's ledger entry.
+
+## goose
+
+[goose](https://github.com/block/goose) is an agent kind like the others
+(launch, `handoff --kind goose`, `--model`, park, resume, restart), with one
+difference underneath: herdr neither starts goose nor recognises it in a
+pane (herdr 0.9.5's `agent.start` has no goose kind), so comebye does both.
+Written against goose 1.61.
+
+- **Starting.** comebye types `goose session -n <agent>-<time>
+  [--model M]` into the pane's shell (the session name keeps a later agent
+  of the same name off an old session), claims the pane with herdr's
+  `pane.report_agent` (source `comebye`, agent `goose`) and names it. The
+  brief is then sent like any first prompt.
+- **State.** Every comebye host reads each goose pane's screen about once a
+  second and reports what it sees: the input box under the context meter
+  (`╌╌╌ 1% 1k/128k` / `> …`) is idle, goose's `◆` select list is
+  blocked, anything else is working. A prompt comebye sends counts as
+  working for three seconds before the screen can say otherwise, and a
+  working goose needs two idle reads in a row to turn idle. A goose
+  someone started by hand in a herdr pane (`goose session …`) is picked up
+  within about five seconds.
+- **Prompts and dialogs.** herdr refuses `agent.prompt` and
+  `agent.send_keys` for an agent it did not start, so comebye types into
+  the pane (`pane.send_text`, `pane.send_keys`); multi-line text arrives as
+  one message. goose's tool approval (`GOOSE_MODE` approve) shows as a
+  dialog with Allow, Always Allow, Deny and Cancel. A yes/no question
+  (goose's first-run "share anonymous usage data?") is shown but answered
+  with the key pad. The input guard reads goose's box, so a prompt never
+  lands in half-typed text.
+- **Sessions.** goose keeps sessions in SQLite; comebye finds an agent's
+  session from its command line and `goose session list`, and mirrors it
+  as a Pi-format file under `<state dir>/goose-sessions`
+  (`COMEBYE_GOOSE_MIRROR_DIR`) from `goose session export`, as it does for
+  OpenCode. The chat view, `comebye read`, the archive and usage read
+  that file; the context chip takes the window from goose's own meter.
+  Park and resume keep the session (`goose session -r --session-id ID`);
+  restart ends goose with Ctrl+D at its empty box.
+- **Setup.** goose needs a working provider (`goose configure`). On a
+  fresh install goose first asks whether to share usage data; answer it once
+  in the app or run `goose` by hand (or set `GOOSE_TELEMETRY_ENABLED`).
+  Chat about a Page is off for goose: it has no read-only mode.
 
 ## Scratch space (`/tmp`)
 

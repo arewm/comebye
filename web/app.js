@@ -5715,7 +5715,7 @@ async function submitMark() {
 // POST /api/hosts/{host}/restart (internal/server/restart.go). Only an idle or done agent of a kind the hub can
 // start again. The hub refuses, and closes nothing, for a working agent, a background task, an open dialog
 // and (claude) a scheduled loop or wakeup; those come back as plain sentences, shown in the sheet.
-const RESTART_KINDS = ["claude", "pi", "opencode"];
+const RESTART_KINDS = ["claude", "pi", "opencode", "goose"];
 // canRestart: like canPark, but an unnamed agent can be restarted too (the hub names it for the moment).
 function canRestart(a) {
   return !!a && RESTART_KINDS.includes(a.agent) && (a.agent_status === "idle" || a.agent_status === "done") && !isCoordinator(a);
@@ -5726,7 +5726,7 @@ const RESTART_REFUSALS = {
   agent_working: "It is working; restart it when it is idle",
   background_task: "A background task is running, and a restart would stop it. Restart it when that has finished",
   dialog_open: "A dialog is open in its pane; answer it first",
-  kind_not_restartable: "Only claude, pi and opencode agents can be restarted",
+  kind_not_restartable: "Only claude, pi, opencode and goose agents can be restarted",
   restart_running: "A restart of this pane is already under way",
 };
 function restartRefusalText(err) {
@@ -5942,7 +5942,7 @@ function rowMenuMark() {
 // writes the record and the hub lists every host's (GET /api/parked/all), with a host that
 // is down shown greyed from the hub's last copy. A row opens a sheet with Resume and Keep.
 const parked = { hosts: [], loaded: false, sig: "[]", sheet: false, id: "", host: "", busy: false };
-const PARK_KINDS = ["claude", "pi", "opencode"];
+const PARK_KINDS = ["claude", "pi", "opencode", "goose"];
 
 async function loadParked() {
   try {
@@ -13852,13 +13852,14 @@ function stillChanging(m) {
 // Tapping it opens a compact list; tapping a row opens that call's input and
 // output. TOOL_KINDS maps a tool's name (lower-cased) to what it does, for
 // Claude's names (Bash, Read, Edit, Grep, WebFetch, mcp__server__tool…), Pi's
-// (bash, read, edit, find, ls…) and opencode's; any other tool is "other".
+// (bash, read, edit, find, ls…), opencode's and goose's (shell, edit, write,
+// tree); any other tool is "other".
 const TOOL_KINDS = {
   bash: "command", bashoutput: "command", killshell: "command", killbash: "command", shell: "command", exec: "command", run: "command",
   read: "read", notebookread: "read", view: "read", cat: "read",
   edit: "edit", multiedit: "edit", notebookedit: "edit", patch: "edit", apply_patch: "edit", str_replace: "edit",
   write: "write", create: "write",
-  grep: "search", glob: "search", find: "search", ls: "search", list: "search", search: "search", toolsearch: "search",
+  grep: "search", glob: "search", find: "search", ls: "search", tree: "search", list: "search", search: "search", toolsearch: "search",
   websearch: "websearch", web_search: "websearch",
   webfetch: "webfetch", web_fetch: "webfetch", fetch: "webfetch",
   task: "agent", agent: "agent",

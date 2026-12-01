@@ -103,6 +103,9 @@ func (s *Server) contextUsage(a herdr.AgentInfo, path string) *transcript.Contex
 			c.Window = usage.ContextWindow(c.Model, c.Tokens)
 		}
 	}
+	if a.Agent == "goose" {
+		c.Window = s.gooseWindow(a.PaneID) // goose's own meter: N% used/window
+	}
 	if c.Window > 0 && c.Tokens > c.Window {
 		c.Window = 0 // the figure and the size disagree: show neither as a percentage
 	}

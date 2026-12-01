@@ -56,6 +56,9 @@ type Config struct {
 	// OpencodeDir is where OpenCode sessions are mirrored as files (default
 	// under the state directory); see internal/opencode.
 	OpencodeDir string
+	// GooseDir is where goose sessions are mirrored as files (default under
+	// the state directory); see internal/goose.
+	GooseDir string
 
 	// Version is the binary's release version (comebye -version); every
 	// API response carries it in X-Comebye-Version, so `comebye upgrade`
@@ -602,6 +605,9 @@ func New(cfg Config, client *herdr.Client, manager *state.Manager) *Server {
 		// A prompt typed into a goose pane marks it working at once (goose.go).
 		client.OnReportedInput = s.noteGooseInput
 	}
+	if manager != nil {
+		manager.SetAnnotate(s.annotateGoose)
+	}
 	return s
 }
 
@@ -1040,6 +1046,7 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.syncOpencode(r.Context(), *agent, false)
+	s.syncGoose(r.Context(), *agent, false)
 	path, err := transcript.SessionPath(*agent, s.manager.Agents())
 	if err != nil {
 		writeJSONStatus(w, http.StatusNotFound, map[string]string{"code": "no_session", "message": err.Error()})

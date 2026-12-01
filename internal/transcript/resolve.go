@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"errors"
+	"github.com/jhjaggars/comebye/internal/goose"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,6 +41,9 @@ type Resolver struct {
 	// internal/opencode). Empty means the default under comebye's state
 	// directory.
 	OpencodeDir string
+	// GooseDir is where goose sessions are mirrored as files (see
+	// internal/goose). Empty means goose.DefaultDir().
+	GooseDir string
 }
 
 // DefaultResolver is used by SessionPath.
@@ -137,6 +141,12 @@ func (r *Resolver) reported(a herdr.AgentInfo) (string, bool) {
 	case "path":
 		return s.Value, true
 	case "id":
+		if a.Agent == goose.Kind || s.Agent == goose.Kind {
+			if p := r.gooseSessionByID(s.Value); p != "" {
+				return p, true
+			}
+			return "", false
+		}
 		if a.Agent == opencodeAgent || s.Agent == opencodeAgent {
 			if p := r.opencodeSessionByID(s.Value); p != "" {
 				return p, true
@@ -162,6 +172,23 @@ func (r *Resolver) opencodeSessionByID(id string) string {
 	dir := r.OpencodeDir
 	if dir == "" {
 		dir = DefaultOpencodeDir()
+	}
+	matches, _ := filepath.Glob(filepath.Join(dir, "*", id+".jsonl"))
+	if len(matches) == 0 {
+		return ""
+	}
+	return matches[0]
+}
+
+// gooseSessionByID finds the mirrored file of a goose session:
+// <mirror>/<slug>/<id>.jsonl.
+func (r *Resolver) gooseSessionByID(id string) string {
+	if !goose.ValidID(id) {
+		return ""
+	}
+	dir := r.GooseDir
+	if dir == "" {
+		dir = goose.DefaultDir()
 	}
 	matches, _ := filepath.Glob(filepath.Join(dir, "*", id+".jsonl"))
 	if len(matches) == 0 {

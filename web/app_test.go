@@ -371,6 +371,7 @@ const cases = [
   [{ agent: "claude", agent_status: "done", name: "w" }, true],
   [{ agent: "pi", agent_status: "idle", name: "w" }, true],
   [{ agent: "opencode", agent_status: "done", name: "w" }, true],
+  [{ agent: "goose", agent_status: "idle", name: "w" }, true],
   [{ agent: "claude", agent_status: "idle" }, true], // unnamed: the hub names it for the moment
   [{ agent: "claude", agent_status: "working", name: "w" }, false],
   [{ agent: "claude", agent_status: "blocked", name: "w" }, false],

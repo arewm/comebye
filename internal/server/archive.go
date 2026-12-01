@@ -32,6 +32,9 @@ func (s *Server) archiveFlush(agent *herdr.AgentInfo, live []herdr.AgentInfo) st
 	case "opencode":
 		kind = "opencode"
 		s.syncOpencode(context.Background(), *agent, true)
+	case "goose":
+		kind = "goose"
+		s.syncGoose(context.Background(), *agent, true)
 	default:
 		return ""
 	}

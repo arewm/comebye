@@ -136,14 +136,33 @@ func TestGooseNext(t *testing.T) {
 	if st := gooseNext(tr, goose.Blocked, now); st != herdr.StatusBlocked {
 		t.Fatalf("blocked: %q", st)
 	}
+	// After an approval is answered, a tool's output can fill the screen
+	// with nothing goose-like on it: still working (seen live).
 	tr.reported = herdr.StatusBlocked
-	if st := gooseNext(tr, goose.Unknown, now); st != "" {
-		t.Fatalf("unknown screen: %q", st)
+	if st := gooseNext(tr, goose.Unknown, now); st != herdr.StatusWorking {
+		t.Fatalf("unknown screen after a dialog: %q", st)
 	}
 }
 
 func TestGooseCommandQuotes(t *testing.T) {
 	if got := gooseCommand([]string{"/home/u/.local/bin/goose", "session", "-n", "a b", "--model", "it's"}); got != `/home/u/.local/bin/goose session -n 'a b' --model 'it'\''s'` {
 		t.Fatal(got)
+	}
+}
+
+func TestAnnotateGooseStampsTheSession(t *testing.T) {
+	s := newTest("me@example.com")
+	s.goose.track("w1:p1").session = "20261201_2"
+	agents := []herdr.AgentInfo{{PaneID: "w1:p1", Agent: "goose"}, {PaneID: "w2:p1", Agent: "goose"}, {PaneID: "w3:p1", Agent: "pi"}}
+	s.annotateGoose(agents)
+	if a := agents[0].AgentSession; a == nil || a.Kind != "id" || a.Value != "20261201_2" || a.Agent != "goose" {
+		t.Fatalf("stamped: %+v", a)
+	}
+	if agents[1].AgentSession != nil || agents[2].AgentSession != nil {
+		t.Fatalf("stamped others: %+v %+v", agents[1].AgentSession, agents[2].AgentSession)
+	}
+	s.goose.track("w1:p1").meter = goose.Meter{Percent: 1, Used: 1000, Window: 128000}
+	if w := s.gooseWindow("w1:p1"); w != 128000 {
+		t.Fatalf("window = %d", w)
 	}
 }

@@ -1,0 +1,678 @@
+{
+ "id": "20261201_2",
+ "working_dir": "/home/user/.worktrees/demo/goose-live",
+ "name": "gw1-20261201-215813",
+ "user_set_name": true,
+ "session_type": "user",
+ "created_at": "2026-12-01T21:58:14Z",
+ "updated_at": "2026-12-01T22:01:47Z",
+ "extension_data": {},
+ "usage": {
+  "input_tokens": 1200,
+  "output_tokens": 30,
+  "total_tokens": 1230,
+  "cache_read_input_tokens": null,
+  "cache_write_input_tokens": null
+ },
+ "accumulated_usage": {
+  "input_tokens": 8400,
+  "output_tokens": 210,
+  "total_tokens": 8610,
+  "cache_read_input_tokens": 0,
+  "cache_write_input_tokens": 0
+ },
+ "accumulated_cost": null,
+ "schedule_id": null,
+ "recipe": null,
+ "user_recipe_values": null,
+ "conversation": [
+  {
+   "id": "msg_3be54ff7-c730-49f2-9b74-1ac5fc7e8014",
+   "role": "user",
+   "created": 1796162294,
+   "content": [
+    {
+     "type": "text",
+     "text": "You are a worker agent on demo.\nRUN: echo \"goose was here\" > GOOSE.txt && cat GOOSE.txt"
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true
+   }
+  },
+  {
+   "id": "msg_8af0af22-c180-4f63-9b48-dd43474b8127",
+   "role": "user",
+   "created": 1796162294,
+   "content": [
+    {
+     "type": "text",
+     "text": "<turn-context>\n<current-time>2026-12-01 16:58:00 -05:00</current-time>\n<working-directory>/home/user/.worktrees/demo/goose-live</working-directory>\n</turn-context>"
+    }
+   ],
+   "metadata": {
+    "userVisible": false,
+    "agentVisible": true,
+    "turnContext": true
+   }
+  },
+  {
+   "id": "x",
+   "role": "assistant",
+   "created": 1796162297,
+   "content": [
+    {
+     "type": "toolRequest",
+     "id": "call_2f0027f67ffa",
+     "toolCall": {
+      "status": "success",
+      "value": {
+       "name": "shell",
+       "arguments": {
+        "command": "echo \"goose was here\" > GOOSE.txt && cat GOOSE.txt"
+       }
+      }
+     },
+     "_meta": {
+      "goose.toolCall.providerIndex": 0,
+      "goose_extension": "developer"
+     }
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true,
+    "inference": {
+     "provider": "openai",
+     "requestedModel": "mock"
+    },
+    "usage": {
+     "inputTokens": 1200,
+     "outputTokens": 30,
+     "totalTokens": 1230,
+     "elapsedMs": 3001,
+     "timeToFirstTokenMs": 3001
+    }
+   }
+  },
+  {
+   "id": "msg_fce7373a-573d-4857-ba8f-cb9b68de4d3f",
+   "role": "assistant",
+   "created": 1796162297,
+   "content": [
+    {
+     "type": "actionRequired",
+     "data": {
+      "actionType": "toolConfirmation",
+      "id": "call_2f0027f67ffa",
+      "toolName": "shell",
+      "arguments": {
+       "command": "echo \"goose was here\" > GOOSE.txt && cat GOOSE.txt"
+      },
+      "prompt": null
+     }
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": false
+   }
+  },
+  {
+   "id": "msg_b25511d9-e02c-4fb8-8e90-720f3bbc76c0",
+   "role": "user",
+   "created": 1796162336,
+   "content": [
+    {
+     "type": "actionRequired",
+     "data": {
+      "actionType": "toolConfirmationResponse",
+      "id": "call_2f0027f67ffa",
+      "permission": "allow_once"
+     }
+    }
+   ],
+   "metadata": {
+    "userVisible": false,
+    "agentVisible": false
+   }
+  },
+  {
+   "id": "msg_8f5287a2-9892-4732-bdcc-59d94914cbe4",
+   "role": "user",
+   "created": 1796162336,
+   "content": [],
+   "metadata": {
+    "userVisible": false,
+    "agentVisible": false,
+    "operations": {
+     "tool_approval": {
+      "seen": [
+       "call_2f0027f67ffa"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "msg_2027405b-870e-44a6-a439-ef286736ce06",
+   "role": "user",
+   "created": 1796162336,
+   "content": [
+    {
+     "type": "toolResponse",
+     "id": "call_2f0027f67ffa",
+     "toolResult": {
+      "status": "success",
+      "value": {
+       "resultType": "complete",
+       "content": [
+        {
+         "type": "text",
+         "text": "goose was here",
+         "annotations": {
+          "priority": 0.0
+         }
+        }
+       ],
+       "structuredContent": {
+        "stdout": "goose was here",
+        "stderr": "",
+        "exit_code": 0
+       },
+       "isError": false
+      }
+     }
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true
+   }
+  },
+  {
+   "id": "x",
+   "role": "assistant",
+   "created": 1796162339,
+   "content": [
+    {
+     "type": "toolRequest",
+     "id": "call_b7883fc606e9",
+     "toolCall": {
+      "status": "success",
+      "value": {
+       "name": "shell",
+       "arguments": {
+        "command": "printf '## Summary\\nWrote GOOSE.txt in the worktree (goose live test).\\n\\n## Changes\\nNone committed.\\n\\n## Verification\\nVerified live: cat GOOSE.txt\\n\\n## Follow-ups\\nNone.\\n\\n## Decisions for the user\\nNone.\\n' | comebye report -"
+       }
+      }
+     },
+     "_meta": {
+      "goose.toolCall.providerIndex": 0,
+      "goose_extension": "developer"
+     }
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true,
+    "inference": {
+     "provider": "openai",
+     "requestedModel": "mock"
+    },
+    "usage": {
+     "inputTokens": 1200,
+     "outputTokens": 30,
+     "totalTokens": 1230,
+     "elapsedMs": 3001,
+     "timeToFirstTokenMs": 3001
+    }
+   }
+  },
+  {
+   "id": "msg_d3f7c54a-f5e8-4226-99dc-b048c83f9ed4",
+   "role": "assistant",
+   "created": 1796162339,
+   "content": [
+    {
+     "type": "actionRequired",
+     "data": {
+      "actionType": "toolConfirmation",
+      "id": "call_b7883fc606e9",
+      "toolName": "shell",
+      "arguments": {
+       "command": "printf '## Summary\\nWrote GOOSE.txt in the worktree (goose live test).\\n\\n## Changes\\nNone committed.\\n\\n## Verification\\nVerified live: cat GOOSE.txt\\n\\n## Follow-ups\\nNone.\\n\\n## Decisions for the user\\nNone.\\n' | comebye report -"
+      },
+      "prompt": null
+     }
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": false
+   }
+  },
+  {
+   "id": "msg_e7d99549-83cc-4a36-9a11-651909eda2d2",
+   "role": "user",
+   "created": 1796162379,
+   "content": [
+    {
+     "type": "actionRequired",
+     "data": {
+      "actionType": "toolConfirmationResponse",
+      "id": "call_b7883fc606e9",
+      "permission": "allow_once"
+     }
+    }
+   ],
+   "metadata": {
+    "userVisible": false,
+    "agentVisible": false
+   }
+  },
+  {
+   "id": "msg_0539d018-8315-4704-9ce5-1b0b29ededbe",
+   "role": "user",
+   "created": 1796162379,
+   "content": [],
+   "metadata": {
+    "userVisible": false,
+    "agentVisible": false,
+    "operations": {
+     "tool_approval": {
+      "seen": [
+       "call_b7883fc606e9"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "msg_3ac2fa87-a48c-4ba4-ab0e-dc9f5b2a4d60",
+   "role": "user",
+   "created": 1796162379,
+   "content": [
+    {
+     "type": "toolResponse",
+     "id": "call_b7883fc606e9",
+     "toolResult": {
+      "status": "success",
+      "value": {
+       "resultType": "complete",
+       "content": [
+        {
+         "type": "text",
+         "text": "warning: the report is not in the handoff's format: Verification does not name the group(s) Unit tests only, Not verified (group it as Verified live / Unit tests only / Not verified; say \"none\" for an empty group). It was recorded anyway; send a corrected one with `comebye report -` (it replaces this one) unless you were told to use another format.\nReport recorded for goose-live (h47d505aef1bd).",
+         "annotations": {
+          "priority": 0.0
+         }
+        }
+       ],
+       "structuredContent": {
+        "stdout": "Report recorded for goose-live (h47d505aef1bd).",
+        "stderr": "warning: the report is not in the handoff's format: Verification does not name the group(s) Unit tests only, Not verified (group it as Verified live / Unit tests only / Not verified; say \"none\" for an empty group). It was recorded anyway; send a corrected one with `comebye report -` (it replaces this one) unless you were told to use another format.",
+        "exit_code": 0
+       },
+       "isError": false
+      }
+     }
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true
+   }
+  },
+  {
+   "id": "x",
+   "role": "assistant",
+   "created": 1796162382,
+   "content": [
+    {
+     "type": "text",
+     "text": "Done: ran 2 command(s)."
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true,
+    "inference": {
+     "provider": "openai",
+     "requestedModel": "mock"
+    },
+    "usage": {
+     "inputTokens": 1200,
+     "outputTokens": 30,
+     "totalTokens": 1230,
+     "elapsedMs": 3001,
+     "timeToFirstTokenMs": 3001
+    }
+   }
+  },
+  {
+   "id": "msg_da5af524-c69d-42f0-9b9c-d5c518501ba2",
+   "role": "user",
+   "created": 1796162433,
+   "content": [
+    {
+     "type": "text",
+     "text": "From agent an agent on gtest, not the user and not the hub: One more check, please.\nRUN: ls GOOSE.txt"
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true
+   }
+  },
+  {
+   "id": "msg_76a39ec6-2d16-43f2-b11a-ebcef3057ba2",
+   "role": "user",
+   "created": 1796162433,
+   "content": [
+    {
+     "type": "text",
+     "text": "<turn-context>\n<current-time>2026-12-01 17:00:00 -05:00</current-time>\n<working-directory>/home/user/.worktrees/demo/goose-live</working-directory>\n</turn-context>"
+    }
+   ],
+   "metadata": {
+    "userVisible": false,
+    "agentVisible": true,
+    "turnContext": true
+   }
+  },
+  {
+   "id": "x",
+   "role": "assistant",
+   "created": 1796162436,
+   "content": [
+    {
+     "type": "toolRequest",
+     "id": "call_6e4a16a56958",
+     "toolCall": {
+      "status": "success",
+      "value": {
+       "name": "shell",
+       "arguments": {
+        "command": "ls GOOSE.txt"
+       }
+      }
+     },
+     "_meta": {
+      "goose.toolCall.providerIndex": 0,
+      "goose_extension": "developer"
+     }
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true,
+    "inference": {
+     "provider": "openai",
+     "requestedModel": "mock"
+    },
+    "usage": {
+     "inputTokens": 1200,
+     "outputTokens": 30,
+     "totalTokens": 1230,
+     "elapsedMs": 3001,
+     "timeToFirstTokenMs": 3001
+    }
+   }
+  },
+  {
+   "id": "msg_43bc807b-8fbe-44b5-a071-2125af495f84",
+   "role": "assistant",
+   "created": 1796162436,
+   "content": [
+    {
+     "type": "actionRequired",
+     "data": {
+      "actionType": "toolConfirmation",
+      "id": "call_6e4a16a56958",
+      "toolName": "shell",
+      "arguments": {
+       "command": "ls GOOSE.txt"
+      },
+      "prompt": null
+     }
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": false
+   }
+  },
+  {
+   "id": "msg_1ef9730a-24b9-45c6-91ec-364e7032df2f",
+   "role": "user",
+   "created": 1796162457,
+   "content": [
+    {
+     "type": "actionRequired",
+     "data": {
+      "actionType": "toolConfirmationResponse",
+      "id": "call_6e4a16a56958",
+      "permission": "allow_once"
+     }
+    }
+   ],
+   "metadata": {
+    "userVisible": false,
+    "agentVisible": false
+   }
+  },
+  {
+   "id": "msg_ce68daef-d453-41c6-934c-eb7d028dbd6a",
+   "role": "user",
+   "created": 1796162457,
+   "content": [],
+   "metadata": {
+    "userVisible": false,
+    "agentVisible": false,
+    "operations": {
+     "tool_approval": {
+      "seen": [
+       "call_6e4a16a56958"
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "msg_0000202c-ad29-4b48-a11e-71d47fb9cf10",
+   "role": "user",
+   "created": 1796162457,
+   "content": [
+    {
+     "type": "toolResponse",
+     "id": "call_6e4a16a56958",
+     "toolResult": {
+      "status": "success",
+      "value": {
+       "resultType": "complete",
+       "content": [
+        {
+         "type": "text",
+         "text": "GOOSE.txt",
+         "annotations": {
+          "priority": 0.0
+         }
+        }
+       ],
+       "structuredContent": {
+        "stdout": "GOOSE.txt",
+        "stderr": "",
+        "exit_code": 0
+       },
+       "isError": false
+      }
+     }
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true
+   }
+  },
+  {
+   "id": "x",
+   "role": "assistant",
+   "created": 1796162460,
+   "content": [
+    {
+     "type": "text",
+     "text": "Done: ran 1 command(s)."
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true,
+    "inference": {
+     "provider": "openai",
+     "requestedModel": "mock"
+    },
+    "usage": {
+     "inputTokens": 1200,
+     "outputTokens": 30,
+     "totalTokens": 1230,
+     "elapsedMs": 3001,
+     "timeToFirstTokenMs": 3001
+    }
+   }
+  },
+  {
+   "id": "msg_03d7b3a0-232c-431e-aafa-297c145f6af8",
+   "role": "user",
+   "created": 1796162484,
+   "content": [
+    {
+     "type": "text",
+     "text": "Comebye: you were parked (your pane was closed) moments ago and resumed just now, in the same worktree and on the same branch. A new process runs your session, so nothing you had running survived: check any background task, loop, wakeup or dev server you started. Run `git status` first. You were parked with 1 uncommitted file(s); they were left as they were."
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true
+   }
+  },
+  {
+   "id": "msg_003f2eaa-559e-4c94-baf9-e587a852d076",
+   "role": "user",
+   "created": 1796162484,
+   "content": [
+    {
+     "type": "text",
+     "text": "<turn-context>\n<current-time>2026-12-01 17:01:00 -05:00</current-time>\n<working-directory>/home/user/.worktrees/demo/goose-live</working-directory>\n</turn-context>"
+    }
+   ],
+   "metadata": {
+    "userVisible": false,
+    "agentVisible": true,
+    "turnContext": true
+   }
+  },
+  {
+   "id": "x",
+   "role": "assistant",
+   "created": 1796162487,
+   "content": [
+    {
+     "type": "text",
+     "text": "PONG"
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true,
+    "inference": {
+     "provider": "openai",
+     "requestedModel": "mock"
+    },
+    "usage": {
+     "inputTokens": 1200,
+     "outputTokens": 30,
+     "totalTokens": 1230,
+     "elapsedMs": 3001,
+     "timeToFirstTokenMs": 3001
+    }
+   }
+  },
+  {
+   "id": "msg_99c56760-6b2c-413a-bacb-bf5a3ced9cc8",
+   "role": "user",
+   "created": 1796162504,
+   "content": [
+    {
+     "type": "text",
+     "text": "Comebye: you were restarted in place just now, in the same pane and on the same session, so that a changed environment (a rotated key, a new setting) takes effect. A new process runs your session, so nothing you had running survived: check any background task, loop, wakeup or dev server you started."
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true
+   }
+  },
+  {
+   "id": "msg_4901c538-2ed7-4de4-aacb-3c3c7d7df630",
+   "role": "user",
+   "created": 1796162504,
+   "content": [
+    {
+     "type": "text",
+     "text": "<turn-context>\n<current-time>2026-12-01 17:01:00 -05:00</current-time>\n<working-directory>/home/user/.worktrees/demo/goose-live</working-directory>\n</turn-context>"
+    }
+   ],
+   "metadata": {
+    "userVisible": false,
+    "agentVisible": true,
+    "turnContext": true
+   }
+  },
+  {
+   "id": "x",
+   "role": "assistant",
+   "created": 1796162507,
+   "content": [
+    {
+     "type": "text",
+     "text": "PONG"
+    }
+   ],
+   "metadata": {
+    "userVisible": true,
+    "agentVisible": true,
+    "inference": {
+     "provider": "openai",
+     "requestedModel": "mock"
+    },
+    "usage": {
+     "inputTokens": 1200,
+     "outputTokens": 30,
+     "totalTokens": 1230,
+     "elapsedMs": 3001,
+     "timeToFirstTokenMs": 3001
+    }
+   }
+  }
+ ],
+ "message_count": 17,
+ "last_message_at": "2026-12-01T22:01:47Z",
+ "provider_name": "openai",
+ "model_config": {
+  "model_name": "mock",
+  "temperature": null,
+  "max_tokens": null,
+  "toolshim": false,
+  "toolshim_model": null
+ },
+ "goose_mode": "approve",
+ "archived_at": null,
+ "project_id": null,
+ "parent_session_id": null,
+ "last_message_snippet": null,
+ "system_prompt_override": null,
+ "system_prompt_extras": {},
+ "container": null
+}

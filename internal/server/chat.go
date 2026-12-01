@@ -184,7 +184,7 @@ func chatArgs(kind string) []string {
 
 // chatReadOnly says how a kind's helper is held to read-only: "plan mode"
 // for a kind with an enforced read-only mode, "" for one with none. A kind
-// with none (pi, opencode) is refused a chat helper: the brief's rules alone
+// with none (pi, opencode, goose) is refused a chat helper: the brief's rules alone
 // are not a boundary.
 func chatReadOnly(kind string) string {
 	if kind == "claude" {
