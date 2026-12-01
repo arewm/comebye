@@ -30,7 +30,7 @@ const freePort = () => new Promise((res) => { const s = net.createServer().liste
 async function serve(name, port, extra = []) {
   const dir = path.join(work, "state-" + name);
   const lf = path.join(out, `testruns-${name}.log`);
-  const p = spawn(bin, ["-sock", sock, "-addr", `127.0.0.1:${port}`, "-insecure-no-auth", "-test-mode", "-push=false", "-state-dir", dir, "-host-name", name, ...extra], {
+  const p = spawn(bin, ["serve", "-sock", sock, "-addr", `127.0.0.1:${port}`, "-insecure-no-auth", "-test-mode", "-push=false", "-state-dir", dir, "-host-name", name, ...extra], {
     env: { ...process.env, COMEBYE_TEST_INSECURE_PEERS: "1" }, stdio: ["ignore", fs.openSync(lf, "w"), fs.openSync(lf, "a")] });
   procs.push(p);
   for (let i = 0; i < 300; i++) {

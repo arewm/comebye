@@ -58,7 +58,7 @@ fs.writeFileSync(path.join(work, "worker.conf"), "# stand-in config\n");
 
 async function serve(name, port, extra = []) {
   const dir = path.join(work, "state-" + name);
-  const p = spawn(bin, ["-sock", sock, "-addr", `127.0.0.1:${port}`, "-insecure-no-auth", "-test-mode", "-push=false", "-state-dir", dir, "-host-name", name, ...extra], {
+  const p = spawn(bin, ["serve", "-sock", sock, "-addr", `127.0.0.1:${port}`, "-insecure-no-auth", "-test-mode", "-push=false", "-state-dir", dir, "-host-name", name, ...extra], {
     env: { ...process.env, COMEBYE_TEST_INSECURE_PEERS: "1" }, stdio: ["ignore", fs.openSync(path.join(out, `wakeuse-${name}.log`), "w"), fs.openSync(path.join(out, `wakeuse-${name}.log`), "a")] });
   procs.push(p);
   byName[name] = p;

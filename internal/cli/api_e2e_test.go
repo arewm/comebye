@@ -118,7 +118,7 @@ func startAPIHub(t *testing.T, entries []any, todos []any) *apiHub {
 	sock := filepath.Join(d, "h.sock")
 	start("herdr", herdr, "-sock", sock, "-dir", filepath.Join(d, "tx"), "-fixtures")
 	waitFor("the fake herdr", func() bool { _, err := os.Stat(sock); return err == nil })
-	start("hub", comebye, "-sock", sock, "-addr", addr, "-insecure-no-auth", "-test-mode", "-push=false", "-state-dir", state, "-host-name", "devbox")
+	start("hub", comebye, "serve", "-sock", sock, "-addr", addr, "-insecure-no-auth", "-test-mode", "-push=false", "-state-dir", state, "-host-name", "devbox")
 	waitFor("the hub", func() bool {
 		r, err := http.Get("http://" + addr + "/api/agents")
 		if err != nil {

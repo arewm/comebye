@@ -196,12 +196,15 @@ func TestFindServers(t *testing.T) {
 		14: {"vim", "comebye"},                                        // not comebye
 		15: {"comebye", "upgrade"},                                    // self-like
 		16: {"/usr/local/bin/comebye", "-ts-socket", "/x"},            // the image's copy
+		17: {"/home/u/.local/bin/comebye", "serve", "-addr", ":1"},    // comebye serve
+		18: {"comebye", "serve", "-version"},                          // asks and exits
+		19: {"comebye", "-v"},                                         // asks and exits
 	})
 	got, err := findServers(root, 15, os.Getuid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]bool{10: true, 11: true, 16: true}
+	want := map[int]bool{10: true, 11: true, 16: true, 17: true}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}

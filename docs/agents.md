@@ -595,6 +595,7 @@ success, 1 when a call failed, 2 for a usage error.
 | `comebye playbook [--harness pi\|claude\|generic]` | The coordinator playbook (`pi`: a Pi agent definition with frontmatter; `claude`: for a CLAUDE.md or first prompt). |
 | `comebye presets claude\|pi\|generic` | How to let that harness run `comebye` without asking each time. |
 | `comebye whoami` | Who the caller is to Comebye: agent id, host, role, hub. |
+| `comebye version` (or `-v`, `-V`) | This binary's version, bare (`v0.5.70`). Bare `comebye` in an agent's pane prints a short home view (the binary, `whoami`, the board's counts, where help is) and starts nothing; an unknown first word exits 2 with the nearest command. The server is `comebye serve`. |
 | `comebye api run FILE\|- [ARGS...]` / `api types [NAME...]` / `api --help` | Run a Python script with a read-only `comebye` module over the hub (see *Scripting the hub* below) / the records and their fields / the guide. |
 
 **Scripting the hub (`comebye api`).** A check that reads many things

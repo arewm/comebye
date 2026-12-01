@@ -4,7 +4,7 @@ Documentation=https://herdr.dev/docs/socket-api/
 After=network.target
 
 [Service]
-ExecStart=%h/.local/bin/comebye -addr 127.0.0.1:8741
+ExecStart=%h/.local/bin/comebye serve -addr 127.0.0.1:8741
 # Web Push is on by default; its VAPID key and subscriptions live in
 # ~/.local/state/comebye (override with -state-dir). The optional ntfy
 # fallback is enabled with -ntfy-topic / COMEBYE_NTFY_TOPIC.

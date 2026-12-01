@@ -52,4 +52,4 @@ RUN apk add --no-cache openssh-client ca-certificates \
 COPY --from=fetch /kubectl /virtctl /usr/local/bin/
 COPY --from=build /out/comebye /out/comebye-worker /usr/local/bin/
 USER 1000
-ENTRYPOINT ["/usr/local/bin/comebye"]
+ENTRYPOINT ["/usr/local/bin/comebye", "serve"]

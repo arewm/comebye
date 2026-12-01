@@ -37,7 +37,7 @@ fs.writeFileSync(path.join(work, "worker.conf"), "# stand-in config\n");
 
 async function serve(name, port, args) {
   const logf = path.join(out, `provfold-${name}.log`);
-  const p = spawn(bin, ["-addr", `127.0.0.1:${port}`, "-insecure-no-auth", "-test-mode", "-push=false", "-state-dir", path.join(work, "state-" + name), "-host-name", name, ...args], {
+  const p = spawn(bin, ["serve", "-addr", `127.0.0.1:${port}`, "-insecure-no-auth", "-test-mode", "-push=false", "-state-dir", path.join(work, "state-" + name), "-host-name", name, ...args], {
     env: { ...process.env, COMEBYE_TEST_INSECURE_PEERS: "1" }, stdio: ["ignore", fs.openSync(logf, "w"), fs.openSync(logf, "a")] });
   procs[name] = p;
   for (let i = 0; i < 300; i++) {

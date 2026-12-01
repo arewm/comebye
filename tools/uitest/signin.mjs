@@ -35,7 +35,7 @@ async function serve(tag, name, port, extra = []) {
   const home = path.join(work, `home-${tag}-${name}`);
   fs.mkdirSync(home, { recursive: true });
   const o = fs.openSync(path.join(out, `signin-${tag}-${name}.log`), "w");
-  const p = spawn(bin, ["-sock", sock, "-addr", `127.0.0.1:${port}`, "-insecure-no-auth", "-test-mode", "-push=false", "-state-dir", path.join(work, `state-${tag}-${name}`), "-host-name", name,
+  const p = spawn(bin, ["serve", "-sock", sock, "-addr", `127.0.0.1:${port}`, "-insecure-no-auth", "-test-mode", "-push=false", "-state-dir", path.join(work, `state-${tag}-${name}`), "-host-name", name,
     "-launch-root", path.join(work, "code"), ...extra], {
     env: { ...process.env, HOME: home, PATH: binDir + ":" + process.env.PATH, COMEBYE_TEST_INSECURE_PEERS: "1", ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "" }, stdio: ["ignore", o, o] });
   procs.push(p);

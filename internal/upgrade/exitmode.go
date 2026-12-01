@@ -205,8 +205,9 @@ func cleanExe(p string) string {
 }
 
 // findServers lists the processes under procRoot that run the comebye
-// server: the command is comebye with no subcommand (no arguments, or only
-// flags), owned by uid, and not self.
+// server: the command is comebye serve, or comebye with no subcommand (no
+// arguments, or only flags: the deprecated spelling), owned by uid, and not
+// self.
 func findServers(procRoot string, self, uid int) ([]serverProc, error) {
 	ents, err := os.ReadDir(procRoot)
 	if err != nil {
@@ -234,11 +235,14 @@ func findServers(procRoot string, self, uid int) ([]serverProc, error) {
 		if filepath.Base(args[0]) != "comebye" {
 			continue
 		}
-		if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+		flags := args[1:]
+		if len(flags) > 0 && flags[0] == "serve" {
+			flags = flags[1:]
+		} else if len(flags) > 0 && !strings.HasPrefix(flags[0], "-") {
 			continue // a CLI subcommand (comebye agents ...)
 		}
-		if slices.ContainsFunc(args[1:], func(a string) bool {
-			return a == "-version" || a == "--version" || a == "-h" || a == "-help" || a == "--help"
+		if slices.ContainsFunc(flags, func(a string) bool {
+			return a == "-version" || a == "--version" || a == "-v" || a == "-V" || a == "-h" || a == "-help" || a == "--help"
 		}) {
 			continue // asks and exits, not a server
 		}

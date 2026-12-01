@@ -25,6 +25,9 @@ spec:
           # CHANGE-ME: an image containing the comebye binary as the entrypoint
           # (build one from a release binary; none is assumed here).
           image: registry.example.com/comebye:CHANGE-ME
+          # Start the server explicitly (comebye serve). A bare comebye still
+          # starts it outside an agent pane, but that spelling is deprecated.
+          args: ["serve"]
           securityContext:
             runAsUser: 1000
             runAsNonRoot: true

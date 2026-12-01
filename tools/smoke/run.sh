@@ -57,7 +57,7 @@ ln -s "$here/stubs/agent" "$tmp/bin/claude"; ln -s "$here/stubs/agent" "$tmp/bin
 "$tmp/fakeherdr" -sock "$tmp/h.sock" -home "$HOME" >"$out/fakeherdr.log" 2>&1 &
 for _ in $(seq 100); do [ -S "$tmp/h.sock" ] && break; sleep 0.1; done
 
-PATH="$tmp/bin:$PATH" "$tmp/comebye" -sock "$tmp/h.sock" -addr "127.0.0.1:$port" -insecure-no-auth -test-mode -push=false \
+PATH="$tmp/bin:$PATH" "$tmp/comebye" serve -sock "$tmp/h.sock" -addr "127.0.0.1:$port" -insecure-no-auth -test-mode -push=false \
   -pages-listen "127.0.0.1:$pport" -pages-url "http://localhost:$pport" -public-url "http://localhost:$port" \
   -recall-index "$tmp/recall.db" -state-dir "$tmp/state" -host-name smoke -launch-root "$tmp/code" -worktree-root "$tmp/worktrees" \
   -auto-todo off -park-mode off -auto-remove=false >"$out/comebye.log" 2>&1 &

@@ -108,6 +108,7 @@ func init() {
 		{"whoami", "[--json]", "who this agent is to Comebye: id, host, hub", cmdWhoami},
 		{"api", "run FILE|- [ARGS...] | types [NAME...] | --help", "read the hub from one Python script instead of many calls: a read-only module (agents, ledger, to-dos, queue, pages, log, gh) with strict records generated from the hub's types; `comebye api --help` is the guide", cmdAPI},
 		{"steward", "pass --config FILE [--post [--dry-run] | --baseline] [--json]", "the steward's rule-based pass (no model): PRs, plans with idle slices, overdue loops, old queued prompts, answered to-dos nobody acted on, down hosts and watched PR comments; --post messages the config's coordinator once per finding (and reminds once), files a to-do where a PR needs the user, and keeps a sent record; the server runs it hourly with -steward FILE", cmdSteward},
+		{"version", "", "print this binary's version (also -v, -V or --version)", nil}, // cmdVersion; no verbs, like help
 		{"help", "[COMMAND]", "this help", nil},
 	}
 	// A command on a spec takes its usage line and summary from it.
@@ -163,6 +164,10 @@ func Run(args []string, e *Env) int {
 	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		if len(args) > 1 {
+			if args[1] == "version" {
+				cmdVersion(e, []string{"--help"})
+				return 0
+			}
 			if s := specs[args[1]]; s != nil {
 				writeCmdHelp(e.Stdout, s, s.flagSet())
 				return 0
@@ -178,10 +183,14 @@ func Run(args []string, e *Env) int {
 		return 0
 	}
 	for _, c := range commands {
-		if c.name != args[0] || c.run == nil {
+		run := c.run
+		if c.name == "version" {
+			run = cmdVersion // verbless like help, so it stays off the spec allow-list
+		}
+		if c.name != args[0] || run == nil {
 			continue
 		}
-		err := c.run(e, args[1:])
+		err := run(e, args[1:])
 		var ue *usageError
 		var es exitStatus
 		switch {
@@ -210,8 +219,7 @@ func Run(args []string, e *Env) int {
 			return 1
 		}
 	}
-	fmt.Fprintf(e.Stderr, "comebye: unknown command %q\n\n", args[0])
-	help(e.Stderr)
+	unknownCommand(e, args[0])
 	return 2
 }
 
@@ -230,8 +238,10 @@ AGENT is a host-qualified id (laharl/w1Q:p1), a pane id on this host
 The CLI talks to the local Comebye (COMEBYE_URL, default `+DefaultURL+`)
 with the agent token in its state directory (COMEBYE_STATE_DIR), as the
 restricted agent role; $HERDR_PANE_ID identifies the calling agent.
-Without a subcommand (or with flags), comebye runs the server: see
-comebye -h.
+"comebye serve" runs the server (see comebye serve -h). Bare comebye, or
+comebye with only server flags, still starts it outside an agent
+environment, but that spelling is deprecated; in an agent's pane
+($HERDR_PANE_ID set) bare comebye prints a short home view instead.
 `)
 }
 

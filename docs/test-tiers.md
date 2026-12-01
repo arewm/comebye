@@ -95,7 +95,7 @@ Locally, parallelism is bounded too (`tools/ci/jobs.sh`): `JOBS` for `flakes.sh 
 
 ## Test mode
 
-`comebye -test-mode` (off by default; `run.sh` and `dev.sh` set it) makes the app poll every 300 ms (the side
+`comebye serve -test-mode` (off by default; `run.sh` and `dev.sh` set it) makes the app poll every 300 ms (the side
 panel every 1 s) instead of every 3 to 20 s, and lifts the to-do list's 20-adds-a-minute limit. It changes nothing
 else. The browser checks wait for conditions, not for the app's own timers.
 

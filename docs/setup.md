@@ -46,8 +46,17 @@ Quick check (herdr must be running; the server exits if it cannot reach the
 socket, and refuses to start without a login allowlist):
 
 ```sh
-comebye -ts-allow-login you@example.com   # serves http://127.0.0.1:8741
+comebye serve -ts-allow-login you@example.com   # serves http://127.0.0.1:8741
 ```
+
+`comebye serve [flags]` runs the server; every other first word is a
+command (`comebye help` lists them, `comebye version` or `-v` prints the
+version), and an unknown word is an error (exit 2) that starts nothing.
+Bare `comebye`, or `comebye` with only server flags, still starts the server
+outside an agent environment, so units written before `serve` keep working,
+but that spelling is **deprecated** for servers: it logs a warning, and in an
+agent's herdr pane (`$HERDR_PANE_ID` set) bare `comebye` prints a short home
+view instead and starts nothing. Use `comebye serve` in units and scripts.
 
 ## Deployment options
 
@@ -105,6 +114,10 @@ systemctl --user daemon-reload
 systemctl --user enable --now comebye
 journalctl --user -u comebye -f
 ```
+
+The unit runs `comebye serve`. A unit written before `serve` (bare
+`comebye -addr …`) keeps working, since its process has no agent
+environment, but change it to `comebye serve -addr …` when you next edit it.
 
 To keep it running while you are logged out, enable lingering:
 `loginctl enable-linger "$USER"`.
@@ -520,7 +533,7 @@ added live) and turns launching off on this host. An
 does not: a normal instance keeps waiting for herdr to appear, as before.
 
 ```sh
-comebye -hub-only -addr 127.0.0.1:8741 -host-name hub \
+comebye serve -hub-only -addr 127.0.0.1:8741 -host-name hub \
   -ts-allow-login you@example.com -state-dir /var/lib/comebye
 ```
 
@@ -688,7 +701,7 @@ Restore into an empty directory, with **no hub running on it**:
 
 ```sh
 mkdir -m 700 /var/lib/comebye && tar -C /var/lib/comebye -xzf comebye-state-XXXX.tgz
-comebye -hub-only -state-dir /var/lib/comebye -host-name hub -ts-allow-login you@example.com
+comebye serve -hub-only -state-dir /var/lib/comebye -host-name hub -ts-allow-login you@example.com
 ```
 
 Check it: `curl localhost:8741/readyz`, then `comebye todo list` and
@@ -903,5 +916,5 @@ to the home screen again.
 | `-ntfy-excerpt` | `COMEBYE_NTFY_EXCERPT` | `0` | Max characters of the agent's last message in ntfy notifications; `0` sends no message text. |
 | `-ntfy-throttle` | | | Deprecated alias for `-notify-throttle`. |
 
-Flags take precedence over environment variables. Run `comebye -h` for
+Flags take precedence over environment variables. Run `comebye serve -h` for
 the authoritative list.

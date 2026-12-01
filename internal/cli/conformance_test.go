@@ -19,8 +19,9 @@ import (
 // and takes them off.
 //
 // Still to come with later slices: enum flags that check their values,
-// "0 …" empty states and "total":0, a byte budget for --json lists, and
-// the front door (a bare or unknown first word never reaches the server).
+// "0 …" empty states and "total":0, and a byte budget for --json lists.
+// The front door (Front: a bare or unknown first word never reaches the
+// server) is held at the end of this file.
 
 // notOnSpec are the commands not yet on a spec. Shrink it; never grow it.
 var notOnSpec = []string{
@@ -285,5 +286,111 @@ func TestLedgerActiveJSON(t *testing.T) {
 	}
 	if strings.Join(ids, ",") != "h1,h2" || len(got.Marks) != 1 || len(got.Roles) != 1 {
 		t.Fatalf("ledger --active --json: %s", out)
+	}
+}
+
+// noServe is a ServeFunc that fails the test: the line must not reach
+// server setup.
+func noServe(t *testing.T) ServeFunc {
+	return func(args []string, bare bool) int {
+		t.Errorf("server setup reached with %v (bare %v)", args, bare)
+		return 99
+	}
+}
+
+// An unknown first word is a usage error and never reaches the server.
+func TestFrontUnknownWord(t *testing.T) {
+	for word, hint := range map[string]string{
+		"zz-unknown": "",
+		"versoin":    "; did you mean version?",
+		"agnets":     "; did you mean agents?",
+		"serv":       "; did you mean serve?",
+	} {
+		e, out, errb := offlineEnv(t)
+		code := Front([]string{word, "--addr", "127.0.0.1:1"}, e, noServe(t))
+		first, _, _ := strings.Cut(errb.String(), "\n")
+		if want := "comebye: unknown command \"" + word + "\"" + hint; code != 2 || out.Len() != 0 || first != want {
+			t.Errorf("comebye %s: exit %d, stdout %q, stderr %q; want 2 and %q", word, code, out, errb, want)
+		}
+	}
+}
+
+// -v, -V and version print the bare version.
+func TestFrontVersion(t *testing.T) {
+	old := Version
+	Version = "v9.8.7"
+	t.Cleanup(func() { Version = old })
+	for _, args := range [][]string{{"-v"}, {"-V"}, {"version"}} {
+		e, out, errb := offlineEnv(t)
+		if code := Front(args, e, noServe(t)); code != 0 || out.String() != "v9.8.7\n" || errb.Len() != 0 {
+			t.Errorf("comebye %v: exit %d, stdout %q, stderr %q; want the bare version", args, code, out, errb)
+		}
+	}
+	e, _, _ := offlineEnv(t)
+	if code := Front([]string{"version", "extra"}, e, noServe(t)); code != 2 {
+		t.Errorf("comebye version extra: exit %d, want 2", code)
+	}
+}
+
+// Bare comebye in an agent environment prints the home view and starts
+// nothing; with server flags it starts nothing either.
+func TestFrontBareInAgentEnv(t *testing.T) {
+	f, e, out, errb := newFake(t) // HERDR_PANE_ID is set
+	f.answers["GET /api/board"] = answer{body: `{"lanes":[{"key":"needs","name":"Needs you","count":2},{"key":"running","name":"Running","count":5}]}`}
+	if code := Front(nil, e, noServe(t)); code != 0 || errb.Len() != 0 {
+		t.Fatalf("bare comebye: exit %d, stderr %q", code, errb)
+	}
+	h := out.String()
+	for _, want := range []string{
+		"comebye " + Version + " (",
+		"whoami: coordinator (laharl/w1:p1), agent role, host laharl; this host is the hub\n",
+		"board:  needs you 2 · running 5\n",
+		"help: comebye help ",
+	} {
+		if !strings.Contains(h, want) {
+			t.Errorf("home view lacks %q:\n%s", want, h)
+		}
+	}
+	if n := strings.Count(h, "\nhelp: "); n != 3 {
+		t.Errorf("home view has %d help lines, want 3:\n%s", n, h)
+	}
+	out.Reset()
+	if code := Front([]string{"-addr", "127.0.0.1:1"}, e, noServe(t)); code != 2 || !strings.Contains(errb.String(), "comebye serve") {
+		t.Errorf("server flags in an agent env: exit %d, stderr %q; want 2 naming comebye serve", code, errb)
+	}
+}
+
+// Outside an agent environment bare comebye (or only flags) still starts
+// the server, marked bare; "serve" starts it with the flags after it.
+func TestFrontServe(t *testing.T) {
+	e, _, _ := offlineEnv(t) // no HERDR_PANE_ID
+	type call struct {
+		args string
+		bare bool
+	}
+	var got []call
+	serve := func(args []string, bare bool) int {
+		got = append(got, call{strings.Join(args, " "), bare})
+		return 0
+	}
+	Front(nil, e, serve)
+	Front([]string{"-addr", "127.0.0.1:1"}, e, serve)
+	Front([]string{"serve", "-addr", "127.0.0.1:1"}, e, serve)
+	want := []call{{"", true}, {"-addr 127.0.0.1:1", true}, {"-addr 127.0.0.1:1", false}}
+	if len(got) != len(want) {
+		t.Fatalf("serve calls %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("serve call %d: %v, want %v", i, got[i], want[i])
+		}
+	}
+	// -h and --version only ask; they reach the flag parser even in an
+	// agent environment.
+	_, ae, _, _ := newFake(t)
+	n := 0
+	Front([]string{"--version"}, ae, func([]string, bool) int { n++; return 0 })
+	if n != 1 {
+		t.Errorf("--version in an agent env did not reach the flag parser")
 	}
 }

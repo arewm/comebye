@@ -56,7 +56,7 @@ fs.writeFileSync(path.join(work, "worker.conf"), "provider=kubevirt\n# stand-in 
 
 async function serve(name, port, extra = []) {
   const dir = path.join(work, "state-" + name);
-  const p = spawn(bin, ["-sock", sock, "-addr", `127.0.0.1:${port}`, "-insecure-no-auth", "-test-mode", "-push=false", "-state-dir", dir, "-host-name", name, ...extra], {
+  const p = spawn(bin, ["serve", "-sock", sock, "-addr", `127.0.0.1:${port}`, "-insecure-no-auth", "-test-mode", "-push=false", "-state-dir", dir, "-host-name", name, ...extra], {
     env: { ...process.env, COMEBYE_TEST_INSECURE_PEERS: "1" }, stdio: ["ignore", fs.openSync(path.join(out, `provkubevirt-${name}.log`), "w"), fs.openSync(path.join(out, `provkubevirt-${name}.log`), "a")] });
   procs.push(p);
   for (let i = 0; i < 300; i++) {

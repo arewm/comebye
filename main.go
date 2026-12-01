@@ -51,13 +51,22 @@ import (
 var releaseScript string
 
 func main() {
-	// "comebye <subcommand> ...": the coordinator CLI, not the server.
-	if len(os.Args) > 1 && cli.IsCommand(os.Args[1]) {
-		os.Exit(cli.Run(os.Args[1:], cli.OSEnv()))
-	}
+	// The front door (cli.Front): a first word that is not a flag is a CLI
+	// word, and only "serve" or bare comebye (flags only) reach the server.
+	cli.Version = buildVersion()
+	os.Exit(cli.Front(os.Args[1:], cli.OSEnv(), func(args []string, bare bool) int {
+		serverMain(args, bare)
+		return 0
+	}))
+}
+
+// serverMain runs the server with its flags (comebye serve [flags]). bare
+// is the deprecated spelling without "serve", kept so units not yet moved
+// keep working.
+func serverMain(args []string, bare bool) {
 	flag.Usage = func() {
 		out := flag.CommandLine.Output()
-		fmt.Fprintf(out, "Usage: comebye [flags]          run the server\n       comebye <command> [args]  run a CLI command (agents use these to coordinate)\n\nCommands:\n%s\nServer flags:\n", cli.Summary())
+		fmt.Fprintf(out, "Usage: comebye serve [flags]     run the server\n       comebye <command> [args]  run a CLI command (agents use these to coordinate)\n       comebye [flags]           deprecated spelling of comebye serve (outside an agent environment)\n\nCommands:\n%s\nServer flags:\n", cli.Summary())
 		flag.PrintDefaults()
 	}
 	var (
@@ -156,7 +165,18 @@ func main() {
 	flag.Var(&allowHosts, "allow-host", "extra Host name the server answers to besides localhost, loopback IPs and *.ts.net (repeatable or comma-separated); other Hosts are refused against DNS rebinding")
 	provisionCfgs := &listFlag{vals: nonEmpty(getenv("COMEBYE_PROVISION_CONFIG"))}
 	flag.Var(provisionCfgs, "provision-config", "on a peer: make it a provisioner, the host the hub asks which cloud credentials are present and for a price list. The worker tool's config file (tools/worker/config.example; AWS profile, region); the tool runs here as a subprocess and its credentials never leave this host. One provisioner can drive several configs (AWS beside KubeVirt): repeat the flag, or list them with commas in COMEBYE_PROVISION_CONFIG; an entry is CONFIG or CONFIG:BINARY (a binary of its own, else -provision-worker). Needs -ledger=false and -hub; empty: off")
-	flag.Parse()
+	flag.CommandLine.Parse(args) // ExitOnError: a bad flag exits 2
+	if flag.NArg() > 0 {
+		name := "comebye serve"
+		if bare {
+			name = "comebye"
+		}
+		fmt.Fprintf(os.Stderr, "%s: unexpected argument %q: the server takes only flags (comebye help lists the commands)\n", name, flag.Arg(0))
+		os.Exit(2)
+	}
+	if bare && !*showVersion {
+		log.Printf("starting the server as bare comebye is deprecated: use comebye serve with the same flags")
+	}
 	switch *parkMode {
 	case server.ParkModeAuto, server.ParkModeSuggest, server.ParkModeOff:
 	default:

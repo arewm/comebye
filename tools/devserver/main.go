@@ -4,7 +4,7 @@
 // socket, so the real comebye binary can run against it:
 //
 //	go run ./tools/devserver -sock /tmp/fake-herdr.sock -dir /tmp/fake-herdr
-//	comebye -sock /tmp/fake-herdr.sock -insecure-no-auth -push=false ...
+//	comebye serve -sock /tmp/fake-herdr.sock -insecure-no-auth -push=false ...
 //
 // It has no imports from the rest of the module, so it builds and runs
 // unchanged next to any older checkout of the app.

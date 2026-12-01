@@ -81,6 +81,9 @@ supervise_comebye() {
   ( [ -n "$px" ] && export ALL_PROXY=$px NO_PROXY=127.0.0.1,localhost
     # Restarted on ANY exit (`comebye upgrade --restart exit` makes it exit 0). `comebye` is resolved at each
     # start from PATH, where ~/.local/bin (the upgraded copy) comes before the image's /usr/local/bin.
+    # Bare comebye, not `comebye serve`: the image pins a comebye older than serve (COMEBYE_VERSION in the
+    # Dockerfile), which would drop every flag after the word; this process has no $HERDR_PANE_ID, so bare
+    # still starts the server. Switch to `comebye serve` once the pinned version has it.
     keep comebye comebye -addr 127.0.0.1:8741 -ts-socket "$S/tailscaled.sock"; wait )
 }
 supervise_comebye &
