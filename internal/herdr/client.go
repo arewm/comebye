@@ -53,6 +53,10 @@ type envelope struct {
 type Client struct {
 	socketPath string
 	nextID     atomic.Int64
+	// OnReportedInput, when set, is called after a prompt was typed into a
+	// reported agent's pane (see reported.go), so its state can be marked
+	// working before the screen shows it.
+	OnReportedInput func(paneID string)
 }
 
 // ErrNoHerdr is what every call of a client with no socket returns: a hub
@@ -398,14 +402,22 @@ func (c *Client) Prompt(ctx context.Context, target, text string, opts PromptOpt
 	}
 	raw, err := c.Call(ctx, "agent.prompt", params)
 	if err != nil {
+		if a, ok := c.reportedTarget(ctx, target, err); ok {
+			return c.promptReported(ctx, a, text, opts)
+		}
 		return AgentInfo{}, err
 	}
+	return parseAgentAnswer(raw, "agent.prompt")
+}
+
+// parseAgentAnswer reads the agent of an agent.* answer.
+func parseAgentAnswer(raw json.RawMessage, method string) (AgentInfo, error) {
 	var res struct {
 		Type  string    `json:"type"`
 		Agent AgentInfo `json:"agent"`
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
-		return AgentInfo{}, fmt.Errorf("parse agent.prompt: %w", err)
+		return AgentInfo{}, fmt.Errorf("parse %s: %w", method, err)
 	}
 	return res.Agent, nil
 }
@@ -796,6 +808,9 @@ func (c *Client) SendKeys(ctx context.Context, target string, keys []string) err
 		Target string   `json:"target"`
 		Keys   []string `json:"keys"`
 	}{Target: target, Keys: keys})
+	if a, ok := c.reportedTarget(ctx, target, err); ok {
+		return c.PaneKeys(ctx, a.PaneID, keys)
+	}
 	return err
 }
 

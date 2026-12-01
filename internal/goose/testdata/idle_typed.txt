@@ -1,0 +1,39 @@
+
+    __( O)>  ● new session · openai mock
+   \____)    20261201_1 · /home/user/src/demo
+
+     L L     goose is ready
+  ⏳ loading extensions in background...
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 0% 0/128k
+> RUN: echo hello-goose-161
+please
+  ✓ extensions ready
+
+Done: ran 1 command(s).
+  ⏱ 3.07s
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 1% 1k/128k
+> RUN: echo hello-goose-161
+
+
+  ────────────────────────────────────────
+  ▸ shell
+    command: echo hello-goose-161
+
+
+  Tool approval request
+    {
+      "tool_name": "shell",
+      "arguments": {
+        "command": "echo hello-goose-161"
+      }
+    }
+
+◇  Goose would like to call the above tool, do you allow?
+│  Allow
+│
+    hello-goose-161
+Done: ran 1 command(s).
+  ⏱ 11.86s
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 1% 1k/128k
+> first line typed
+second line
