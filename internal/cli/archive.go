@@ -498,37 +498,72 @@ func human(n int64) string {
 	return ""
 }
 
+// recallOpts are recall's flags (recallSpec.flags binds them).
+type recallOpts struct {
+	json, local bool
+	index       string
+	f           archive.Filter
+	text        int
+}
+
+func (o *recallOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.json, "json", false, "machine-readable output")
+	fs.StringVar(&o.index, "index", "", "read this index file instead of asking the hub (default: $COMEBYE_RECALL_INDEX when set)")
+	fs.BoolVar(&o.local, "local", false, "read this host's own index (~/.local/state/comebye/recall/index.db) instead of asking the hub")
+	fs.StringVar(&o.f.Since, "since", "", "sessions active on or after this date (2026-10-01)")
+	fs.StringVar(&o.f.Until, "until", "", "sessions started before this date (2026-11-01)")
+	fs.StringVar(&o.f.Host, "host", "", "only this host, by its exact name; a worker's bare name finds every VM that had it")
+	fs.StringVar(&o.f.Kind, "kind", "", "only this agent kind (claude, pi)")
+	fs.StringVar(&o.f.Project, "project", "", "repo, directory, branch or title contains this")
+	fs.StringVar(&o.f.Branch, "branch", "", "exactly this branch (the session's or its handoff's)")
+	fs.StringVar(&o.f.Ledger, "ledger", "", "a handoff id")
+	fs.IntVar(&o.f.Limit, "limit", 0, "most rows (default 30; search 15)")
+	fs.IntVar(&o.text, "text", 0, "show: also print the first N indexed messages")
+}
+
+var recallFilters = []string{"since", "until", "host", "kind", "project", "branch", "ledger", "limit"}
+
+var recallSpec = &cmdSpec{
+	name:    "recall",
+	summary: "answer \"we worked on something like this once, what was the outcome?\": finds the piece of work and shows how it ended (commits on main, PRs, report, deploy), its sessions, and the conversation behind a commit",
+	flags:   func(fs *flag.FlagSet) { new(recallOpts).bind(fs) },
+	common:  []string{"json", "index", "local"},
+	examples: []string{
+		`comebye recall ask "the steward that posted PR comments twice"`,
+		`comebye recall search spot price --since 2026-11-01`,
+		`comebye recall commit 69a1ce6`,
+	},
+	verbs: []verbSpec{
+		{name: "ask", args: "QUESTION", summary: "the pieces of work that match what you remember, with how each ended", flags: recallFilters,
+			examples: []string{`comebye recall ask "gpg unlock with a passkey"`, `comebye recall ask "spot prices" --project comebye --limit 5`}},
+		{name: "threads", summary: "the pieces of work (threads), newest first", flags: recallFilters,
+			examples: []string{`comebye recall threads --since 2026-11-20`}},
+		{name: "todo", summary: "threads that ended without landing: work that may still be owed", flags: recallFilters,
+			examples: []string{`comebye recall todo --project comebye`}},
+		{name: "list", summary: "the sessions, newest first", flags: recallFilters,
+			examples: []string{`comebye recall list --host myhost --kind pi`}},
+		{name: "search", args: "WORDS...", summary: "sessions whose messages contain the words", flags: recallFilters,
+			examples: []string{`comebye recall search conformance test`, `comebye recall search "front door" --branch main --json`}},
+		{name: "show", args: "THREAD|SESSION", summary: "one thread (its outcomes and sessions) or one session (its commits, what it produced and, with --text, its messages)", flags: []string{"text"},
+			examples: []string{`comebye recall show t-8c8978bb`, `comebye recall show 1a2b3c4d --text 20`}},
+		{name: "commit", args: "SHA", summary: "the sessions behind a commit",
+			examples: []string{`comebye recall commit ba3dfc2`}},
+		{name: "produced", args: "REF", summary: "the session that produced an artifact: a commit SHA, pg_ id, owner/repo#N, owner/repo@tag, GitHub URL or sha256: digest", flags: recallFilters,
+			examples: []string{`comebye recall produced pg_0123456789`, `comebye recall produced jhjaggars/comebye#145`}},
+	},
+}
+
 func cmdRecall(e *Env, args []string) error {
-	if len(args) == 0 {
-		return usageErr("recall needs a subcommand: ask, threads, list, search, show, commit, produced, todo")
-	}
-	sub, rest := args[0], args[1:]
-	fs := flag.NewFlagSet("recall "+sub, flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	envIdx := ""
-	if e.Getenv != nil {
-		envIdx = e.Getenv("COMEBYE_RECALL_INDEX")
-	}
-	idx := fs.String("index", envIdx, "index file (COMEBYE_RECALL_INDEX; default ~/.local/state/comebye/recall/index.db)")
-	var f archive.Filter
-	fs.StringVar(&f.Since, "since", "", "sessions active on or after this date (2026-10-01)")
-	fs.StringVar(&f.Until, "until", "", "sessions started before this date (2026-11-01)")
-	fs.StringVar(&f.Host, "host", "", "only this host, by its exact name; a worker's bare name finds every VM that had it")
-	fs.StringVar(&f.Kind, "kind", "", "only this agent kind (claude, pi)")
-	fs.StringVar(&f.Project, "project", "", "repo, directory, branch or title contains this")
-	fs.StringVar(&f.Branch, "branch", "", "exactly this branch (the session's or its handoff's)")
-	fs.StringVar(&f.Ledger, "ledger", "", "a handoff id")
-	fs.IntVar(&f.Limit, "limit", 0, "most rows (default 30; search 15)")
-	text := fs.Int("text", 0, "show: also print the first N indexed messages")
-	switch sub {
-	case "ask", "threads", "todo", "list", "search", "show", "commit", "produced":
-	default:
-		return usageErr("unknown recall subcommand %q", sub)
-	}
-	local := fs.Bool("local", false, "read this host's own index (~/.local/state/comebye/recall/index.db) instead of asking the hub")
-	pos, err := parse(fs, rest)
+	var o recallOpts
+	fs := flag.NewFlagSet("recall", flag.ContinueOnError)
+	o.bind(fs)
+	verb, pos, err := parseVerb(e, recallSpec, fs, args)
 	if err != nil {
 		return err
+	}
+	sub := verb.name
+	if o.index == "" && e.Getenv != nil {
+		o.index = e.Getenv("COMEBYE_RECALL_INDEX")
 	}
 	switch sub {
 	case "ask", "search":
@@ -548,11 +583,11 @@ func cmdRecall(e *Env, args []string) error {
 			return usageErr("usage: comebye recall show THREAD|SESSION [--text N]")
 		}
 	}
-	q := archive.RecallQuery{Op: sub, Args: pos, Filter: f, Text: *text}
+	q := archive.RecallQuery{Op: sub, Args: pos, Filter: o.f, Text: o.text}
 	var a *archive.RecallAnswer
-	if *idx != "" || *local {
+	if o.index != "" || o.local {
 		// A local index, by choice.
-		path := *idx
+		path := o.index
 		if path == "" {
 			path = archive.Config{}.IndexPath()
 		}
@@ -581,7 +616,7 @@ func cmdRecall(e *Env, args []string) error {
 			return err
 		}
 	}
-	return printRecall(e, sub, *asJSON, a)
+	return printRecall(e, sub, o.json, a)
 }
 
 // printRecall prints one recall answer.

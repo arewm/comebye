@@ -1,0 +1,289 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"net/http"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// The conformance test holds every command on a spec (spec.go) to the
+// rules of issue #145: help from the command's own flags with examples,
+// usage errors that exit 2 and name what is valid, and none of it touching
+// the hub. Commands not yet moved are on notOnSpec; each slice moves some
+// and takes them off.
+//
+// Still to come with later slices: enum flags that check their values,
+// "0 …" empty states and "total":0, a byte budget for --json lists, and
+// the front door (a bare or unknown first word never reaches the server).
+
+// notOnSpec are the commands not yet on a spec. Shrink it; never grow it.
+var notOnSpec = []string{
+	"agents", "board", "log", "ledger", "archived", "read", "inspect", "handoff",
+	"model", "models", "plan", "release", "cancel", "loop", "report", "prompt",
+	"land", "queue", "publish", "coordinator", "hook", "skill", "mod", "mark",
+	"show", "deliver", "scratch", "park", "restart", "parked", "resume", "sweep",
+	"unmark", "reask", "usage", "settings", "peer", "stt", "playbook", "presets",
+	"archive", "gpg", "idle", "upgrade", "signin", "whoami", "api", "steward",
+}
+
+// noNetwork fails the test on any HTTP request.
+type noNetwork struct{ t *testing.T }
+
+func (n noNetwork) RoundTrip(r *http.Request) (*http.Response, error) {
+	n.t.Errorf("%s %s: help and usage errors must not reach the hub", r.Method, r.URL)
+	return nil, errors.New("no network in the conformance test")
+}
+
+// offlineEnv is an Env with no hub: COMEBYE_URL is a dead port and every
+// request fails the test.
+func offlineEnv(t *testing.T) (*Env, *bytes.Buffer, *bytes.Buffer) {
+	dir := t.TempDir()
+	env := map[string]string{"COMEBYE_URL": "http://127.0.0.1:1", "COMEBYE_STATE_DIR": dir, "HOME": dir}
+	var out, errb bytes.Buffer
+	return &Env{
+		Stdout: &out, Stderr: &errb, Stdin: strings.NewReader(""),
+		Getenv:   func(k string) string { return env[k] },
+		Hostname: func() (string, error) { return "testhost", nil },
+		HTTP:     &http.Client{Transport: noNetwork{t}},
+	}, &out, &errb
+}
+
+func runOffline(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	e, out, errb := offlineEnv(t)
+	code := Run(args, e)
+	return code, out.String(), errb.String()
+}
+
+func specFlagNames(s *cmdSpec) []string {
+	var n []string
+	s.flagSet().VisitAll(func(f *flag.Flag) { n = append(n, f.Name) })
+	return n
+}
+
+func TestConformanceAllowList(t *testing.T) {
+	waiting := map[string]bool{}
+	for _, n := range notOnSpec {
+		if waiting[n] {
+			t.Errorf("%s is on notOnSpec twice", n)
+		}
+		waiting[n] = true
+		if specs[n] != nil {
+			t.Errorf("%s is on a spec now: take it off notOnSpec", n)
+		}
+	}
+	known := map[string]bool{}
+	for _, c := range commands {
+		known[c.name] = true
+		if c.run == nil {
+			continue // help
+		}
+		if specs[c.name] == nil && !waiting[c.name] {
+			t.Errorf("command %s has no spec: describe it with a cmdSpec (spec.go)", c.name)
+		}
+	}
+	for n := range waiting {
+		if !known[n] {
+			t.Errorf("notOnSpec names %s, which is no command", n)
+		}
+	}
+	for n := range specs {
+		if !known[n] {
+			t.Errorf("spec %s is no command", n)
+		}
+	}
+}
+
+var flagRefRE = regexp.MustCompile(`--([a-z][a-z0-9-]*)`)
+
+func TestConformanceSpecShape(t *testing.T) {
+	for name, s := range specs {
+		if s.name != name {
+			t.Errorf("specs[%q] is named %q", name, s.name)
+		}
+		if n := len(s.examples); n < 2 || n > 3 {
+			t.Errorf("%s: %d examples, want 2 or 3", name, n)
+		}
+		for _, ex := range s.examples {
+			if !strings.HasPrefix(ex, "comebye "+name+" ") {
+				t.Errorf("%s: example %q is not a %s command", name, ex, name)
+			}
+		}
+		defined := map[string]bool{}
+		for _, f := range specFlagNames(s) {
+			defined[f] = true
+		}
+		used := map[string]bool{}
+		for _, f := range s.common {
+			used[f] = true
+		}
+		for _, v := range s.verbs {
+			if v.summary == "" {
+				t.Errorf("%s %s: no summary", name, v.name)
+			}
+			if len(v.examples) == 0 {
+				t.Errorf("%s %s: no example", name, v.name)
+			}
+			for _, ex := range v.examples {
+				ok := false
+				for _, spelling := range append([]string{v.name}, v.aliases...) {
+					ok = ok || strings.Contains(ex, "comebye "+name+" "+spelling)
+				}
+				if !ok {
+					t.Errorf("%s %s: example %q does not run the verb", name, v.name, ex)
+				}
+			}
+			vf := map[string]bool{}
+			for _, f := range s.verbFlags(&v) {
+				vf[f] = true
+				used[f] = true
+				if !defined[f] {
+					t.Errorf("%s %s names flag --%s, which the FlagSet does not define", name, v.name, f)
+				}
+			}
+			for _, m := range flagRefRE.FindAllStringSubmatch(v.args, -1) {
+				if !vf[m[1]] {
+					t.Errorf("%s %s: its args name --%s, which is not one of its flags", name, v.name, m[1])
+				}
+			}
+		}
+		for f := range defined {
+			if !used[f] {
+				t.Errorf("%s: flag --%s belongs to no verb (add it to a verb's flags or to common)", name, f)
+			}
+		}
+	}
+}
+
+// helpFlags are the flags a help text lists, one "  --name" line each.
+var helpFlagRE = regexp.MustCompile(`(?m)^  --([a-z][a-z0-9-]*)`)
+
+func listed(help string) []string {
+	var n []string
+	for _, m := range helpFlagRE.FindAllStringSubmatch(help, -1) {
+		n = append(n, m[1])
+	}
+	sort.Strings(n)
+	return n
+}
+
+func sorted(s []string) []string {
+	s = append([]string{}, s...)
+	sort.Strings(s)
+	return s
+}
+
+func TestConformanceHelp(t *testing.T) {
+	for name, s := range specs {
+		all := sorted(specFlagNames(s))
+		for _, args := range [][]string{{name, "--help"}, {name, "-h"}, {"help", name}} {
+			code, out, errb := runOffline(t, args...)
+			if code != 0 || errb != "" {
+				t.Errorf("%v: exit %d, stderr %q", args, code, errb)
+			}
+			if !strings.Contains(out, "usage: comebye "+name+" ") || !strings.Contains(out, "\nExamples:\n  comebye "+name) {
+				t.Errorf("%v: no usage line or example:\n%s", args, out)
+			}
+			if got := listed(out); strings.Join(got, " ") != strings.Join(all, " ") {
+				t.Errorf("%v lists flags %v, want every flag %v", args, got, all)
+			}
+			for _, v := range s.verbs {
+				if !strings.Contains(out, "\n  "+v.name) {
+					t.Errorf("%v does not list verb %q", args, v.name)
+				}
+			}
+		}
+		for _, v := range s.verbs {
+			args := append(append([]string{name}, strings.Fields(v.name)...), "--help")
+			code, out, errb := runOffline(t, args...)
+			if code != 0 || errb != "" {
+				t.Errorf("%v: exit %d, stderr %q", args, code, errb)
+			}
+			if !strings.HasPrefix(out, "usage: comebye "+name+" "+v.name) || !strings.Contains(out, "\nExamples:\n  comebye "+name) {
+				t.Errorf("%v: not the verb's own usage, or no example:\n%s", args, out)
+			}
+			if got, want := listed(out), sorted(s.verbFlags(&v)); strings.Join(got, " ") != strings.Join(want, " ") {
+				t.Errorf("%v lists flags %v, want the verb's %v", args, got, want)
+			}
+			// Help wins wherever it sits on the line.
+			args = append([]string{name, "--help"}, strings.Fields(v.name)...)
+			if code, out2, _ := runOffline(t, args...); code != 0 || out2 != out {
+				t.Errorf("%v: exit %d, or not the same help as with --help last", args, code)
+			}
+		}
+	}
+}
+
+func TestConformanceUsageErrors(t *testing.T) {
+	for name, s := range specs {
+		want := strings.Join(s.verbNames(), ", ")
+		for _, args := range [][]string{{name}, {name, "zz-unknown-verb"}} {
+			code, out, errb := runOffline(t, args...)
+			if code != 2 || out != "" {
+				t.Errorf("%v: exit %d, stdout %q; want 2 and nothing on stdout", args, code, out)
+			}
+			first, _, _ := strings.Cut(errb, "\n")
+			_, got, _ := strings.Cut(first, "want ")
+			if got = strings.TrimPrefix(got, "a verb: "); got != want {
+				t.Errorf("%v: the error lists %q, want exactly the spec's verbs %q", args, got, want)
+			}
+		}
+		check := func(args []string, valid []string) {
+			code, out, errb := runOffline(t, args...)
+			if code != 2 || out != "" {
+				t.Errorf("%v: exit %d, stdout %q; want 2 and nothing on stdout", args, code, out)
+			}
+			if !strings.Contains(errb, "-zz-unknown") {
+				t.Errorf("%v: the error does not name the flag: %q", args, errb)
+			}
+			if len(valid) > 0 && !strings.Contains(errb, "--"+valid[0]) {
+				t.Errorf("%v: the error names no valid flag: %q", args, errb)
+			}
+		}
+		check([]string{name, "--zz-unknown"}, specFlagNames(s))
+		for _, v := range s.verbs {
+			check(append(append([]string{name}, strings.Fields(v.name)...), "--zz-unknown"), sorted(s.verbFlags(&v)))
+		}
+	}
+	if code, out, _ := runOffline(t, "zz-unknown"); code != 2 || out != "" {
+		t.Errorf("comebye zz-unknown: exit %d, stdout %q; want 2", code, out)
+	}
+}
+
+// A command not yet on a spec still prints its own flags for --help.
+func TestFlagHelpOffSpec(t *testing.T) {
+	code, out, errb := runOffline(t, "ledger", "--help")
+	if code != 0 || errb != "" || !strings.Contains(out, "usage: comebye ledger ") ||
+		!strings.Contains(out, "  --active\n      hide removed and failed handoffs") {
+		t.Fatalf("ledger --help: exit %d, stderr %q:\n%s", code, errb, out)
+	}
+}
+
+// ledger --active filters --json the way it filters the table.
+func TestLedgerActiveJSON(t *testing.T) {
+	_, e, out, _ := newFake(t)
+	if code := run(e, "ledger", "--active", "--json"); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	var got struct {
+		Entries []struct{ ID, Status string }
+		Marks   []any
+		Roles   map[string]any
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, en := range got.Entries {
+		ids = append(ids, en.ID)
+	}
+	if strings.Join(ids, ",") != "h1,h2" || len(got.Marks) != 1 || len(got.Roles) != 1 {
+		t.Fatalf("ledger --active --json: %s", out)
+	}
+}

@@ -75,9 +75,9 @@ func init() {
 		{"prompt", "AGENT TEXT|- [--queue] [--json]", "send an agent a message; --queue holds it until the agent can take it", cmdPrompt},
 		{"land", "AGENT --note \"<the user's OK>\" [--base main] [--branch B] [--deploy] [--queue] [--json]", "after the user OKs it, record the approval and tell a finished worker to land its own work: rebase as plain commits, test, fast-forward push, watch CI, delete its branch, report; the hub then checks it landed", cmdLand},
 		{"queue", "[AGENT] [--all] [--cancel ID] [--json]", "prompts queued with `prompt --queue`: pending ones, or withdraw one", cmdQueue},
-		{"todo", "add QUESTION [--kind decision|action|followup|review|release --version vX.Y.Z --commit REF] [--option LABEL[|DETAIL] ... [--recommend N[,M]]] [--page pg_ID[@vN]] [--context FILE|-] [--link [LABEL=]URL] [--handoff ID] [--waiting AGENT | --no-wait] | set create --from FILE|- | from-last [AGENT] | list [--all | --state S] | show ID | link ID | answer ID TEXT|- | verdict ID good|changes [--note T] [--note-kind fix|idea|looks_off] | undo ID | done ID [--skip-offline] | drop ID [--reason R]  [--json]", "the to-do list: questions and follow-ups the user has to deal with, with context; any agent adds, the user answers in the app, the coordinator relays answers (answer, done and drop are the coordinator's). add prints an `Open: URL` line (and url in --json); link ID prints one item's full URL: give the user that link, not the id", cmdTodo},
+		{"todo", "", "", cmdTodo}, // args and summary: todoSpec
 		{"publish", "FILE|- [--title T] [--kind html|md] [--key K | --update ID] [--if-version N] [--handoff ID] [--json]", "publish an HTML or Markdown page (a report, a chart, a write-up) to the hub and print its link; the user reads it in the app's Pages. --update ID or --key K adds a version to the same link", cmdPublish},
-		{"pages", "list [--mine] [--handoff ID] | show ID [--body [--text] [--version N]] | link ID | note ID FINDING [--context -] | rm ID | thumbs --backfill (--all | ID...) [--dry-run]  [--json] | guide | new [--type doc|mockup|deck|dashboard] [--title T]", "the published pages: list them, show one (with its source, or --body --text as plain text), print its link, or delete one of yours; thumbs --backfill makes the gallery thumbnails of pages that have none (run by the user or a coordinator for any page; another agent only for its own); guide prints how to make a good page (the comebye-pages skill), new prints a starter page built on the Comebye page template", cmdPages},
+		{"pages", "", "", cmdPages}, // args and summary: pagesSpec
 		{"coordinator", "digest [--hook [--note]] [--harness H] | install-hook [--uninstall] | status [--refresh] | reset [AGENT] | main [AGENT] | new NAME [--host H] [--dir DIR] | list", "the coordinator's in-place context reset: `digest` prints what a fresh session needs (the SessionStart hook injects it after the hub's /clear), `install-hook` writes the coordinator-only Claude settings that do so, `status` shows the last reset, `reset` (the user's alone) clears the coordinator's context now, `main` shows or sets (the user's alone) the main coordinator that events nobody owns go to, `new` (the user's alone) starts another coordinator with its own context, notes and digest, `list` shows each one with its host, pane, notes file and open work", cmdCoordinator},
 		{"hook", "stop", "(a Claude Code Stop hook's body; the comebye-hub mod runs it) reads the hook's JSON on stdin and, when the turn ended with questions for the user and no `comebye todo add` ran in it, answers a block that asks the agent to file them; once per turn", cmdHook},
 		{"skill", "install|status [--claude] [--pi] [--force] [--json]", "install the comebye-pages skill (how to make a good page) where claude (~/.claude/skills) and pi (~/.pi/agent/skills) find it, or say whether it is there and current; never replaces a copy you edited unless --force", cmdSkill},
@@ -100,7 +100,7 @@ func init() {
 		{"playbook", "[--harness pi|claude|generic]", "print the coordinator playbook", cmdPlaybook},
 		{"presets", "claude|pi|generic", "print how to let a harness run comebye without prompts", cmdPresets},
 		{"archive", "keygen --out DIR | run | verify | status | index [--ledger FILE|auto|none] [--git=false] [--gh] | restore SESSION --to DIR | delete SESSION [--yes] | summary SESSION TEXT|- | rewrap --to-dir DIR [--to-encryption age|none --to-recipient KEYS]  --encryption age|none [--dir D | --s3 URL --s3-credentials F] [--recipient K --identity F] [--json]", "keep every agent session forever: byte-exact, encrypted, append-only copies of Claude and pi session files, and an index to search them", cmdArchive},
-		{"recall", "ask QUESTION|threads|todo|list|search WORDS|show THREAD|SESSION [--text N]|commit SHA|produced REF  [--since D --until D --project P --branch B --kind K --ledger ID --limit N] [--json]", "answer \"we worked on something like this once, what was the outcome?\": finds the piece of work and shows how it ended (commits on main, PRs, report, deploy), its sessions, and the conversation behind a commit", cmdRecall},
+		{"recall", "", "", cmdRecall}, // args and summary: recallSpec
 		{"gpg", "setup --key FPR [--host NAME] [--yes] | status [--json] | unlock [--force] [--json] | lock | reset [--yes] | complete REQUEST_ID [--answer FILE|-] | watch [--once] [--every D]", "unlock this host's GPG key with a passkey (Face ID): the passphrase is stored only encrypted under a key that exists after the passkey; the host checks the passkey itself against the ones pinned at setup; an unlock lasts a fixed 8 hours; this host only. watch is the host's timer, run as a service: it ends an unlock at its 8 hours and, while an agent is active on a locked host, files the one \"GPG is locked\" item (and takes it back once the key is unlocked); a worker whose signed commit fails runs unlock", cmdGPG},
 		{"idle", "[--minutes N] [--blocked-max-minutes N] [--json] [--dry-run]", "exit 0 when this host has been idle for N minutes (default 120): no herdr agent working or blocked (blocked counts for a day), no hold from work in flight or an upgrade, and no interactive ssh session; exit 1 otherwise. Poll it: a poll that sees activity renews the clock. This host only", cmdIdle},
 		{"upgrade", "[--version vX.Y.Z|latest | --from-source [--ref R] [--repo DIR]] [--dry-run] [--force] [--rollback] [--restart auto|systemd|exit [--pid N]]", "install a new comebye over this one and restart it: a verified release (default) or a source build; smoke-checks and rolls back by itself; restarts the user service, or with --restart exit (the default without systemd) stops the server so its supervisor starts it again; this host only", cmdUpgrade},
@@ -110,6 +110,20 @@ func init() {
 		{"steward", "pass --config FILE [--post [--dry-run] | --baseline] [--json]", "the steward's rule-based pass (no model): PRs, plans with idle slices, overdue loops, old queued prompts, answered to-dos nobody acted on, down hosts and watched PR comments; --post messages the config's coordinator once per finding (and reminds once), files a to-do where a PR needs the user, and keeps a sent record; the server runs it hourly with -steward FILE", cmdSteward},
 		{"help", "[COMMAND]", "this help", nil},
 	}
+	// A command on a spec takes its usage line and summary from it.
+	for i := range commands {
+		if s := specs[commands[i].name]; s != nil {
+			commands[i].args, commands[i].summary = s.usageLine(), s.summary
+		}
+	}
+}
+
+// specs are the commands described by a cmdSpec (spec.go); later slices
+// move every command here.
+var specs = map[string]*cmdSpec{
+	"todo":   todoSpec,
+	"pages":  pagesSpec,
+	"recall": recallSpec,
 }
 
 // IsCommand reports whether name is a subcommand (main uses it to choose
@@ -149,9 +163,13 @@ func Run(args []string, e *Env) int {
 	}
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		if len(args) > 1 {
+			if s := specs[args[1]]; s != nil {
+				writeCmdHelp(e.Stdout, s, s.flagSet())
+				return 0
+			}
 			for _, c := range commands {
 				if c.name == args[1] && c.run != nil {
-					fmt.Fprintf(e.Stdout, "usage: comebye %s %s\n\n%s\n", c.name, c.args, c.summary)
+					flagHelp(e.Stdout, c, nil)
 					return 0
 				}
 			}
@@ -167,17 +185,25 @@ func Run(args []string, e *Env) int {
 		var ue *usageError
 		var es exitStatus
 		switch {
-		case err == nil:
+		case err == nil, errors.Is(err, errHelpShown):
 			return 0
 		case errors.Is(err, errNotIdle):
 			return 1
 		case errors.As(err, &es):
 			return int(es)
 		case errors.Is(err, flag.ErrHelp):
-			fmt.Fprintf(e.Stdout, "usage: comebye %s %s\n\n%s\n", c.name, c.args, c.summary)
+			var he *helpError
+			var fs *flag.FlagSet
+			if errors.As(err, &he) {
+				fs = he.fs
+			}
+			flagHelp(e.Stdout, c, fs)
 			return 0
 		case errors.As(err, &ue):
 			fmt.Fprintf(e.Stderr, "comebye %s: %s\nusage: comebye %s %s\n", c.name, ue.msg, c.name, c.args)
+			if specs[c.name] != nil {
+				fmt.Fprintf(e.Stderr, "`comebye %s --help` (or `comebye %s VERB --help`) shows the flags and examples.\n", c.name, c.name)
+			}
 			return 2
 		default:
 			fmt.Fprintf(e.Stderr, "comebye %s: %s\n", c.name, err)
@@ -217,9 +243,10 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				return nil, err
+				return nil, &helpError{fs}
 			}
-			return nil, usageErr("%v", err)
+			// pos so far: a spec command names the verb in its error.
+			return pos, usageErr("%v", err)
 		}
 		rest := fs.Args()
 		if len(rest) == 0 {
@@ -608,24 +635,38 @@ func cmdLedger(e *Env, args []string) error {
 		if err != nil {
 			return err
 		}
+		if !*archivedOnly && !*active {
+			return rawJSON(e, data)
+		}
+		// The same filters as the table.
+		var all map[string]json.RawMessage
+		var entries []map[string]any
+		if err := json.Unmarshal(data, &all); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(all["entries"], &entries); err != nil {
+			return err
+		}
+		kept := []map[string]any{}
+		for _, en := range entries {
+			if *archivedOnly && en["status"] != "archived" {
+				continue
+			}
+			if *active && (en["status"] == "removed" || en["status"] == "failed") {
+				continue
+			}
+			kept = append(kept, en)
+		}
 		if *archivedOnly {
-			var all map[string]json.RawMessage
-			var entries []map[string]any
-			if err := json.Unmarshal(data, &all); err != nil {
-				return err
-			}
-			if err := json.Unmarshal(all["entries"], &entries); err != nil {
-				return err
-			}
-			kept := []map[string]any{}
-			for _, en := range entries {
-				if en["status"] == "archived" {
-					kept = append(kept, en)
-				}
-			}
 			return jsonOut(e, map[string]any{"entries": kept})
 		}
-		return rawJSON(e, data)
+		// --active keeps the rest of the ledger (marks, roles) as it is.
+		out := map[string]any{}
+		for k, v := range all {
+			out[k] = v
+		}
+		out["entries"] = kept
+		return jsonOut(e, out)
 	}
 	lg, err := c.getLedger()
 	if err != nil {

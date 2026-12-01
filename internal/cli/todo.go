@@ -202,36 +202,115 @@ func printOpen(e *Env, c *client, id string) {
 	fmt.Fprintf(e.Stdout, "Open: %s\n", link)
 }
 
+// todoOpts are todo's flags (todoSpec.flags binds them).
+type todoOpts struct {
+	json, noWait, all, skipOffline                         bool
+	kind, version, commit, ctxFile, waiting, pageRef, note string
+	noteKind, state, reason, from                          string
+	links, handoffs, options, recommends                   listFlag
+}
+
+func (o *todoOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.json, "json", false, "machine-readable output")
+	fs.StringVar(&o.kind, "kind", "", "add: decision (default), action (the user has to do something), followup, review (the user gives a verdict on --page), or release (coordinators: ask the user to approve a release in the app; needs --version and --commit)")
+	fs.StringVar(&o.version, "version", "", "add --kind release: the tag to create, vMAJOR.MINOR.PATCH")
+	fs.StringVar(&o.commit, "commit", "", "add --kind release: the commit to tag (resolved here with git rev-parse, so run it in the checkout)")
+	fs.StringVar(&o.ctxFile, "context", "", "add: the context as markdown: a file, or - for stdin")
+	fs.StringVar(&o.waiting, "waiting", "", "add, set create: the agent waiting on this item (default: you, unless you are a coordinator)")
+	fs.BoolVar(&o.noWait, "no-wait", false, "add, set create: nobody is waiting on this item")
+	fs.Var(&o.options, "option", `add: one choice of the question, as "label" or "label|detail" (repeatable; 2 to 9)`)
+	fs.Var(&o.recommends, "recommend", "add: the option number(s) you recommend, e.g. 2 or 1,3 (needs --option)")
+	fs.Var(&o.links, "link", "add, set create: a PR, artifact or report URL, as URL or LABEL=URL (repeatable)")
+	fs.Var(&o.handoffs, "handoff", "add: a ledger handoff id this is about (repeatable)")
+	fs.StringVar(&o.pageRef, "page", "", "add, set create: the Page this is about, pg_ID or pg_ID@vN (default: the newest version)")
+	fs.StringVar(&o.note, "note", "", "verdict: the user's note")
+	fs.StringVar(&o.noteKind, "note-kind", "", "verdict changes: fix (default), idea or looks_off")
+	fs.BoolVar(&o.all, "all", false, "list: every item, closed ones too")
+	fs.StringVar(&o.state, "state", "", "list: only open, answered, done or dropped items")
+	fs.StringVar(&o.reason, "reason", "", "drop: why")
+	fs.BoolVar(&o.skipOffline, "skip-offline", false, "done, on a release item: close it although offline hosts still run an older version (named on the item; a rollout that skipped them upgrades them when they are back)")
+	fs.StringVar(&o.from, "from", "", "set create: the set as JSON: a file, or - for stdin")
+}
+
+// todoSetSchema is the JSON `todo set create --from` reads: TodoSet and its
+// parts in internal/server/todoset.go, which checks it.
+const todoSetSchema = `Input (--from FILE|-): one JSON object. Options and recommend are 1-based.
+{
+  "question": "the set's one question (required)",
+  "context": "markdown: why, and what the plan is",
+  "decided": ["what is already settled"],                        // up to 10
+  "risks": [{"id": "R1", "text": "...", "decisions": ["D1"]}],    // up to 10
+  "decisions": [                                                 // 1 to 20 (required)
+    {"id": "D1", "title": "Size (required)", "question": "...",
+     "surface": "the part of the system it changes",
+     "one_way": false,       // a one-way door: never accepted in bulk
+     "release_early": false, // tell the coordinator once confirmed, ahead of Submit
+     "after": ["D0"],        // shown after these are answered
+     "options": [{"label": "4 vCPU (required)", "detail": "...", "short": "a few words"}], // 2 to 9
+     "recommend": 1}
+  ],
+  "facts": [{"id": "F1", "text": "...", "test": "how to find out", "affects": ["D1"]}], // up to 10
+  "rules": [{"id": "X1", "level": "block|warn", "when": {"D1": 2, "D2": 1},            // up to 20
+             "say": "why these do not go together", "fix": {"decision": "D2", "option": 2}}],
+  "plan": "a plan id: its handoffs start when the set is submitted"
+}
+Ids: a letter, then letters, digits, _ or - (up to 16), unique in the set. A rule's
+"when" names at least two decisions and fires on option numbers only, never on the
+"Other…" text the user may type. The answer comes back like any answer; the
+structured result is on the item (comebye todo show ID --json: set.result).`
+
+var todoSpec = &cmdSpec{
+	name:    "todo",
+	summary: "the to-do list: questions and follow-ups the user has to deal with, with context; any agent adds, the user answers in the app, the coordinator relays answers (answer, done and drop are the coordinator's). add prints an `Open: URL` line (and url in --json); link ID prints one item's full URL: give the user that link, not the id",
+	flags:   func(fs *flag.FlagSet) { new(todoOpts).bind(fs) },
+	common:  []string{"json"},
+	examples: []string{
+		`comebye todo add "Ship v0.6 today?" --option "yes|tag it now" --option "no|wait for the fix" --recommend 1`,
+		`comebye todo list --state answered`,
+		`comebye todo set create --from set.json`,
+	},
+	verbs: []verbSpec{
+		{name: "add", args: "QUESTION", summary: "put a question, a decision, something only the user can do, or a follow-up on the list; prints an `Open: URL` line",
+			flags: []string{"kind", "version", "commit", "option", "recommend", "context", "link", "handoff", "page", "waiting", "no-wait"},
+			examples: []string{
+				`comebye todo add "Merge #142?" --option "yes|land it" --option "no|needs review" --recommend 1 --context notes.md`,
+				`comebye todo add "Sign claude in on the build host" --kind action --no-wait`,
+				`comebye todo add --kind release --version v0.6.0 --commit HEAD`,
+			}},
+		{name: "set create", args: "--from FILE|-", summary: "file a decision set: one To do card for a planning step with many decisions, answered with one Submit",
+			flags:    []string{"from", "waiting", "no-wait", "link", "page"},
+			examples: []string{`comebye todo set create --from set.json`, `comebye todo set create --from - --no-wait < set.json`},
+			schema:   todoSetSchema},
+		{name: "from-last", args: "[AGENT]", summary: "file one item per question in an agent's last message: yours by default",
+			examples: []string{`comebye todo from-last`, `comebye todo from-last myhost/w3:p1`}},
+		{name: "list", summary: "the open items (or --all, or one --state)", flags: []string{"all", "state"},
+			examples: []string{`comebye todo list`, `comebye todo list --all --json`}},
+		{name: "show", args: "ID", summary: "one item: question, context, links, answer and relay",
+			examples: []string{`comebye todo show t0123456789`}},
+		{name: "link", args: "ID", summary: "print one item's full URL, nothing else",
+			examples: []string{`comebye todo link t0123456789`}},
+		{name: "answer", args: "ID TEXT|-", summary: "(coordinator) record the user's answer, then relay it",
+			examples: []string{`comebye todo answer t0123456789 "ok 2"`, `echo "ok 1" | comebye todo answer t0123456789 -`}},
+		{name: "verdict", args: "ID good|changes", summary: "record the user's verdict on a review item", flags: []string{"note", "note-kind"},
+			examples: []string{`comebye todo verdict t0123456789 changes --note "the chart has no legend" --note-kind fix`}},
+		{name: "undo", args: "ID", summary: "open an answered, done or dropped item again",
+			examples: []string{`comebye todo undo t0123456789`}},
+		{name: "done", args: "ID", summary: "(coordinator) close an item once its answer is relayed", flags: []string{"skip-offline"},
+			examples: []string{`comebye todo done t0123456789`}},
+		{name: "drop", args: "ID", summary: "(coordinator) close an item nobody needs any more", flags: []string{"reason"},
+			examples: []string{`comebye todo drop t0123456789 --reason "superseded by t9876543210"`}},
+	},
+}
+
 func cmdTodo(e *Env, args []string) error {
+	var o todoOpts
 	fs := flag.NewFlagSet("todo", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	kind := fs.String("kind", "", "add: decision (default), action (the user has to do something), followup, review (the user gives a verdict on --page), or release (coordinators: ask the user to approve a release in the app; needs --version and --commit)")
-	version := fs.String("version", "", "add --kind release: the tag to create, vMAJOR.MINOR.PATCH")
-	commit := fs.String("commit", "", "add --kind release: the commit to tag (resolved here with git rev-parse, so run it in the checkout)")
-	ctxFile := fs.String("context", "", "add: the context as markdown: a file, or - for stdin")
-	waiting := fs.String("waiting", "", "add: the agent waiting on this item (default: you, unless you are a coordinator)")
-	noWait := fs.Bool("no-wait", false, "add: nobody is waiting on this item")
-	var links, handoffs, options, recommends listFlag
-	fs.Var(&options, "option", `add: one choice of the question, as "label" or "label|detail" (repeatable; 2 to 9)`)
-	fs.Var(&recommends, "recommend", "add: the option number(s) you recommend, e.g. 2 or 1,3 (needs --option)")
-	fs.Var(&links, "link", "add: a PR, artifact or report URL, as URL or LABEL=URL (repeatable)")
-	fs.Var(&handoffs, "handoff", "add: a ledger handoff id this is about (repeatable)")
-	pageRef := fs.String("page", "", "add, set create: the Page this is about, pg_ID or pg_ID@vN (default: the newest version)")
-	note := fs.String("note", "", "verdict: the user's note")
-	noteKind := fs.String("note-kind", "", "verdict changes: fix (default), idea or looks_off")
-	all := fs.Bool("all", false, "list: every item, closed ones too")
-	state := fs.String("state", "", "list: only open, answered, done or dropped items")
-	reason := fs.String("reason", "", "drop: why")
-	skipOffline := fs.Bool("skip-offline", false, "done, on a release item: close it although offline hosts still run an older version (named on the item; a rollout that skipped them upgrades them when they are back)")
-	from := fs.String("from", "", "set create: the set as JSON: a file, or - for stdin")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	verb, pos, err := parseVerb(e, todoSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) == 0 {
-		return usageErr("want add, set create, from-last, list, show, link, answer, done or drop")
-	}
-	sub, pos := pos[0], pos[1:]
+	sub := verb.name
 	c, err := newClient(e)
 	if err != nil {
 		return err
@@ -244,75 +323,75 @@ func cmdTodo(e *Env, args []string) error {
 	}
 	switch sub {
 	case "add":
-		isRelease := *kind == "release"
+		isRelease := o.kind == "release"
 		if len(pos) != 1 && !(isRelease && len(pos) == 0) {
 			return usageErr(`want todo add "QUESTION" [--kind K] [--context FILE|-] [--link URL] [--waiting AGENT | --no-wait]`)
 		}
-		if *waiting != "" && *noWait {
+		if o.waiting != "" && o.noWait {
 			return usageErr("--waiting and --no-wait exclude each other")
 		}
 		question := ""
 		if len(pos) == 1 {
 			question = pos[0]
 		}
-		body := map[string]any{"question": question, "kind": *kind, "no_wait": *noWait}
+		body := map[string]any{"question": question, "kind": o.kind, "no_wait": o.noWait}
 		switch {
 		case isRelease:
-			if *version == "" || *commit == "" {
+			if o.version == "" || o.commit == "" {
 				return usageErr("a release needs --version vX.Y.Z and --commit REF")
 			}
-			sha, err := resolveCommit(*commit)
+			sha, err := resolveCommit(o.commit)
 			if err != nil {
 				return err
 			}
-			body["release"] = map[string]string{"version": *version, "commit": sha}
+			body["release"] = map[string]string{"version": o.version, "commit": sha}
 			// The user approves it in the app; nothing here tags anything.
-		case *version != "" || *commit != "":
+		case o.version != "" || o.commit != "":
 			return usageErr("--version and --commit go with --kind release")
 		}
-		if *ctxFile != "" {
-			text, err := readInput(e, *ctxFile, 16<<10)
+		if o.ctxFile != "" {
+			text, err := readInput(e, o.ctxFile, 16<<10)
 			if err != nil {
 				return err
 			}
 			body["context"] = text
 		}
-		if len(options) > 0 || len(recommends) > 0 {
-			opts, recs, err := parseAskOptions(options, recommends)
+		if len(o.options) > 0 || len(o.recommends) > 0 {
+			opts, recs, err := parseAskOptions(o.options, o.recommends)
 			if err != nil {
 				return err
 			}
 			body["options"], body["recommend"] = opts, recs
 		}
 		var ls []map[string]string
-		for _, l := range links {
+		for _, l := range o.links {
 			if m := linkLabelRE.FindStringSubmatch(l); m != nil && !strings.Contains(m[1], "://") {
 				ls = append(ls, map[string]string{"label": m[1], "url": m[2]})
 			} else {
 				ls = append(ls, map[string]string{"url": l})
 			}
 		}
-		for _, h := range handoffs {
+		for _, h := range o.handoffs {
 			ls = append(ls, map[string]string{"handoff": h})
 		}
 		if len(ls) > 0 {
 			body["links"] = ls
 		}
-		if *waiting != "" {
-			t, err := c.resolve(*waiting)
+		if o.waiting != "" {
+			t, err := c.resolve(o.waiting)
 			if err != nil {
 				return err
 			}
 			body["waiting"] = t.ID
 		}
-		if err := addPageRef(body, *pageRef); err != nil {
+		if err := addPageRef(body, o.pageRef); err != nil {
 			return err
 		}
 		data, err := c.raw("POST", "/api/todos", nil, body)
 		if err != nil {
 			return err
 		}
-		if *asJSON {
+		if o.json {
 			return todoAddJSON(e, c, data)
 		}
 		var r struct {
@@ -338,23 +417,23 @@ func cmdTodo(e *Env, args []string) error {
 			fmt.Fprintf(e.Stdout, "Warning: %s. The item is filed; reword it with `comebye todo` if you can.\n", r.Warning)
 		}
 		return nil
-	case "set":
+	case "set create":
 		// A decision set: many decisions answered in one go (internal/server/todoset.go).
-		if len(pos) != 1 || pos[0] != "create" || *from == "" {
+		if len(pos) != 0 || o.from == "" {
 			return usageErr("want todo set create --from FILE|- [--waiting AGENT | --no-wait] [--link URL] (the file is JSON: question, context, decided, risks, decisions, facts, rules, plan)")
 		}
-		if *waiting != "" && *noWait {
+		if o.waiting != "" && o.noWait {
 			return usageErr("--waiting and --no-wait exclude each other")
 		}
-		text, err := readInput(e, *from, 64<<10)
+		text, err := readInput(e, o.from, 64<<10)
 		if err != nil {
 			return err
 		}
 		var set map[string]any
 		if err := json.Unmarshal([]byte(text), &set); err != nil {
-			return usageErr("%s is not JSON: %v", *from, err)
+			return usageErr("%s is not JSON: %v", o.from, err)
 		}
-		body := map[string]any{"kind": "decision", "no_wait": *noWait}
+		body := map[string]any{"kind": "decision", "no_wait": o.noWait}
 		for _, k := range []string{"question", "context"} {
 			if v, ok := set[k]; ok {
 				body[k] = v
@@ -366,7 +445,7 @@ func cmdTodo(e *Env, args []string) error {
 		}
 		body["set"] = set
 		var ls []map[string]string
-		for _, l := range links {
+		for _, l := range o.links {
 			if m := linkLabelRE.FindStringSubmatch(l); m != nil && !strings.Contains(m[1], "://") {
 				ls = append(ls, map[string]string{"label": m[1], "url": m[2]})
 			} else {
@@ -376,21 +455,21 @@ func cmdTodo(e *Env, args []string) error {
 		if len(ls) > 0 {
 			body["links"] = ls
 		}
-		if *waiting != "" {
-			t, err := c.resolve(*waiting)
+		if o.waiting != "" {
+			t, err := c.resolve(o.waiting)
 			if err != nil {
 				return err
 			}
 			body["waiting"] = t.ID
 		}
-		if err := addPageRef(body, *pageRef); err != nil {
+		if err := addPageRef(body, o.pageRef); err != nil {
 			return err
 		}
 		data, err := c.raw("POST", "/api/todos", nil, body)
 		if err != nil {
 			return err
 		}
-		if *asJSON {
+		if o.json {
 			return todoAddJSON(e, c, data)
 		}
 		var r struct {
@@ -426,7 +505,7 @@ func cmdTodo(e *Env, args []string) error {
 		if err != nil {
 			return err
 		}
-		if *asJSON {
+		if o.json {
 			return rawJSON(e, data)
 		}
 		var r struct {
@@ -464,16 +543,16 @@ func cmdTodo(e *Env, args []string) error {
 		}
 		q := url.Values{}
 		switch {
-		case *all:
+		case o.all:
 			q.Set("state", "all")
-		case *state != "":
-			q.Set("state", *state)
+		case o.state != "":
+			q.Set("state", o.state)
 		}
 		data, err := c.raw("GET", "/api/todos", q, nil)
 		if err != nil {
 			return err
 		}
-		if *asJSON {
+		if o.json {
 			return rawJSON(e, data)
 		}
 		var r struct {
@@ -518,7 +597,7 @@ func cmdTodo(e *Env, args []string) error {
 			return err
 		}
 		link, full := todoLink(c, id)
-		if *asJSON {
+		if o.json {
 			return jsonOut(e, map[string]any{"id": id, "url": link, "full": full})
 		}
 		fmt.Fprintln(e.Stdout, link)
@@ -535,7 +614,7 @@ func cmdTodo(e *Env, args []string) error {
 		if err != nil {
 			return err
 		}
-		if *asJSON {
+		if o.json {
 			return rawJSON(e, data)
 		}
 		var r struct {
@@ -605,7 +684,7 @@ func cmdTodo(e *Env, args []string) error {
 		if err != nil {
 			return err
 		}
-		if *asJSON {
+		if o.json {
 			return rawJSON(e, data)
 		}
 		fmt.Fprintf(e.Stdout, "Recorded the user's answer to %s. Relay it to the agent waiting on it, then `comebye todo done %s`.\n", pos[0], pos[0])
@@ -614,11 +693,11 @@ func cmdTodo(e *Env, args []string) error {
 		if len(pos) != 2 || (pos[1] != "good" && pos[1] != "changes") {
 			return usageErr(`want todo verdict ID good|changes [--note "..."] [--note-kind fix|idea|looks_off]`)
 		}
-		data, err := c.raw("POST", "/api/todos/"+url.PathEscape(pos[0])+"/verdict", nil, map[string]string{"verdict": pos[1], "note": *note, "kind": *noteKind})
+		data, err := c.raw("POST", "/api/todos/"+url.PathEscape(pos[0])+"/verdict", nil, map[string]string{"verdict": pos[1], "note": o.note, "kind": o.noteKind})
 		if err != nil {
 			return err
 		}
-		if *asJSON {
+		if o.json {
 			return rawJSON(e, data)
 		}
 		fmt.Fprintf(e.Stdout, "Recorded the verdict on %s (%s); the review is closed.\n", pos[0], pos[1])
@@ -632,7 +711,7 @@ func cmdTodo(e *Env, args []string) error {
 		if err != nil {
 			return err
 		}
-		if *asJSON {
+		if o.json {
 			return rawJSON(e, data)
 		}
 		fmt.Fprintf(e.Stdout, "%s is open again.\n", id)
@@ -644,21 +723,21 @@ func cmdTodo(e *Env, args []string) error {
 		}
 		body := map[string]any{}
 		if sub == "drop" {
-			body = map[string]any{"reason": *reason}
-		} else if *skipOffline {
+			body = map[string]any{"reason": o.reason}
+		} else if o.skipOffline {
 			body = map[string]any{"skip_offline": true}
 		}
 		data, err := c.raw("POST", "/api/todos/"+url.PathEscape(id)+"/"+sub, nil, body)
 		if err != nil {
 			return err
 		}
-		if *asJSON {
+		if o.json {
 			return rawJSON(e, data)
 		}
 		fmt.Fprintf(e.Stdout, "%s: %s.\n", id, map[string]string{"done": "done", "drop": "dropped"}[sub])
 		return nil
 	}
-	return usageErr("unknown todo command %q: want add, list, show, answer, verdict, undo, done or drop", sub)
+	return todoSpec.wantVerbs(sub)
 }
 
 var fullSHARE = regexp.MustCompile(`^[0-9a-f]{40}$`)
