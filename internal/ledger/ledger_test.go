@@ -654,7 +654,7 @@ func TestResentSameReportIsNotANewNotice(t *testing.T) {
 	if n := len(s.PendingCallbacks()); n != 0 {
 		t.Fatalf("same report again queued %d notices", n)
 	}
-	now = now.Add(time.Minute)
+	now = now.Add(ReportRefileWindow) // past a same-turn correction
 	s.Report(e.AgentID, "done: all green, plus a follow-up", now)
 	if n := len(s.PendingCallbacks()); n != 1 {
 		t.Fatalf("a changed report queued %d notices, want 1", n)

@@ -138,7 +138,12 @@ pi's thinking level, when the handoff chose them), worktree, brief, who asked, a
   notice queued but never delivered before the worker resumed is not
   counted as sent. A worker that has been told once and then only goes
   idle with a changed last message is not announced again: have it
-  `comebye report` what the coordinator should see;
+  `comebye report` what the coordinator should see. A corrected report
+  filed in the same turn (the worker has not gone idle since its last
+  report, no reply came after it, and it is under 5 minutes old, such as a
+  re-file after the CLI's format warning) replaces the one on file and
+  counts as a report, but sends no second notice: the one already sent (or
+  still waiting) covers it, and `comebye read --report` shows the newest;
 
   **Report age.** `report_at` on the entry is when the report on file was
   written (its `comebye report`, or the finish whose last reply the hub

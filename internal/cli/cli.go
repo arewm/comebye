@@ -3270,7 +3270,7 @@ func cmdReport(e *Env, args []string) error {
 	}
 	_ = json.Unmarshal(data, &r)
 	if probs := reportProblems(text); len(probs) > 0 {
-		fmt.Fprintf(e.Stderr, "warning: the report is not in the handoff's format: %s. It was recorded anyway; send a corrected one with `comebye report -` (it replaces this one) unless you were told to use another format.\n", strings.Join(probs, "; "))
+		fmt.Fprintf(e.Stderr, "warning: the report is not in the handoff's format: %s. It was recorded anyway; unless you were told to use another format, send a corrected one with `comebye report -` now, in this turn: within %d minutes it replaces this one and the requester is not told twice.\n", strings.Join(probs, "; "), int(ledger.ReportRefileWindow/time.Minute))
 		fmt.Fprintf(e.Stdout, "Report recorded for %s (%s).\n", r.Entry.Branch, r.Entry.ID)
 		return nil
 	}

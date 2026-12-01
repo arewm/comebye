@@ -64,6 +64,14 @@ const MaxReport = 20000
 // been given more to do.
 const reportTurnGrace = 2 * time.Minute
 
+// ReportRefileWindow is how long after an explicit report the worker may
+// file a corrected one in the same turn (it has not gone idle, and nothing
+// else happened to the entry) without the requester being told twice: the
+// new text replaces the old and the report count still goes up, but no
+// second "worker finished" notice is queued. A worker whose report drew a
+// format warning re-files within seconds.
+const ReportRefileWindow = 5 * time.Minute
+
 // landReportWait is how long a landing the hub found done before the
 // worker's report is still expected to get one (Observe then treats the
 // worker as any reported one again).
@@ -1521,6 +1529,22 @@ func (s *Store) Report(agentID, text string, now time.Time) (Entry, bool, error)
 		// The same report again: nothing new to tell the requester.
 		return copyEntry(e), true, nil
 	}
+	if refile(e, t) {
+		// A corrected report in the same turn (say after a format
+		// warning): it replaces the one on file, and the notice for that
+		// one (pending or delivered) covers it; the requester reads the
+		// report on file, which is this one now.
+		e.ReportSeq++
+		if e.Callback != nil && e.Callback.Seq == e.ReportSeq-1 {
+			e.Callback.Seq = e.ReportSeq
+		}
+		if e.Noticed && e.NoticeSeq == e.ReportSeq-1 {
+			e.NoticeSeq = e.ReportSeq
+		}
+		e.FinalReport, e.ReportTries = Truncate(text, MaxReport), 0
+		freshReport(e, t)
+		return copyEntry(e), true, s.save()
+	}
 	e.ReportSeq++
 	e.Status, e.FinishedAt = Finished, &t
 	queueNotice(e, t)
@@ -1549,6 +1573,16 @@ func (s *Store) Note(agentID, text, phase string, now time.Time) (Entry, bool, e
 	}
 	e.Progress = &Progress{Text: Truncate(strings.TrimSpace(text), MaxProgress), Phase: phase, At: now.UTC()}
 	return copyEntry(e), true, s.save()
+}
+
+// refile says whether a report at t corrects the explicit report on file
+// in the same turn: the entry is finished on that report, the worker has
+// not gone idle since (AwaitIdle), no reply came after it, and it is less
+// than ReportRefileWindow old.
+func refile(e *Entry, t time.Time) bool {
+	return e.Status == Finished && e.ReportSource == "explicit" && e.AwaitIdle &&
+		e.LandCheck == nil && e.ReportAt != nil && !e.NewerReply() &&
+		t.Sub(*e.ReportAt) < ReportRefileWindow
 }
 
 // queueNotice queues the requester's "your worker finished" notice when

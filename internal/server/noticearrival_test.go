@@ -210,8 +210,10 @@ func TestNoticeSeenRoute(t *testing.T) {
 }
 
 // A worker that files several explicit reports gets a callback per report,
-// and the notice text is the same each time. A report with new content always
-// notifies the coordinator; the same content never does, with no time window.
+// and the notice text is the same each time. A report with new content in a
+// later turn notifies the coordinator; the same content never does, with no
+// time window; a corrected report in the same turn (after a format warning)
+// does not notify again.
 func TestCallbackOncePerReportContent(t *testing.T) {
 	s, fh, _ := coordServer(t)
 	coord := cbAgent("w1:p1", "coordinator", herdr.StatusIdle)
@@ -229,21 +231,32 @@ func TestCallbackOncePerReportContent(t *testing.T) {
 		}
 	}
 	settle(1)
+	at := time.Now()
 	report := func(text string) {
 		t.Helper()
-		if _, ok, err := s.ledger.Report("desk/w9:p1", text, time.Now()); err != nil || !ok {
+		if _, ok, err := s.ledger.Report("desk/w9:p1", text, at); err != nil || !ok {
 			t.Fatalf("report: %v %v", ok, err)
 		}
 	}
-	// Two reports with different content within a minute: two notices.
+	// Two reports with different content, each in its own turn: two notices.
 	report("round two: done")
 	settle(2)
+	at = at.Add(ledger.ReportRefileWindow)
 	report("round three: done, landed")
 	settle(3)
 	// The same content again (the worker re-files it after round two's
 	// text was replaced): already announced, no notice, and it settles.
+	at = at.Add(ledger.ReportRefileWindow)
 	report("round two: done")
 	settle(3)
+	// A corrected report seconds later, in the same turn: it replaces the
+	// one on file, and the notice already sent covers it.
+	at = at.Add(10 * time.Second)
+	report("round two: done (format fixed)")
+	settle(3)
+	if g, _ := s.ledger.Get(e.ID); g.FinalReport != "round two: done (format fixed)" || g.ReportSeq != 4 {
+		t.Fatalf("after the refile: report %q, seq %d", g.FinalReport, g.ReportSeq)
+	}
 	// And it survives a restart: the key is in the ledger.
 	g, _ := s.ledger.Get(e.ID)
 	if len(g.NoticeKeys) != 3 {
