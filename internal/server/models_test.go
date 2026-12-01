@@ -293,6 +293,10 @@ func TestGooseCatalog(t *testing.T) {
 	if c.Default != "gpt-5.5" || len(c.Models) != 1 || c.Models[0].Provider != "openai" || c.Exact {
 		t.Fatalf("goose = %+v", c)
 	}
+	os.WriteFile(filepath.Join(home, ".config", "goose", "config.yaml"), []byte("providers:\n  ollama:\n    model: x\n  openai:\n    enabled: true\n    model: thinking\n    configured: true\nactive_provider: openai\n"), 0o600)
+	if c := discoverGoose(home); c.Default != "thinking" || c.Models[0].Provider != "openai" {
+		t.Fatalf("goose 1.61 shape = %+v", c)
+	}
 	args, merr := modelArgs("goose", "gpt-5.5-mini", "", nil)
 	if merr != nil || strings.Join(args, " ") != "--model gpt-5.5-mini" {
 		t.Fatalf("modelArgs = %q, %v", args, merr)

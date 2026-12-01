@@ -412,6 +412,8 @@ func discoverCodex(home string) *modelCatalog {
 
 // gooseConfigRe reads a top-level GOOSE_MODEL or GOOSE_PROVIDER from goose's
 // config.yaml.
+var gooseActiveRe = regexp.MustCompile(`(?m)^active_provider:\s*['"]?([A-Za-z0-9_-]+)`)
+
 var gooseConfigRe = regexp.MustCompile(`(?m)^(GOOSE_MODEL|GOOSE_PROVIDER):\s*['"]?([^'"#\s]+)`)
 
 // discoverGoose offers goose's configured model: goose has no command that
@@ -433,6 +435,15 @@ func discoverGoose(home string) *modelCatalog {
 			model = string(m[2])
 		} else {
 			provider = string(m[2])
+		}
+	}
+	if model == "" {
+		// goose 1.61 also writes active_provider and providers.<name>.model.
+		if m := gooseActiveRe.FindSubmatch(b); m != nil {
+			provider = string(m[1])
+			if pm := regexp.MustCompile(`(?m)^  ` + regexp.QuoteMeta(provider) + `:\n(?:    .*\n)*?    model:\s*['"]?([^'"#\s]+)`).FindSubmatch(b); pm != nil {
+				model = string(pm[1])
+			}
 		}
 	}
 	if model != "" && modelRe.MatchString(model) {

@@ -5,7 +5,7 @@
 //
 // goose's interactive screen, bottom up:
 //
-//	  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 1% 1k/128k     the context meter
+//	  ━━╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 8% 10k/128k    the context meter (━ fills as it is used)
 //	> Enter to send · Ctrl+J newline     the input box: idle (placeholder)
 //
 // While it works the box's text stays as the echoed prompt and a spinner
@@ -49,7 +49,7 @@ const (
 )
 
 var (
-	meterRe   = regexp.MustCompile(`^\s*╌+\s+(\d{1,3})%\s+(\d+(?:\.\d+)?[kKmM]?)/(\d+(?:\.\d+)?[kKmM]?)\s*$`)
+	meterRe   = regexp.MustCompile(`^\s*[━╌]+\s+(\d{1,3})%\s+(\d+(?:\.\d+)?[kKmM]?)/(\d+(?:\.\d+)?[kKmM]?)\s*$`)
 	spinnerRe = regexp.MustCompile(`\(Ctrl\+C to interrupt\)\s*$`)
 	// workMarks start lines goose prints while it works, below the
 	// echoed prompt: never part of text typed in the box.

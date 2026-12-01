@@ -68,7 +68,12 @@ func TestReadMeter(t *testing.T) {
 	if !ok || m != (Meter{Percent: 1, Used: 1000, Window: 128000}) {
 		t.Errorf("ReadMeter = %+v, %v", m, ok)
 	}
-	if m, ok := ReadMeter("  ╌╌╌╌ 63% 80.6k/128k\n> x\n"); !ok || m.Used != 80600 || m.Percent != 63 {
+	// Seen live with a real model: the bar fills with ━ as the context is used.
+	partly := "Done.\n  ⏱ 44.90s\n  ━━╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ 8% 10k/128k\n> Enter to send · Ctrl+J newline\n"
+	if m, ok := ReadMeter(partly); !ok || m.Percent != 8 || m.Used != 10000 || Classify(partly) != Idle {
+		t.Errorf("partly used: %+v, %v, %q", m, ok, Classify(partly))
+	}
+	if m, ok := ReadMeter("  ━━━━━━━━━━━━╌╌╌╌ 63% 80.6k/128k\n> x\n"); !ok || m.Used != 80600 || m.Percent != 63 {
 		t.Errorf("fractional: %+v, %v", m, ok)
 	}
 }
