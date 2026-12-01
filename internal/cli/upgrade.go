@@ -11,9 +11,19 @@ import (
 // the user service (or, without systemd, makes the server exit so its
 // supervisor restarts it); it works on this host only and does not need the
 // server (it is the thing that restarts it).
-func cmdUpgrade(e *Env, args []string) error {
-	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
-	o := upgrade.Options{}
+// upgradeOpts are upgrade's flags (upgradeSpec.flags binds them).
+type upgradeOpts struct {
+	o           upgrade.Options
+	record, bin string
+}
+
+// bind defines the flags; getenv gives --restart, --launchd-label and
+// --releases their defaults, nil for none.
+func (u *upgradeOpts) bind(fs *flag.FlagSet, getenv func(string) string) {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	o := &u.o
 	fs.StringVar(&o.Version, "version", "latest", "release tag to install (v0.2.0) or latest")
 	fs.BoolVar(&o.FromSource, "from-source", false, "build from a checkout instead of installing a release")
 	fs.StringVar(&o.Ref, "ref", "", "with --from-source: commit, tag or branch (default origin/main)")
@@ -22,18 +32,41 @@ func cmdUpgrade(e *Env, args []string) error {
 	fs.BoolVar(&o.DryRun, "dry-run", false, "download and verify, print the plan, install nothing")
 	fs.BoolVar(&o.Force, "force", false, "allow a downgrade, or reinstall the same version")
 	fs.BoolVar(&o.Rollback, "rollback", false, "restore the previous binary (comebye.prev) and restart")
-	fs.StringVar(&o.Restart, "restart", e.Getenv("COMEBYE_UPGRADE_RESTART"), "how to restart: systemd (the user unit), launchd (the macOS user agent), exit (SIGTERM to the running server; a supervisor such as a sandbox's init loop starts it again) or auto (default: systemd when the unit exists, launchd on a Mac with the agent loaded, else exit)")
-	fs.StringVar(&o.LaunchdLabel, "launchd-label", e.Getenv("COMEBYE_LAUNCHD_LABEL"), "with --restart launchd (macOS): the launchd agent label (COMEBYE_LAUNCHD_LABEL; default: the plist in ~/Library/LaunchAgents that runs the binary, else com.jhjaggars.comebye)")
+	fs.StringVar(&o.Restart, "restart", getenv("COMEBYE_UPGRADE_RESTART"), "how to restart: systemd (the user unit), launchd (the macOS user agent), exit (SIGTERM to the running server; a supervisor such as a sandbox's init loop starts it again) or auto (default: systemd when the unit exists, launchd on a Mac with the agent loaded, else exit)")
+	fs.StringVar(&o.LaunchdLabel, "launchd-label", getenv("COMEBYE_LAUNCHD_LABEL"), "with --restart launchd (macOS): the launchd agent label (COMEBYE_LAUNCHD_LABEL; default: the plist in ~/Library/LaunchAgents that runs the binary, else com.jhjaggars.comebye)")
 	fs.IntVar(&o.PID, "pid", 0, "with --restart exit: the server's pid, when more than one comebye server runs as this user")
-	fs.StringVar(&o.Releases, "releases", e.Getenv("COMEBYE_RELEASES_URL"), "release base URL (COMEBYE_RELEASES_URL; default the GitHub releases)")
-	record := fs.String("record", "", "write the verdict to this record file (the app's upgrade button uses it)")
-	bin := fs.String("bin", "", "the installed binary (default ~/.local/bin/comebye)")
-	pos, err := parse(fs, args)
+	fs.StringVar(&o.Releases, "releases", getenv("COMEBYE_RELEASES_URL"), "release base URL (COMEBYE_RELEASES_URL; default the GitHub releases)")
+	fs.StringVar(&u.record, "record", "", "write the verdict to this record file (the app's upgrade button uses it)")
+	fs.StringVar(&u.bin, "bin", "", "the installed binary (default ~/.local/bin/comebye)")
+}
+
+var upgradeSpec = &cmdSpec{
+	name:    "upgrade",
+	flags:   func(fs *flag.FlagSet) { new(upgradeOpts).bind(fs, nil) },
+	summary: "install a new comebye over this one and restart it: a verified release (default) or a source build; smoke-checks and rolls back by itself; restarts the user service, or with --restart exit (the default without systemd) stops the server so its supervisor starts it again; this host only",
+	enums:   map[string]enum{"restart": oneOf("auto", "systemd", "launchd", "exit")},
+	placeholders: map[string]string{
+		"version": "vX.Y.Z|latest", "ref": "REV", "repo": "DIR", "launchd-label": "LABEL", "pid": "N",
+		"releases": "URL", "record": "FILE", "bin": "PATH",
+	},
+	examples: []string{
+		`comebye upgrade --dry-run`,
+		`comebye upgrade --version v0.6.0`,
+		`comebye upgrade --from-source --ref origin/main --repo ~/code/comebye`,
+	},
+}
+
+func cmdUpgrade(e *Env, args []string) error {
+	var u upgradeOpts
+	fs := flag.NewFlagSet("upgrade", flag.ContinueOnError)
+	u.bind(fs, e.Getenv)
+	pos, err := parseCmd(e, upgradeSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) > 0 {
-		return usageErr("unexpected argument %q", pos[0])
+	o, record, bin := u.o, &u.record, &u.bin
+	if err := noArgs(pos); err != nil {
+		return err
 	}
 	if *bin == "" {
 		home := e.Getenv("HOME")

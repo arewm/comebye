@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jhjaggars/comebye/internal/herdr"
+	"github.com/jhjaggars/comebye/internal/usage"
 )
 
 // apiUsage is the part of GET /api/usage the command prints.
@@ -122,8 +123,8 @@ var usageSpec = &cmdSpec{
 	flags:   func(fs *flag.FlagSet) { new(usageOpts).bind(fs) },
 	summary: "tokens spent by agents: fresh tokens (input + output + cache writes) with cache reads apart, by kind, model, host, project, role, purpose, handoff or session, with top handoffs and sessions and cache efficiency; dollars are list-price estimates. The user's, and a coordinator's",
 	enums: map[string]enum{
-		"by":     oneOf("kind", "model", "host", "project", "role", "purpose", "handoff", "session", "token"),
-		"bucket": oneOf("hour", "day"),
+		"by":     oneOf(append(append([]string{}, usage.Dimensions...), "token")...),
+		"bucket": oneOf(usage.Buckets...),
 		"kind":   oneOf(herdr.AgentKinds...),
 	},
 	placeholders: map[string]string{

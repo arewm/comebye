@@ -55,7 +55,6 @@ const (
 	// at every sweep while it still holds.
 	archiveHoldHours = 48
 	doneArchived     = "archived" // a sweepDone kind: a session archived
-	evArchive        = "archive"
 )
 
 // archiveAges are the archive clocks in force: plain work, and delivered kinds.

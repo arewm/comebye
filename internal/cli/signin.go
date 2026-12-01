@@ -25,18 +25,46 @@ type signinSnap struct {
 // cmdSignin is a thin client of POST/GET/DELETE /api/hosts/{host}/signin.
 // The code is read from stdin, sent once and dropped: it is not printed,
 // logged or put in an error.
+// signinOpts are signin's flags (signinSpec.flags binds them).
+type signinOpts struct {
+	host, login string
+	asJSON      bool
+}
+
+func (o *signinOpts) bind(fs *flag.FlagSet) {
+	fs.StringVar(&o.host, "host", "", "the host to sign in on (default: this host)")
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable result")
+	fs.StringVar(&o.login, "login", "", "the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
+}
+
+var signinSpec = &cmdSpec{
+	name:         "signin",
+	flags:        func(fs *flag.FlagSet) { new(signinOpts).bind(fs) },
+	summary:      "sign claude in on a host without a shell on it: prints the sign-in link, reads the one-time code the page shows from stdin and prints the result (the user's alone; the credential is written on that host by claude itself; --host defaults to this host)",
+	common:       []string{"host", "json", "login"},
+	placeholders: map[string]string{"host": "HOST", "login": "LOGIN"},
+	examples: []string{
+		`comebye signin claude --login you@example.com`,
+		`comebye signin claude --host myhost --login you@example.com`,
+	},
+	verbs: []verbSpec{
+		{name: "claude", summary: "sign claude in",
+			examples: []string{`comebye signin claude --host myhost --login you@example.com`}},
+	},
+}
+
 func cmdSignin(e *Env, args []string) error {
+	var o signinOpts
 	fs := flag.NewFlagSet("signin", flag.ContinueOnError)
-	host := fs.String("host", "", "the host to sign in on (default: this host)")
-	asJSON := fs.Bool("json", false, "machine-readable result")
-	login := fs.String("login", "", "the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	_, pos, err := parseVerb(e, signinSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 || pos[0] != "claude" {
-		return usageErr("want: comebye signin claude [--host H]")
+	if err := noArgs(pos); err != nil {
+		return err
 	}
+	host, asJSON, login := &o.host, &o.asJSON, &o.login
 	c, err := newClient(e)
 	if err != nil {
 		return err

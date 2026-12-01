@@ -20,29 +20,43 @@ type exitStatus int
 
 func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
 
+var apiSpec = &cmdSpec{
+	name:     "api",
+	summary:  "read the hub from one Python script instead of many calls: a read-only module (agents, ledger, to-dos, queue, pages, log, gh) with strict records generated from the hub's types; `comebye api --help` is the guide",
+	bareHelp: true,
+	schema:   apipy.Help,
+	examples: []string{
+		`comebye api run check.py`,
+		`comebye api run - < check.py`,
+		`comebye api types Entry`,
+	},
+	verbs: []verbSpec{
+		{name: "run", args: "FILE|- [ARGS...]", summary: "run a script with the `comebye` module importable; the words after FILE are the script's",
+			examples: []string{`comebye api run check.py --verbose`, `comebye api run - < check.py`}, schema: apipy.Help},
+		{name: "types", args: "[NAME...]", summary: "the records: every field, its type and its meaning",
+			examples: []string{`comebye api types`, `comebye api types Entry TodoItem`}},
+	},
+}
+
 // cmdAPI is `comebye api`: a read-only Python API over the hub for scripts.
 func cmdAPI(e *Env, args []string) error {
-	if len(args) == 0 {
-		fmt.Fprint(e.Stdout, apipy.Help)
-		return nil
+	// Everything after `run FILE` is the script's: only the words up to
+	// FILE are comebye's.
+	head, tail := args, []string(nil)
+	if len(args) >= 2 && args[0] == "run" && (args[1] == "-" || !strings.HasPrefix(args[1], "-")) {
+		head, tail = args[:2], args[2:]
 	}
-	switch args[0] {
-	case "-h", "--help", "help":
-		fmt.Fprint(e.Stdout, apipy.Help)
-		return nil
-	case "types":
-		return apiTypes(e, args[1:])
-	case "run":
-		if len(args) < 2 {
-			return usageErr("run needs a script: FILE, or - for standard input")
-		}
-		if args[1] == "-h" || args[1] == "--help" {
-			fmt.Fprint(e.Stdout, apipy.Help)
-			return nil
-		}
-		return apiRun(e, args[1], args[2:])
+	v, pos, err := parseVerb(e, apiSpec, apiSpec.flagSet(), head)
+	if err != nil {
+		return err
 	}
-	return usageErr("unknown subcommand %q (run, types or --help)", args[0])
+	if v.name == "types" {
+		return apiTypes(e, pos)
+	}
+	if len(pos) != 1 {
+		return usageErr("run needs a script: FILE, or - for standard input")
+	}
+	return apiRun(e, pos[0], tail)
 }
 
 // apiTypes prints the record reference, all of it or the named records.

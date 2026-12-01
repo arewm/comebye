@@ -53,7 +53,6 @@ const (
 	// SourceSweep marked the To do item the sweep loop used to file; the loop
 	// closes one it finds from an earlier version.
 	SourceSweep = "hub-sweep"
-	evSweep     = "sweep" // a sweep marked, removed or deleted something
 
 	defaultSweepEvery = time.Hour
 	minSweepEvery     = 15 * time.Minute

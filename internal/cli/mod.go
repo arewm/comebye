@@ -13,21 +13,57 @@ import (
 var modClaude modkit.Claude = modkit.ExecClaude{}
 
 // cmdMod: mod install|status|uninstall|band. See package modkit.
+// modOpts are mod's flags (modSpec.flags binds them).
+type modOpts struct {
+	dir, with                            string
+	force, ifInstalled, noClaude, asJSON bool
+}
+
+func (o *modOpts) bind(fs *flag.FlagSet) {
+	fs.StringVar(&o.dir, "dir", "", "the mods folder (default $XDG_DATA_HOME/comebye/mods, else ~/.local/share/comebye/mods)")
+	fs.StringVar(&o.with, "with", "", "install: also install these early-access mods (coord-window)")
+	fs.BoolVar(&o.force, "force", false, "install: replace a file you edited (kept as .bak)")
+	fs.BoolVar(&o.ifInstalled, "if-installed", false, "install: refresh the files of mods installed here before, and do nothing where there are none (`comebye upgrade` runs this; it never runs claude)")
+	fs.BoolVar(&o.noClaude, "no-claude", false, "write or read the folder only; do not run claude")
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+}
+
+var modSpec = &cmdSpec{
+	name:         "mod",
+	flags:        func(fs *flag.FlagSet) { new(modOpts).bind(fs) },
+	summary:      "Claude Code mods for agents: a status band above the prompt, instant /todo /handoff /show commands and warn-only guard notices (coord-window is early access, for a coordinator, and only installed with --with). install writes the mods folder from this binary and adds it as the local marketplace comebye-mods (a newer comebye only rewrites the files); status says whether it is current; uninstall removes only what comebye wrote. Other plugins and marketplaces are never touched",
+	common:       []string{"json"},
+	placeholders: map[string]string{"dir": "DIR", "with": "MOD[,…]"},
+	examples: []string{
+		`comebye mod status`,
+		`comebye mod install`,
+		`comebye mod install --with coord-window`,
+	},
+	verbs: []verbSpec{
+		{name: "install", summary: "write the mods folder and add it as the local marketplace", flags: []string{"dir", "with", "force", "if-installed", "no-claude"},
+			examples: []string{`comebye mod install`, `comebye mod install --if-installed`}},
+		{name: "status", summary: "whether the mods here are current", flags: []string{"dir", "no-claude"},
+			examples: []string{`comebye mod status --json`}},
+		{name: "uninstall", summary: "remove only what comebye wrote", flags: []string{"dir", "no-claude"},
+			examples: []string{`comebye mod uninstall`}},
+		{name: "band", summary: "(the band mod) what is pending for this agent, as JSON",
+			examples: []string{`comebye mod band --json`}},
+	},
+}
+
 func cmdMod(e *Env, args []string) error {
+	var mo modOpts
 	fs := flag.NewFlagSet("mod", flag.ContinueOnError)
-	dirF := fs.String("dir", "", "the mods folder (default $XDG_DATA_HOME/comebye/mods, else ~/.local/share/comebye/mods)")
-	with := fs.String("with", "", "install: also install these early-access mods (coord-window)")
-	force := fs.Bool("force", false, "install: replace a file you edited (kept as .bak)")
-	ifInstalled := fs.Bool("if-installed", false, "install: refresh the files of mods installed here before, and do nothing where there are none (`comebye upgrade` runs this; it never runs claude)")
-	noClaude := fs.Bool("no-claude", false, "write or read the folder only; do not run claude")
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	pos, err := parse(fs, args)
+	mo.bind(fs)
+	v, rest, err := parseVerb(e, modSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 {
-		return usageErr("want mod install, status, uninstall or band")
+	if err := noArgs(rest); err != nil {
+		return err
 	}
+	dirF, with, force, ifInstalled, noClaude, asJSON := &mo.dir, &mo.with, &mo.force, &mo.ifInstalled, &mo.noClaude, &mo.asJSON
+	pos := []string{v.name}
 	if pos[0] == "band" {
 		c, err := newClient(e)
 		if err != nil {
@@ -57,9 +93,6 @@ func cmdMod(e *Env, args []string) error {
 		}
 		r, err = modkit.Install(o)
 	case "status":
-		if *force || *with != "" || *ifInstalled {
-			return usageErr("--force and --with are for install")
-		}
 		r, err = modkit.Status(o)
 	case "uninstall":
 		r, err = modkit.Uninstall(o)

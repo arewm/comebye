@@ -60,7 +60,7 @@ var coordinatorSpec = &cmdSpec{
 	summary: "the coordinator's in-place context reset: `digest` prints what a fresh session needs (the SessionStart hook injects it after the hub's /clear), `install-hook` writes the coordinator-only Claude settings that do so, `status` shows the last reset, `reset` (the user's alone) clears the coordinator's context now, `main` shows or sets (the user's alone) the main coordinator that events nobody owns go to, `new` (the user's alone) starts another coordinator with its own context, notes and digest, `list` shows each one with its host, pane, notes file and open work",
 	flags:   func(fs *flag.FlagSet) { new(coordOpts).bind(fs) },
 	enums: map[string]enum{
-		"harness": oneOf("pi", "claude", "generic"),
+		"harness": oneOf(playbook.Harnesses...),
 		"kind":    oneOf(herdr.AgentKinds...),
 	},
 	placeholders: map[string]string{"bin": "PATH", "login": "LOGIN", "host": "HOST", "dir": "DIR", "max-bytes": "N"},

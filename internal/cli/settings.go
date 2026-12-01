@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/jhjaggars/comebye/internal/herdr"
 )
 
 // ---- settings ----
@@ -194,32 +196,80 @@ func (l *kvList) Set(v string) error {
 	return nil
 }
 
+// settingsOpts are settings's flags (settingsSpec.flags binds them).
+type settingsOpts struct {
+	asJSON                             bool
+	host, login, defKind, allow, field string
+	models, thinkings                  kvList
+	maxWorkers                         int
+	plFetch, plHosts, plVia            string
+}
+
+func (o *settingsOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.host, "host", "", "the host (default: this one)")
+	fs.StringVar(&o.login, "login", "", "set, clear: the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
+	fs.StringVar(&o.defKind, "default-kind", "", "set: the agent kind a start uses when the request names none")
+	fs.StringVar(&o.allow, "allow", "", "set: the only kinds this host starts (comma-separated; 'any' lifts the limit)")
+	fs.Var(&o.models, "model", "set: KIND=MODEL, the model that kind starts with (KIND= clears it; repeatable)")
+	fs.Var(&o.thinkings, "thinking", "set: KIND=LEVEL, pi's thinking level (KIND= clears it; repeatable)")
+	fs.IntVar(&o.maxWorkers, "max-workers", -1, "set: the most workers running at once per repository on the host; more wait (0 = no cap)")
+	fs.StringVar(&o.plFetch, "pushless-fetch", "", "set: the hub fetches a push-less host's branch through its provisioner and pushes it (hub only)")
+	fs.StringVar(&o.plHosts, "pushless-hosts", "", "set: the push-less hosts (comma-separated; 'none' empties the list)")
+	fs.StringVar(&o.plVia, "pushless-via", "", "set: the provisioner node to ask ('none': the one that reports the host)")
+	fs.StringVar(&o.field, "field", "", "clear: only this one (default: everything but pushless)")
+}
+
+var settingsSpec = &cmdSpec{
+	name:        "settings",
+	flags:       func(fs *flag.FlagSet) { new(settingsOpts).bind(fs) },
+	summary:     "a host's agent settings: the kind, model and thinking level a start uses when none is asked for, and the kinds it may start. Anyone reads them; setting is the user's alone",
+	common:      []string{"json", "host", "login"},
+	defaultVerb: "show",
+	enums: map[string]enum{
+		"default-kind":   oneOf(herdr.AgentKinds...),
+		"allow":          listOf(append(append([]string{}, herdr.AgentKinds...), "any")...),
+		"pushless-fetch": oneOf("on", "off"),
+		"field":          oneOf("default-kind", "allowed", "models", "max-workers", "pushless"),
+	},
+	placeholders: map[string]string{
+		"host": "HOST", "login": "LOGIN", "default-kind": "KIND", "allow": "KIND[,…]|any", "model": "KIND=MODEL", "thinking": "pi=LEVEL", "max-workers": "N",
+		"pushless-hosts": "HOST[,…]|none", "pushless-via": "NODE|none",
+	},
+	examples: []string{
+		`comebye settings`,
+		`comebye settings set --default-kind pi --model pi=homelab/large --login you@example.com`,
+		`comebye settings clear --field models --host myhost --login you@example.com`,
+	},
+	verbs: []verbSpec{
+		{name: "show", summary: "the host's settings and where each comes from",
+			examples: []string{`comebye settings show --host myhost`, `comebye settings show --json`}},
+		{name: "set", summary: "change some of them (the user's alone)",
+			flags: []string{"default-kind", "allow", "model", "thinking", "max-workers", "pushless-fetch", "pushless-hosts", "pushless-via"},
+			examples: []string{
+				`comebye settings set --allow claude,pi --max-workers 3 --login you@example.com`,
+				`comebye settings set --thinking pi=high --login you@example.com`,
+			}},
+		{name: "clear", summary: "go back to the defaults (the user's alone)", flags: []string{"field"},
+			examples: []string{`comebye settings clear --login you@example.com`, `comebye settings clear --field pushless --login you@example.com`}},
+	},
+}
+
 func cmdSettings(e *Env, args []string) error {
+	var o settingsOpts
 	fs := flag.NewFlagSet("settings", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	host := fs.String("host", "", "the host (default: this one)")
-	login := fs.String("login", "", "set, clear: the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
-	defKind := fs.String("default-kind", "", "set: the agent kind a start uses when the request names none")
-	allow := fs.String("allow", "", "set: the only kinds this host starts (comma-separated; 'any' lifts the limit)")
-	var models, thinkings kvList
-	fs.Var(&models, "model", "set: KIND=MODEL, the model that kind starts with (KIND= clears it; repeatable)")
-	fs.Var(&thinkings, "thinking", "set: KIND=LEVEL, pi's thinking level (KIND= clears it; repeatable)")
-	maxWorkers := fs.Int("max-workers", -1, "set: the most workers running at once per repository on the host; more wait (0 = no cap)")
-	plFetch := fs.String("pushless-fetch", "", "set: on or off: the hub fetches a push-less host's branch through its provisioner and pushes it (hub only)")
-	plHosts := fs.String("pushless-hosts", "", "set: the push-less hosts (comma-separated; 'none' empties the list)")
-	plVia := fs.String("pushless-via", "", "set: the provisioner node to ask ('none': the one that reports the host)")
-	field := fs.String("field", "", "clear: only this one of default-kind, allowed, models, max-workers, pushless (default: everything but pushless)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	v, pos, err := parseVerb(e, settingsSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	verb := "show"
-	if len(pos) > 0 {
-		verb, pos = pos[0], pos[1:]
+	if err := noArgs(pos); err != nil {
+		return err
 	}
-	if len(pos) > 0 || (verb != "show" && verb != "set" && verb != "clear") {
-		return usageErr("want settings, settings set ... or settings clear")
-	}
+	verb := v.name
+	asJSON, host, login, defKind, allow, field := &o.asJSON, &o.host, &o.login, &o.defKind, &o.allow, &o.field
+	models, thinkings, maxWorkers := o.models, o.thinkings, &o.maxWorkers
+	plFetch, plHosts, plVia := &o.plFetch, &o.plHosts, &o.plVia
 	plSet := *plFetch != "" || *plHosts != "" || *plVia != ""
 	switch {
 	case verb == "set" && *defKind == "" && *allow == "" && len(models) == 0 && len(thinkings) == 0 && *maxWorkers < 0 && !plSet:

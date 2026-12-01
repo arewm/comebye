@@ -52,25 +52,57 @@ type archivedListResp struct {
 	WorktreeBytes int64 `json:"worktree_bytes"`
 }
 
+// archivedOpts are archived's flags (archivedSpec.flags binds them).
+type archivedOpts struct {
+	asJSON, resume bool
+	reason         string
+}
+
+func (o *archivedOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.reason, "reason", "", "add: why it can be put away (required for an agent)")
+	fs.BoolVar(&o.resume, "resume", false, "restore: also resume its parked pane")
+}
+
+var archivedSpec = &cmdSpec{
+	name:         "archived",
+	summary:      "finished work put away: list the archived sessions (project, branch, why, commits not in main, what is left, disk, build output freed), archive one at once, or bring one back to the state it was archived from (--resume also resumes its pane). The hub archives finished work by itself after 7 days without progress (3 for research, plan, review, spike, poc, eval and test work); it keeps the worktree source, branches and transcript and clears only regenerable build output. Archiving and restoring are the user's or a coordinator's",
+	flags:        func(fs *flag.FlagSet) { new(archivedOpts).bind(fs) },
+	common:       []string{"json"},
+	defaultVerb:  "list",
+	placeholders: map[string]string{"reason": "TEXT"},
+	examples: []string{
+		`comebye archived`,
+		`comebye archived add feat-old-thing --reason "superseded by #140"`,
+		`comebye archived restore feat-old-thing --resume`,
+	},
+	verbs: []verbSpec{
+		{name: "list", summary: "the archived sessions, with what each keeps and frees",
+			examples: []string{`comebye archived list`, `comebye archived list --json`}},
+		{name: "add", args: "NAME --reason TEXT", summary: "archive a session now (a worker's name, its agent id or its handoff id)", flags: []string{"reason"},
+			examples: []string{`comebye archived add feat-old-thing --reason "superseded by #140"`}},
+		{name: "restore", args: "NAME", summary: "bring an archived session back to the state it was archived from", flags: []string{"resume"},
+			examples: []string{`comebye archived restore feat-old-thing`, `comebye archived restore feat-old-thing --resume`}},
+	},
+}
+
 func cmdArchived(e *Env, args []string) error {
-	if len(args) > 0 {
-		switch args[0] {
-		case "add":
-			return cmdArchivedAdd(e, args[1:])
-		case "restore":
-			return cmdArchivedRestore(e, args[1:])
-		case "list":
-			args = args[1:]
-		}
-	}
+	var o archivedOpts
 	fs := flag.NewFlagSet("archived", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	v, pos, err := parseVerb(e, archivedSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) > 0 {
-		return usageErr("unexpected argument %q (want add, restore or list)", pos[0])
+	switch v.name {
+	case "add":
+		return cmdArchivedAdd(e, &o, pos)
+	case "restore":
+		return cmdArchivedRestore(e, &o, pos)
+	}
+	asJSON := &o.asJSON
+	if err := noArgs(pos); err != nil {
+		return err
 	}
 	c, err := newClient(e)
 	if err != nil {
@@ -148,14 +180,8 @@ func clipText(s string, n int) string {
 	return s
 }
 
-func cmdArchivedAdd(e *Env, args []string) error {
-	fs := flag.NewFlagSet("archived add", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	reason := fs.String("reason", "", "why it can be put away (required for an agent)")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func cmdArchivedAdd(e *Env, o *archivedOpts, pos []string) error {
+	asJSON, reason := &o.asJSON, &o.reason
 	if len(pos) != 1 {
 		return usageErr("want one NAME (a worker's name, its agent id or its handoff id)")
 	}
@@ -196,14 +222,8 @@ func cmdArchivedAdd(e *Env, args []string) error {
 	return nil
 }
 
-func cmdArchivedRestore(e *Env, args []string) error {
-	fs := flag.NewFlagSet("archived restore", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	resume := fs.Bool("resume", false, "also resume its parked pane")
-	pos, err := parse(fs, args)
-	if err != nil {
-		return err
-	}
+func cmdArchivedRestore(e *Env, o *archivedOpts, pos []string) error {
+	asJSON, resume := &o.asJSON, &o.resume
 	if len(pos) != 1 {
 		return usageErr("want one NAME (a worker's name, its agent id or its handoff id)")
 	}

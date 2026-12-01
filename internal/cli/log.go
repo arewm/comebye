@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/jhjaggars/comebye/internal/vocab"
 )
 
 // logEvent is one event of GET /api/log: something the hub handled itself.
@@ -67,7 +69,7 @@ var logSpec = &cmdSpec{
 	summary: "what the hub handled itself instead of messaging you: work that landed, agents parked or removed automatically, handoffs cleaned up, dialogs that cleared, prompts held for typing; newest first",
 	// The kinds the hub logs (internal/server: events.go and the evX
 	// constants beside each feature).
-	enums:        map[string]enum{"kind": listOf("landed", "park", "autoremove", "cleanup", "sweep", "blocked", "unblocked", "held", "relay", "relay-failed", "archive", "push-fetch")},
+	enums:        map[string]enum{"kind": listOf(vocab.EventKinds...)},
 	placeholders: map[string]string{"since": "DURATION", "limit": "N"},
 	examples: []string{
 		`comebye log --since 2d`,

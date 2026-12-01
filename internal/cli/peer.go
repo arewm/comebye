@@ -43,21 +43,52 @@ type apiPeer struct {
 	VersionMismatch bool `json:"version_mismatch"`
 }
 
+// peerOpts are peer's flags (peerSpec.flags binds them).
+type peerOpts struct {
+	asJSON     bool
+	login, tag string
+}
+
+func (o *peerOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.login, "login", "", "the Tailscale login to act as (one of the hub's -ts-allow-login; default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
+	fs.StringVar(&o.tag, "tag", "", "add: the tailnet tag the peer is expected to carry (tag:worker); recorded only")
+}
+
+var peerSpec = &cmdSpec{
+	name:         "peer",
+	flags:        func(fs *flag.FlagSet) { new(peerOpts).bind(fs) },
+	summary:      "(hub, the user's alone) the hub's peers: list them with their status and version, add one live, or remove a dynamic one; peers set with -peers are listed but only changed by editing the hub's environment",
+	common:       []string{"json", "login"},
+	placeholders: map[string]string{"login": "LOGIN", "tag": "TAG"},
+	examples: []string{
+		`comebye peer list --login you@example.com`,
+		`comebye peer add myhost https://myhost.example.ts.net --login you@example.com`,
+		`comebye peer remove myhost --login you@example.com`,
+	},
+	verbs: []verbSpec{
+		{name: "list", summary: "every peer with its status, agents and version",
+			examples: []string{`comebye peer list --login you@example.com`}},
+		{name: "show", args: "NAME", summary: "one peer",
+			examples: []string{`comebye peer show myhost --login you@example.com`}},
+		{name: "add", args: "NAME URL[|URL...]", summary: "add a peer live (a dynamic one)", flags: []string{"tag"},
+			examples: []string{`comebye peer add myhost https://myhost.example.ts.net --tag tag:worker --login you@example.com`}},
+		{name: "remove", args: "NAME", summary: "remove a dynamic peer",
+			examples: []string{`comebye peer remove myhost --login you@example.com`}},
+	},
+}
+
 func cmdPeer(e *Env, args []string) error {
+	var o peerOpts
 	fs := flag.NewFlagSet("peer", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	login := fs.String("login", "", "the Tailscale login to act as (one of the hub's -ts-allow-login; default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
-	tag := fs.String("tag", "", "add: the tailnet tag the peer is expected to carry (tag:worker); recorded only")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	v, rest, err := parseVerb(e, peerSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) == 0 {
-		return usageErr("want list, show NAME, add NAME URL[|URL...] or remove NAME")
-	}
-	if *tag != "" && pos[0] != "add" {
-		return usageErr("--tag goes with peer add")
-	}
+	asJSON, login := &o.asJSON, &o.login
+	tag := &o.tag
+	pos := append([]string{v.name}, rest...)
 	c, err := newClient(e)
 	if err != nil {
 		return err

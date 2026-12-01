@@ -56,9 +56,6 @@ const (
 	relayQueued    = "queued"    // on the prompt queue, waiting for delivery
 	relayGaveUp    = "gaveup"    // the hub gave up: the coordinator relays it
 	relayDelivered = "delivered" // it reached the agent; the item closed
-
-	evRelay       = "relay"        // an answer relayed to the waiting agent
-	evRelayFailed = "relay-failed" // the hub could not; the coordinator was told
 )
 
 // TodoRelay is where the hub's relay of one answer stands. Subject names

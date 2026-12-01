@@ -174,7 +174,7 @@ func (s *Server) sweepCleanOne(ctx context.Context, it *removal, now time.Time) 
 	}
 	detail += followupsText(rec.Followups)
 	s.auditBy(ledger.AuditEvent{By: AutoCreator, Action: "worker.sweep_remove", Host: it.Host, OK: true, Detail: detail})
-	s.queueLine("autoremove", it.EntryID, "autorm/"+it.EntryID, "removed "+safeText(label)+" automatically (the sweep): "+sweepCleanReason+"."+followupsNote(rec.Followups))
+	s.queueLine(evAutoremove, it.EntryID, "autorm/"+it.EntryID, "removed "+safeText(label)+" automatically (the sweep): "+sweepCleanReason+"."+followupsNote(rec.Followups))
 	return &sweepDone{At: now.UTC(), Kind: doneSession, Name: label, Repo: it.Repo, Host: it.Host, Branch: it.Branch, Tip: tip, Note: rec.Kept}
 }
 

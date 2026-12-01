@@ -285,7 +285,7 @@ func (s *Server) autoRemoveGoneOne(ctx context.Context, it *removal) bool {
 	const why = "its host is no longer in the fleet: only the record was cleared"
 	s.auditBy(ledger.AuditEvent{By: AutoCreator, Action: "worker.auto_remove", Host: it.Host, OK: true,
 		Detail: fmt.Sprintf("%s (%s, host %s): %s", label, it.EntryID, it.Host, why)})
-	s.queueLine("autoremove", it.EntryID, "autorm/"+it.EntryID, "cleared the record of "+safeText(label)+" automatically: its host is no longer in the fleet.")
+	s.queueLine(evAutoremove, it.EntryID, "autorm/"+it.EntryID, "cleared the record of "+safeText(label)+" automatically: its host is no longer in the fleet.")
 	return true
 }
 
@@ -341,7 +341,7 @@ func (s *Server) autoRemoveOne(ctx context.Context, it *removal) bool {
 	if !rec.WorktreeRemoved && rec.Kept != "" {
 		line = fmt.Sprintf("closed %s automatically (%s) but kept its worktree: %s", safeText(label), autoRemoveReason, safeText(rec.Kept))
 	}
-	s.queueLine("autoremove", it.EntryID, "autorm/"+it.EntryID, line+"."+followupsNote(rec.Followups))
+	s.queueLine(evAutoremove, it.EntryID, "autorm/"+it.EntryID, line+"."+followupsNote(rec.Followups))
 	return true
 }
 

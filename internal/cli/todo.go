@@ -11,6 +11,8 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/jhjaggars/comebye/internal/vocab"
 )
 
 // ---- todo ----
@@ -265,9 +267,9 @@ var todoSpec = &cmdSpec{
 	flags:   func(fs *flag.FlagSet) { new(todoOpts).bind(fs) },
 	common:  []string{"json"},
 	enums: map[string]enum{
-		"kind":      oneOf("decision", "action", "followup", "review", "release"),
-		"state":     oneOf("open", "answered", "done", "dropped"),
-		"note-kind": oneOf("fix", "idea", "looks_off"),
+		"kind":      oneOf(vocab.TodoAddKinds...),
+		"state":     oneOf(vocab.TodoStates...),
+		"note-kind": oneOf(vocab.ReviewNoteKinds...),
 	},
 	placeholders: map[string]string{"context": "FILE|-", "from": "FILE|-", "page": "pg_ID[@vN]", "version": "vX.Y.Z", "commit": "REV", "option": `"LABEL[|DETAIL]"`, "recommend": "N[,N]", "link": "[LABEL=]URL", "handoff": "ID", "waiting": "AGENT"},
 	examples: []string{

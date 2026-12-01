@@ -11,8 +11,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/jhjaggars/comebye/internal/buildout"
-	"github.com/jhjaggars/comebye/internal/herdr"
 	"io"
 	"net/http"
 	"net/url"
@@ -24,6 +22,11 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/jhjaggars/comebye/internal/buildout"
+	"github.com/jhjaggars/comebye/internal/herdr"
+	"github.com/jhjaggars/comebye/internal/park"
+	"github.com/jhjaggars/comebye/internal/vocab"
 
 	"github.com/jhjaggars/comebye/internal/ledger"
 	"github.com/jhjaggars/comebye/internal/playbook"
@@ -58,57 +61,57 @@ var commands []command
 
 func init() {
 	commands = []command{
-		{"agents", "", "", cmdAgents}, // agentsSpec
-		{"board", "", "", cmdBoard},   // boardSpec
-		{"log", "", "", cmdLog},       // logSpec
-		{"ledger", "", "", cmdLedger}, // ledgerSpec
-		{"archived", "[list] | add NAME --reason R | restore NAME [--resume]  [--json]", "finished work put away: list the archived sessions (project, branch, why, commits not in main, what is left, disk, build output freed), archive one at once, or bring one back to the state it was archived from (--resume also resumes its pane). The hub archives finished work by itself after 7 days without progress (3 for research, plan, review, spike, poc, eval and test work); it keeps the worktree source, branches and transcript and clears only regenerable build output. Archiving and restoring are the user's or a coordinator's", cmdArchived},
-		{"read", "", "", cmdRead}, // readSpec
-		{"inspect", "AGENT [--diff] [--json]", "an agent's git state on its host: uncommitted files, unmerged and unpushed commits", cmdInspect},
-		{"handoff", "", "", cmdHandoff}, // handoffSpec
-		{"model", "AGENT [MODEL] [--thinking T] [--json]", "switch a running agent's model (claude, pi; it must be idle); pi also takes --thinking", cmdModel},
-		{"models", "[--host H] [--kind K] [--json]", "the models an agent kind can be started with on a host (for `handoff --model`)", cmdModels},
-		{"plan", "create --title T --size N | show ID | list [--json]", "group handoffs into one change: the user is told once when all of them are done", cmdPlan},
-		{"release", "ID [--json]", "start a handoff that is waiting for earlier steps now (e.g. a step that went idle without reporting)", cmdRelease},
-		{"cancel", "ID [--json]", "give up on a handoff that is waiting for earlier steps", cmdCancel},
-		{"loop", "", "", cmdLoop},     // loopSpec
-		{"report", "", "", cmdReport}, // reportSpec
-		{"prompt", "", "", cmdPrompt}, // promptSpec
-		{"land", "", "", cmdLand},     // landSpec
-		{"queue", "[AGENT] [--all] [--cancel ID] [--json]", "prompts queued with `prompt --queue`: pending ones, or withdraw one", cmdQueue},
+		{"agents", "", "", cmdAgents},           // agentsSpec
+		{"board", "", "", cmdBoard},             // boardSpec
+		{"log", "", "", cmdLog},                 // logSpec
+		{"ledger", "", "", cmdLedger},           // ledgerSpec
+		{"archived", "", "", cmdArchived},       // archivedSpec
+		{"read", "", "", cmdRead},               // readSpec
+		{"inspect", "", "", cmdInspect},         // inspectSpec
+		{"handoff", "", "", cmdHandoff},         // handoffSpec
+		{"model", "", "", cmdModel},             // modelSpec
+		{"models", "", "", cmdModels},           // modelsSpec
+		{"plan", "", "", cmdPlan},               // planSpec
+		{"release", "", "", cmdRelease},         // releaseSpec
+		{"cancel", "", "", cmdCancel},           // cancelSpec
+		{"loop", "", "", cmdLoop},               // loopSpec
+		{"report", "", "", cmdReport},           // reportSpec
+		{"prompt", "", "", cmdPrompt},           // promptSpec
+		{"land", "", "", cmdLand},               // landSpec
+		{"queue", "", "", cmdQueue},             // queueSpec
 		{"todo", "", "", cmdTodo},               // args and summary: todoSpec
 		{"publish", "", "", cmdPublish},         // publishSpec
 		{"pages", "", "", cmdPages},             // args and summary: pagesSpec
 		{"coordinator", "", "", cmdCoordinator}, // coordinatorSpec
 		{"hook", "", "", cmdHook},               // hookSpec
-		{"skill", "install|status [--claude] [--pi] [--force] [--json]", "install the comebye-pages skill (how to make a good page) where claude (~/.claude/skills) and pi (~/.pi/agent/skills) find it, or say whether it is there and current; never replaces a copy you edited unless --force", cmdSkill},
-		{"mod", "install [--with coord-window] [--dir D] [--force] [--no-claude] [--if-installed] | status | uninstall  [--json]", "Claude Code mods for agents: a status band above the prompt, instant /todo /handoff /show commands and warn-only guard notices (coord-window is early access, for a coordinator, and only installed with --with). install writes the mods folder from this binary and adds it as the local marketplace comebye-mods (a newer comebye only rewrites the files); status says whether it is current; uninstall removes only what comebye wrote. Other plugins and marketplaces are never touched", cmdMod},
-		{"mark", "AGENT --reason R [--discard [--delivered PAGE,… [--not-captured TEXT]]] [--no-ask] [--wait] [--json]", "propose removing a session, or discarding its work (asks the session first; the user confirms in the app). --delivered records the Pages that capture the work, so its notes and docs are listed as captured, not as warnings", cmdMark},
-		{"show", "FILE [--section HEADING] [--agent A] | --clear [--json]", "put a document (.md, .markdown, .txt, .html in your worktree or under home) in the Doc panel beside your chat, opened at a heading; --clear takes it away. The user sees it live as you edit it", cmdShow},
-		{"deliver", "[AGENT] PAGE… [--not-captured TEXT] [--json]", "record the Pages (pg_… ids from `publish`) that capture an agent's work; yours by default. When the agent is marked --discard, its uncommitted notes and local commits then show as captured in the removal review, and the user discards every such session with one confirmation", cmdDeliver},
-		{"scratch", "[--dry-run] [--json]", "prune this host's temporary directory: scratchpads whose worktree is gone, and old tmp.* / hl.* directories of yours (never a live agent's; --dry-run lists what would go and its size)", cmdScratch},
-		{"park", "AGENT [--dirty] [--login L] [--json]", "close an idle agent but keep its worktree, branch and session, and write a park record on its host (claude, pi, opencode); --dirty confirms parking a worktree with uncommitted edits, which stay in place. Bring it back with `resume`", cmdPark},
-		{"restart", "AGENT [--force-schedule] [--login L] [--json] | --kind K --host H --all [--dry-run] [--login L] [--json]", "restart an idle agent in its own pane on the same session, keeping its flags where they can be read (claude, pi, opencode); use it after a key or config change a running agent does not pick up; --all restarts every eligible agent of one kind on one host in turn (coordinators are skipped, a refusal does not stop the rest, --dry-run only lists)", cmdRestart},
-		{"parked", "[--host H] [--all] [--json]", "the agents parked on a host (this one by default); --all includes the resumed ones, kept 30 days as history", cmdParked},
-		{"resume", "ID|NAME [--host H] [--no-note] [--login L] [--json]", "start a parked agent again: a new pane in the same worktree on its own session (claude --resume, pi --session, opencode -s), its scratchpad moved back, and a catch-up note", cmdResume},
-		{"sweep", "[--build-output [--clear-build-output] [--host H] [--login L]] [--dry-run] [--idle-after D] [--notify] [--json]", "find finished workers, check each on its host and mark the ones with nothing to lose as ready to remove; list the rest with why (never removes anything)", cmdSweep},
-		{"unmark", "AGENT [--json]", "withdraw a removal proposal", cmdUnmark},
-		{"reask", "AGENT [--item N] [--json]", "ask a marked session again what is left to finish", cmdReask},
-		{"usage", "", "", cmdUsage}, // usageSpec
-		{"settings", "[show | set [--default-kind K] [--allow K,K|any] [--model KIND=M] [--thinking pi=LEVEL] | clear [--field default-kind|allowed|models]] [--host H] [--login L] [--json]", "a host's agent settings: the kind, model and thinking level a start uses when none is asked for, and the kinds it may start. Anyone reads them; setting is the user's alone", cmdSettings},
-		{"peer", "list | show NAME | add NAME URL[|URL...] [--tag T] | remove NAME  [--login L] [--json]", "(hub, the user's alone) the hub's peers: list them with their status and version, add one live, or remove a dynamic one; peers set with -peers are listed but only changed by editing the hub's environment", cmdPeer},
-		{"stt", "", "", cmdSTT}, // sttSpec
-		{"playbook", "[--harness pi|claude|generic]", "print the coordinator playbook", cmdPlaybook},
-		{"presets", "claude|pi|generic", "print how to let a harness run comebye without prompts", cmdPresets},
-		{"archive", "", "", cmdArchive}, // archiveSpec
-		{"recall", "", "", cmdRecall},   // args and summary: recallSpec
-		{"gpg", "", "", cmdGPG},         // gpgSpec
-		{"idle", "[--minutes N] [--blocked-max-minutes N] [--json] [--dry-run]", "exit 0 when this host has been idle for N minutes (default 120): no herdr agent working or blocked (blocked counts for a day), no hold from work in flight or an upgrade, and no interactive ssh session; exit 1 otherwise. Poll it: a poll that sees activity renews the clock. This host only", cmdIdle},
-		{"upgrade", "[--version vX.Y.Z|latest | --from-source [--ref R] [--repo DIR]] [--dry-run] [--force] [--rollback] [--restart auto|systemd|exit [--pid N]]", "install a new comebye over this one and restart it: a verified release (default) or a source build; smoke-checks and rolls back by itself; restarts the user service, or with --restart exit (the default without systemd) stops the server so its supervisor starts it again; this host only", cmdUpgrade},
-		{"signin", "claude [--host H] [--login L] [--json]", "sign claude in on a host without a shell on it: prints the sign-in link, reads the one-time code the page shows from stdin and prints the result (the user's alone; the credential is written on that host by claude itself; --host defaults to this host)", cmdSignin},
-		{"whoami", "[--json]", "who this agent is to Comebye: id, host, hub", cmdWhoami},
-		{"api", "run FILE|- [ARGS...] | types [NAME...] | --help", "read the hub from one Python script instead of many calls: a read-only module (agents, ledger, to-dos, queue, pages, log, gh) with strict records generated from the hub's types; `comebye api --help` is the guide", cmdAPI},
-		{"steward", "pass --config FILE [--post [--dry-run] | --baseline] [--json]", "the steward's rule-based pass (no model): PRs, plans with idle slices, overdue loops, old queued prompts, answered to-dos nobody acted on, down hosts and watched PR comments; --post messages the config's coordinator once per finding (and reminds once), files a to-do where a PR needs the user, and keeps a sent record; the server runs it hourly with -steward FILE", cmdSteward},
+		{"skill", "", "", cmdSkill},             // skillSpec
+		{"mod", "", "", cmdMod},                 // modSpec
+		{"mark", "", "", cmdMark},               // markSpec
+		{"show", "", "", cmdShow},               // showSpec
+		{"deliver", "", "", cmdDeliver},         // deliverSpec
+		{"scratch", "", "", cmdScratch},         // scratchSpec
+		{"park", "", "", cmdPark},               // parkSpec
+		{"restart", "", "", cmdRestart},         // restartSpec
+		{"parked", "", "", cmdParked},           // parkedSpec
+		{"resume", "", "", cmdResume},           // resumeSpec
+		{"sweep", "", "", cmdSweep},             // sweepSpec
+		{"unmark", "", "", cmdUnmark},           // unmarkSpec
+		{"reask", "", "", cmdReask},             // reaskSpec
+		{"usage", "", "", cmdUsage},             // usageSpec
+		{"settings", "", "", cmdSettings},       // settingsSpec
+		{"peer", "", "", cmdPeer},               // peerSpec
+		{"stt", "", "", cmdSTT},                 // sttSpec
+		{"playbook", "", "", cmdPlaybook},       // playbookSpec
+		{"presets", "", "", cmdPresets},         // presetsSpec
+		{"archive", "", "", cmdArchive},         // archiveSpec
+		{"recall", "", "", cmdRecall},           // args and summary: recallSpec
+		{"gpg", "", "", cmdGPG},                 // gpgSpec
+		{"idle", "", "", cmdIdle},               // idleSpec
+		{"upgrade", "", "", cmdUpgrade},         // upgradeSpec
+		{"signin", "", "", cmdSignin},           // signinSpec
+		{"whoami", "", "", cmdWhoami},           // whoamiSpec
+		{"api", "", "", cmdAPI},                 // apiSpec
+		{"steward", "", "", cmdSteward},         // stewardSpec
 		{"version", "", "print this binary's version (also -v, -V or --version)", nil}, // cmdVersion; no verbs, like help
 		{"help", "[COMMAND]", "this help", nil},
 	}
@@ -120,8 +123,8 @@ func init() {
 	}
 }
 
-// specs are the commands described by a cmdSpec (spec.go); later slices
-// move every command here.
+// specs are the commands described by a cmdSpec (spec.go): every command
+// but help and version (the conformance test holds it).
 var specs = map[string]*cmdSpec{
 	"usage":       usageSpec,
 	"publish":     publishSpec,
@@ -143,6 +146,37 @@ var specs = map[string]*cmdSpec{
 	"todo":        todoSpec,
 	"pages":       pagesSpec,
 	"recall":      recallSpec,
+	"archived":    archivedSpec,
+	"inspect":     inspectSpec,
+	"model":       modelSpec,
+	"models":      modelsSpec,
+	"plan":        planSpec,
+	"release":     releaseSpec,
+	"cancel":      cancelSpec,
+	"queue":       queueSpec,
+	"skill":       skillSpec,
+	"mod":         modSpec,
+	"mark":        markSpec,
+	"show":        showSpec,
+	"deliver":     deliverSpec,
+	"scratch":     scratchSpec,
+	"park":        parkSpec,
+	"restart":     restartSpec,
+	"parked":      parkedSpec,
+	"resume":      resumeSpec,
+	"sweep":       sweepSpec,
+	"unmark":      unmarkSpec,
+	"reask":       reaskSpec,
+	"settings":    settingsSpec,
+	"peer":        peerSpec,
+	"playbook":    playbookSpec,
+	"presets":     presetsSpec,
+	"idle":        idleSpec,
+	"upgrade":     upgradeSpec,
+	"signin":      signinSpec,
+	"whoami":      whoamiSpec,
+	"api":         apiSpec,
+	"steward":     stewardSpec,
 }
 
 // IsCommand reports whether name is a subcommand (main uses it to choose
@@ -190,12 +224,6 @@ func Run(args []string, e *Env) int {
 				writeCmdHelp(e.Stdout, s, s.flagSet())
 				return 0
 			}
-			for _, c := range commands {
-				if c.name == args[1] && c.run != nil {
-					flagHelp(e.Stdout, c, nil)
-					return 0
-				}
-			}
 		}
 		help(e.Stdout)
 		return 0
@@ -218,19 +246,11 @@ func Run(args []string, e *Env) int {
 			return 1
 		case errors.As(err, &es):
 			return int(es)
-		case errors.Is(err, flag.ErrHelp):
-			var he *helpError
-			var fs *flag.FlagSet
-			if errors.As(err, &he) {
-				fs = he.fs
-			}
-			flagHelp(e.Stdout, c, fs)
-			return 0
 		case errors.As(err, &ue):
 			fmt.Fprintf(e.Stderr, "comebye %s: %s\nusage: comebye %s %s\n", c.name, ue.msg, c.name, c.args)
 			if s := specs[c.name]; s != nil && len(s.verbs) > 0 {
 				fmt.Fprintf(e.Stderr, "`comebye %s --help` (or `comebye %s VERB --help`) shows the flags and examples.\n", c.name, c.name)
-			} else if s != nil {
+			} else {
 				fmt.Fprintf(e.Stderr, "`comebye %s --help` shows the flags and examples.\n", c.name)
 			}
 			return 2
@@ -673,6 +693,20 @@ func versionWarnings(hosts []apiHost) []string {
 
 // knownHost: a --host filter that names no host the hub knows is a usage
 // error ("no such host"), not an empty list.
+// checkHost is knownHost for a command's --host: a host the hub does not
+// know is a usage error. When the hub cannot list its hosts the command's
+// own call says what went wrong.
+func checkHost(c *client, host string) error {
+	if host == "" {
+		return nil
+	}
+	ar, err := c.getAgents()
+	if err != nil {
+		return nil
+	}
+	return knownHost(ar, host)
+}
+
 func knownHost(ar *agentsResp, host string) error {
 	if host == "" || len(ar.Hosts) == 0 {
 		return nil // no filter, or a hub too old to list its hosts
@@ -1377,11 +1411,32 @@ func landedSuffix(base string, l []struct {
 	return ""
 }
 
+// inspectOpts are inspect's flags (inspectSpec.flags binds them).
+type inspectOpts struct{ asJSON, diff bool }
+
+func (o *inspectOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&o.diff, "diff", false, "include the diffs (the branch against its base, then uncommitted changes)")
+}
+
+var inspectSpec = &cmdSpec{
+	name:    "inspect",
+	flags:   func(fs *flag.FlagSet) { new(inspectOpts).bind(fs) },
+	summary: "an agent's git state on its host: uncommitted files, unmerged and unpushed commits",
+	args:    "AGENT",
+	examples: []string{
+		`comebye inspect myhost/w1Q:p1`,
+		`comebye inspect feat-x --diff`,
+		`comebye inspect feat-x --json`,
+	},
+}
+
 func cmdInspect(e *Env, args []string) error {
+	var o inspectOpts
 	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	diff := fs.Bool("diff", false, "include the diffs (the branch against its base, then uncommitted changes)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, inspectSpec, fs, args)
+	asJSON, diff := &o.asJSON, &o.diff
 	if err != nil {
 		return err
 	}
@@ -2104,15 +2159,40 @@ func queuePrompt(e *Env, c *client, t target, text string, asJSON bool) error {
 
 // ---- queue ----
 
+// queueOpts are queue's flags (queueSpec.flags binds them).
+type queueOpts struct {
+	asJSON, all bool
+	cancel      string
+}
+
+func (o *queueOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&o.all, "all", false, "include prompts delivered, expired, dropped or withdrawn in the last day")
+	fs.StringVar(&o.cancel, "cancel", "", "withdraw the pending prompt with this id")
+}
+
+var queueSpec = &cmdSpec{
+	name:         "queue",
+	flags:        func(fs *flag.FlagSet) { new(queueOpts).bind(fs) },
+	summary:      "prompts queued with `prompt --queue`: pending ones (for one AGENT, or all), or withdraw one",
+	args:         "[AGENT]",
+	placeholders: map[string]string{"cancel": "ID"},
+	examples: []string{
+		`comebye queue`,
+		`comebye queue feat-x --all`,
+		`comebye queue --cancel q0123456789`,
+	},
+}
+
 func cmdQueue(e *Env, args []string) error {
+	var o queueOpts
 	fs := flag.NewFlagSet("queue", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	all := fs.Bool("all", false, "include prompts delivered, expired, dropped or withdrawn in the last day")
-	cancel := fs.String("cancel", "", "withdraw the pending prompt with this id")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, queueSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, all, cancel := &o.asJSON, &o.all, &o.cancel
 	if len(pos) > 1 {
 		return usageErr("want at most one AGENT")
 	}
@@ -2200,23 +2280,48 @@ func sweepGroupNote(on, dry bool, hint string) string {
 	return "not marked; " + hint
 }
 
+// sweepOpts are sweep's flags (sweepSpec.flags binds them).
+type sweepOpts struct {
+	asJSON, dry, notify, markDelivered, buildOut, clearBuild bool
+	idle, host, login                                        string
+}
+
+func (o *sweepOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&o.dry, "dry-run", false, "list what would be marked, mark nothing")
+	fs.StringVar(&o.idle, "idle-after", "", "also count a worker still recorded as running whose agent has been idle this long (default 30m; 0 turns it off)")
+	fs.BoolVar(&o.notify, "notify", false, "tell an idle coordinator the outcome (not with --dry-run)")
+	fs.BoolVar(&o.markDelivered, "mark-delivered", false, "also mark the report-only workers (research, plan, review, spike, poc, eval, test) that reported, to discard their local commits (the user confirms each)")
+	fs.BoolVar(&o.buildOut, "build-output", false, "instead: list this host's worktrees with no live agent whose build output (Cargo target/, node_modules, ...) exceeds 1 GB, with sizes; deletes nothing")
+	fs.BoolVar(&o.clearBuild, "clear-build-output", false, "with --build-output: delete that build output (code, commits and untracked source stay)")
+	fs.StringVar(&o.host, "host", "", "with --build-output: the host to sweep (default this one)")
+	fs.StringVar(&o.login, "login", "", "with --build-output: the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
+}
+
+var sweepSpec = &cmdSpec{
+	name:         "sweep",
+	flags:        func(fs *flag.FlagSet) { new(sweepOpts).bind(fs) },
+	summary:      "find finished workers, check each on its host and mark the ones with nothing to lose as ready to remove; list the rest with why (never removes anything). --build-output instead lists (or clears) big build output in worktrees with no live agent",
+	placeholders: map[string]string{"idle-after": "DURATION", "host": "HOST", "login": "LOGIN"},
+	examples: []string{
+		`comebye sweep --dry-run`,
+		`comebye sweep --notify --mark-delivered`,
+		`comebye sweep --build-output --host myhost`,
+	},
+}
+
 func cmdSweep(e *Env, args []string) error {
+	var o sweepOpts
 	fs := flag.NewFlagSet("sweep", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	dry := fs.Bool("dry-run", false, "list what would be marked, mark nothing")
-	idle := fs.String("idle-after", "", "also count a worker still recorded as running whose agent has been idle this long (default 30m; 0 turns it off)")
-	notify := fs.Bool("notify", false, "tell an idle coordinator the outcome (not with --dry-run)")
-	markDelivered := fs.Bool("mark-delivered", false, "also mark the report-only workers (research, plan, review, spike, poc, eval, test) that reported, to discard their local commits (the user confirms each)")
-	buildOut := fs.Bool("build-output", false, "instead: list this host's worktrees with no live agent whose build output (Cargo target/, node_modules, ...) exceeds 1 GB, with sizes; deletes nothing")
-	clearBuild := fs.Bool("clear-build-output", false, "with --build-output: delete that build output (code, commits and untracked source stay)")
-	host := fs.String("host", "", "with --build-output: the host to sweep (default this one)")
-	login := fs.String("login", "", "with --build-output: the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, sweepSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 0 {
-		return usageErr("unexpected argument %q", pos[0])
+	asJSON, dry, idle, notify, markDelivered := &o.asJSON, &o.dry, &o.idle, &o.notify, &o.markDelivered
+	buildOut, clearBuild, host, login := &o.buildOut, &o.clearBuild, &o.host, &o.login
+	if err := noArgs(pos); err != nil {
+		return err
 	}
 	c, err := newClient(e)
 	if err != nil {
@@ -2226,6 +2331,9 @@ func cmdSweep(e *Env, args []string) error {
 		*buildOut = true
 	}
 	if *buildOut {
+		if err := checkHost(c, *host); err != nil {
+			return err
+		}
 		return cmdBuildSweep(e, c, *host, *login, *clearBuild, *asJSON)
 	}
 	data, err := c.raw("POST", "/api/sweep", nil, map[string]any{"dry_run": *dry, "idle_after": *idle, "notify": *notify, "mark_delivered": *markDelivered})
@@ -2278,21 +2386,47 @@ func cmdSweep(e *Env, args []string) error {
 	return nil
 }
 
+// markOpts are mark's flags (markSpec.flags binds them).
+type markOpts struct {
+	asJSON, discard, noAsk, wait bool
+	reason                       string
+	delivered                    stringList
+	notCaptured                  multiText
+}
+
+func (o *markOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.reason, "reason", "", "why the session can go (required)")
+	fs.BoolVar(&o.discard, "discard", false, "propose discarding its work too: the worktree even if dirty or unmerged, and the branch")
+	fs.BoolVar(&o.noAsk, "no-ask", false, "do not ask the session what is left to finish")
+	fs.BoolVar(&o.wait, "wait", false, "wait (up to about 2 minutes) for the session's answer and print it")
+	fs.Var(&o.delivered, "delivered", "with --discard: the Pages (pg_… ids) that capture the work, so its notes and docs are not kept as warnings (repeat or comma-separate)")
+	fs.Var(&o.notCaptured, "not-captured", "with --delivered: something the pages do NOT hold (repeatable); it stays a warning")
+}
+
+var markSpec = &cmdSpec{
+	name:         "mark",
+	flags:        func(fs *flag.FlagSet) { new(markOpts).bind(fs) },
+	summary:      "propose removing a session, or discarding its work (asks the session first; the user confirms in the app). --delivered records the Pages that capture the work, so its notes and docs are listed as captured, not as warnings",
+	args:         "AGENT --reason TEXT",
+	placeholders: map[string]string{"reason": "TEXT", "delivered": "pg_ID[,…]", "not-captured": "TEXT"},
+	examples: []string{
+		`comebye mark feat-x --reason "landed in 05e9603"`,
+		`comebye mark research-y --reason "report delivered" --discard --delivered pg_0123456789`,
+		`comebye mark feat-x --reason "superseded" --wait`,
+	},
+}
+
 func cmdMark(e *Env, args []string) error {
+	var o markOpts
 	fs := flag.NewFlagSet("mark", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	reason := fs.String("reason", "", "why the session can go (required)")
-	discard := fs.Bool("discard", false, "propose discarding its work too: the worktree even if dirty or unmerged, and the branch")
-	noAsk := fs.Bool("no-ask", false, "do not ask the session what is left to finish")
-	wait := fs.Bool("wait", false, "wait (up to about 2 minutes) for the session's answer and print it")
-	var delivered stringList
-	fs.Var(&delivered, "delivered", "with --discard: the Pages (pg_… ids) that capture the work, so its notes and docs are not kept as warnings (repeat or comma-separate)")
-	var notCaptured multiText
-	fs.Var(&notCaptured, "not-captured", "with --delivered: something the pages do NOT hold (repeatable); it stays a warning")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, markSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, reason, discard, noAsk, wait := &o.asJSON, &o.reason, &o.discard, &o.noAsk, &o.wait
+	delivered, notCaptured := o.delivered, o.notCaptured
 	if len(pos) != 1 {
 		return usageErr("want exactly one AGENT")
 	}
@@ -2461,14 +2595,38 @@ func printAsks(e *Env, lg *ledgerResp) {
 	}
 }
 
+// reaskOpts are reask's flags (reaskSpec.flags binds them).
+type reaskOpts struct {
+	asJSON bool
+	item   int
+}
+
+func (o *reaskOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.IntVar(&o.item, "item", 0, "look again at this item (1-based, as `comebye ledger --json` lists them)")
+}
+
+var reaskSpec = &cmdSpec{
+	name:         "reask",
+	flags:        func(fs *flag.FlagSet) { new(reaskOpts).bind(fs) },
+	summary:      "ask a marked session again what is left to finish",
+	args:         "AGENT",
+	placeholders: map[string]string{"item": "N"},
+	examples: []string{
+		`comebye reask feat-x`,
+		`comebye reask feat-x --item 2`,
+	},
+}
+
 func cmdReask(e *Env, args []string) error {
+	var o reaskOpts
 	fs := flag.NewFlagSet("reask", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	item := fs.Int("item", 0, "look again at this item (1-based, as `comebye ledger --json` lists them)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, reaskSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, item := &o.asJSON, &o.item
 	if len(pos) != 1 {
 		return usageErr("want exactly one AGENT")
 	}
@@ -2515,21 +2673,50 @@ type apiPlan struct {
 	} `json:"members"`
 }
 
+// planOpts are plan's flags (planSpec.flags binds them).
+type planOpts struct {
+	asJSON bool
+	title  string
+	size   int
+}
+
+func (o *planOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.title, "title", "", "create: what the change is, in a few words")
+	fs.IntVar(&o.size, "size", 0, "create: how many workers the whole change takes")
+}
+
+var planSpec = &cmdSpec{
+	name:         "plan",
+	flags:        func(fs *flag.FlagSet) { new(planOpts).bind(fs) },
+	summary:      "group handoffs into one change: the user is told once when all of them are done",
+	common:       []string{"json"},
+	placeholders: map[string]string{"title": "TEXT", "size": "N"},
+	examples: []string{
+		`comebye plan create --title "AXI CLI" --size 6`,
+		`comebye plan show p0123456789`,
+		`comebye plan list --json`,
+	},
+	verbs: []verbSpec{
+		{name: "create", args: "--title TEXT --size N", summary: "start a plan; hand each worker off with `comebye handoff --plan ID`", flags: []string{"title", "size"},
+			examples: []string{`comebye plan create --title "AXI CLI" --size 6`}},
+		{name: "show", args: "ID", summary: "one plan, with each of its handoffs and where it stands",
+			examples: []string{`comebye plan show p0123456789`}},
+		{name: "list", summary: "every plan",
+			examples: []string{`comebye plan list`, `comebye plan list --json`}},
+	},
+}
+
 func cmdPlan(e *Env, args []string) error {
+	var o planOpts
 	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	title := fs.String("title", "", "create: what the change is, in a few words")
-	size := fs.Int("size", 0, "create: how many workers the whole change takes")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	v, rest, err := parseVerb(e, planSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) == 0 {
-		return usageErr("want create, show ID or list")
-	}
-	if (*title != "" || *size != 0) && pos[0] != "create" {
-		return usageErr("--title and --size go with plan create")
-	}
+	asJSON, title, size := &o.asJSON, &o.title, &o.size
+	pos := append([]string{v.name}, rest...)
 	c, err := newClient(e)
 	if err != nil {
 		return err
@@ -2608,17 +2795,49 @@ func (l *stringList) Set(v string) error {
 	return nil
 }
 
-func cmdRelease(e *Env, args []string) error { return queuedAction(e, args, "release") }
-func cmdCancel(e *Env, args []string) error  { return queuedAction(e, args, "cancel") }
+// jsonOpts are the flags of a command that takes only --json.
+type jsonOpts struct{ asJSON bool }
+
+func (o *jsonOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+}
+
+var releaseSpec = &cmdSpec{
+	name:    "release",
+	flags:   func(fs *flag.FlagSet) { new(jsonOpts).bind(fs) },
+	summary: "start a handoff that is waiting for earlier steps now (e.g. a step that went idle without reporting)",
+	args:    "ID",
+	examples: []string{
+		`comebye release hd0123456789`,
+		`comebye release hd0123456789 --json`,
+	},
+}
+
+var cancelSpec = &cmdSpec{
+	name:    "cancel",
+	flags:   func(fs *flag.FlagSet) { new(jsonOpts).bind(fs) },
+	summary: "give up on a handoff that is waiting for earlier steps",
+	args:    "ID",
+	examples: []string{
+		`comebye cancel hd0123456789`,
+		`comebye cancel hd0123456789 --json`,
+	},
+}
+
+func cmdRelease(e *Env, args []string) error { return queuedAction(e, releaseSpec, args) }
+func cmdCancel(e *Env, args []string) error  { return queuedAction(e, cancelSpec, args) }
 
 // queuedAction is release or cancel: both act on a waiting handoff by id.
-func queuedAction(e *Env, args []string, verb string) error {
+func queuedAction(e *Env, s *cmdSpec, args []string) error {
+	verb := s.name
+	var o jsonOpts
 	fs := flag.NewFlagSet(verb, flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, s, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON := &o.asJSON
 	if len(pos) != 1 {
 		return usageErr("want exactly one handoff ID (see `comebye ledger`)")
 	}
@@ -2755,7 +2974,7 @@ var reportSpec = &cmdSpec{
 	flags:   func(fs *flag.FlagSet) { new(reportOpts).bind(fs) },
 	summary: "(workers) declare yourself done and send your final report to whoever handed you the task; --progress sends a short note on what you are doing instead, which is not a report and finishes nothing; its TEXT is the note itself (a lone - reads it from stdin, never a file name), and a failure prints an error and exits non-zero",
 	args:    "FILE|- | --progress TEXT|-",
-	enums:   map[string]enum{"phase": oneOf("rebase", "tests", "push", "ci")},
+	enums:   map[string]enum{"phase": oneOf(ledger.ProgressPhases...)},
 	examples: []string{
 		`comebye report - < report.md`,
 		`comebye report --progress --phase tests "go test running"`,
@@ -2915,13 +3134,26 @@ func shortSHAs(shas []string) []string {
 	return out
 }
 
+var unmarkSpec = &cmdSpec{
+	name:    "unmark",
+	flags:   func(fs *flag.FlagSet) { new(jsonOpts).bind(fs) },
+	summary: "withdraw a removal proposal",
+	args:    "AGENT",
+	examples: []string{
+		`comebye unmark feat-x`,
+		`comebye unmark myhost/w1Q:p1 --json`,
+	},
+}
+
 func cmdUnmark(e *Env, args []string) error {
+	var o jsonOpts
 	fs := flag.NewFlagSet("unmark", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, unmarkSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON := &o.asJSON
 	if len(pos) != 1 {
 		return usageErr("want exactly one AGENT")
 	}
@@ -2954,15 +3186,35 @@ func cmdUnmark(e *Env, args []string) error {
 
 // ---- playbook / presets (local, no server) ----
 
+// playbookOpts are playbook's flags (playbookSpec.flags binds them).
+type playbookOpts struct{ harness string }
+
+func (o *playbookOpts) bind(fs *flag.FlagSet) {
+	fs.StringVar(&o.harness, "harness", "generic", "the harness to write it for: a pi agent definition, a CLAUDE.md for claude, or plain markdown")
+}
+
+var playbookSpec = &cmdSpec{
+	name:    "playbook",
+	flags:   func(fs *flag.FlagSet) { new(playbookOpts).bind(fs) },
+	summary: "print the coordinator playbook",
+	enums:   map[string]enum{"harness": {values: playbook.Harnesses, fold: true}},
+	examples: []string{
+		`comebye playbook`,
+		`comebye playbook --harness claude > CLAUDE.md`,
+	},
+}
+
 func cmdPlaybook(e *Env, args []string) error {
+	var o playbookOpts
 	fs := flag.NewFlagSet("playbook", flag.ContinueOnError)
-	harness := fs.String("harness", "generic", "pi, claude or generic")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, playbookSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) > 0 {
-		return usageErr("unexpected argument %q", pos[0])
+	harness := &o.harness
+	if err := noArgs(pos); err != nil {
+		return err
 	}
 	text, err := playbook.Render(*harness)
 	if err != nil {
@@ -2972,9 +3224,18 @@ func cmdPlaybook(e *Env, args []string) error {
 	return err
 }
 
+var presetsSpec = &cmdSpec{
+	name:    "presets",
+	summary: "print how to let a harness run comebye without prompts (codex, opencode and gemini take the generic one)",
+	args:    "claude|pi|generic",
+	examples: []string{
+		`comebye presets claude`,
+		`comebye presets pi`,
+	},
+}
+
 func cmdPresets(e *Env, args []string) error {
-	fs := flag.NewFlagSet("presets", flag.ContinueOnError)
-	pos, err := parse(fs, args)
+	pos, err := parseCmd(e, presetsSpec, presetsSpec.flagSet(), args)
 	if err != nil {
 		return err
 	}
@@ -2996,15 +3257,27 @@ func cmdPresets(e *Env, args []string) error {
 
 // ---- whoami ----
 
+var whoamiSpec = &cmdSpec{
+	name:    "whoami",
+	flags:   func(fs *flag.FlagSet) { new(jsonOpts).bind(fs) },
+	summary: "who this agent is to Comebye: id, host, hub",
+	examples: []string{
+		`comebye whoami`,
+		`comebye whoami --json`,
+	},
+}
+
 func cmdWhoami(e *Env, args []string) error {
+	var o jsonOpts
 	fs := flag.NewFlagSet("whoami", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, whoamiSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) > 0 {
-		return usageErr("unexpected argument %q", pos[0])
+	asJSON := &o.asJSON
+	if err := noArgs(pos); err != nil {
+		return err
 	}
 	c, err := newClient(e)
 	if err != nil {
@@ -3046,7 +3319,7 @@ func cmdWhoami(e *Env, args []string) error {
 // ---- models ----
 
 // thinkingLevels are pi's --thinking values (the server checks them).
-var thinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+var thinkingLevels = vocab.ThinkingLevels
 
 // modelLabel is "model", "model (thinking high)" or "" for the defaults.
 func modelLabel(model, thinking string) string {
@@ -3076,20 +3349,48 @@ type apiCatalog struct {
 	Error           string   `json:"error"`
 }
 
+// modelsOpts are models's flags (modelsSpec.flags binds them).
+type modelsOpts struct {
+	asJSON     bool
+	host, kind string
+}
+
+func (o *modelsOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.host, "host", "", "the host (default: this one)")
+	fs.StringVar(&o.kind, "kind", "", "only this agent kind (default: every installed kind that takes a model)")
+}
+
+var modelsSpec = &cmdSpec{
+	name:         "models",
+	flags:        func(fs *flag.FlagSet) { new(modelsOpts).bind(fs) },
+	summary:      "the models an agent kind can be started with on a host (for `handoff --model`)",
+	enums:        map[string]enum{"kind": oneOf(vocab.ModelKinds...)},
+	placeholders: map[string]string{"host": "HOST"},
+	examples: []string{
+		`comebye models`,
+		`comebye models --host myhost --kind pi`,
+		`comebye models --kind claude --json`,
+	},
+}
+
 func cmdModels(e *Env, args []string) error {
+	var o modelsOpts
 	fs := flag.NewFlagSet("models", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	host := fs.String("host", "", "the host (default: this one)")
-	kind := fs.String("kind", "", "only this agent kind (default: every installed kind that takes a model)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, modelsSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) > 0 {
-		return usageErr("unexpected argument %q", pos[0])
+	asJSON, host, kind := &o.asJSON, &o.host, &o.kind
+	if err := noArgs(pos); err != nil {
+		return err
 	}
 	c, err := newClient(e)
 	if err != nil {
+		return err
+	}
+	if err := checkHost(c, *host); err != nil {
 		return err
 	}
 	path := "/api/models"
@@ -3156,11 +3457,35 @@ func cmdModels(e *Env, args []string) error {
 }
 
 // cmdModel switches a running agent's model.
+// modelOpts are model's flags (modelSpec.flags binds them).
+type modelOpts struct {
+	asJSON   bool
+	thinking string
+}
+
+func (o *modelOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.thinking, "thinking", "", "pi's thinking level")
+}
+
+var modelSpec = &cmdSpec{
+	name:    "model",
+	flags:   func(fs *flag.FlagSet) { new(modelOpts).bind(fs) },
+	summary: "switch a running agent's model (claude, pi; it must be idle); pi also takes --thinking. `comebye models` lists the names",
+	args:    "AGENT [MODEL]",
+	enums:   map[string]enum{"thinking": oneOf(thinkingLevels...)},
+	examples: []string{
+		`comebye model feat-x claude-sonnet-5-5`,
+		`comebye model myhost/w1Q:p1 --thinking high`,
+	},
+}
+
 func cmdModel(e *Env, args []string) error {
+	var o modelOpts
 	fs := flag.NewFlagSet("model", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	thinking := fs.String("thinking", "", "pi's thinking level: "+strings.Join(thinkingLevels, ", "))
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, modelSpec, fs, args)
+	asJSON, thinking := &o.asJSON, &o.thinking
 	if err != nil {
 		return err
 	}
@@ -3201,16 +3526,36 @@ func switchSent(data []byte) string {
 	return strings.Join(r.Commands, ", ")
 }
 
+// scratchOpts are scratch's flags (scratchSpec.flags binds them).
+type scratchOpts struct{ asJSON, dry bool }
+
+func (o *scratchOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&o.dry, "dry-run", false, "list what would be removed and how big it is, remove and stop nothing")
+}
+
+var scratchSpec = &cmdSpec{
+	name:    "scratch",
+	flags:   func(fs *flag.FlagSet) { new(scratchOpts).bind(fs) },
+	summary: "prune this host's temporary directory: scratchpads whose worktree is gone, and old tmp.* / hl.* directories of yours (never a live agent's; --dry-run lists what would go and its size)",
+	examples: []string{
+		`comebye scratch --dry-run`,
+		`comebye scratch`,
+		`comebye scratch --json`,
+	},
+}
+
 func cmdScratch(e *Env, args []string) error {
+	var o scratchOpts
 	fs := flag.NewFlagSet("scratch", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	dry := fs.Bool("dry-run", false, "list what would be removed and how big it is, remove and stop nothing")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, scratchSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 0 {
-		return usageErr("unexpected argument %q", pos[0])
+	asJSON, dry := &o.asJSON, &o.dry
+	if err := noArgs(pos); err != nil {
+		return err
 	}
 	c, err := newClient(e)
 	if err != nil {
@@ -3286,15 +3631,39 @@ func cmdScratch(e *Env, args []string) error {
 }
 
 // cmdPark closes an idle agent, keeping its worktree and session.
+// parkOpts are park's flags (parkSpec.flags binds them).
+type parkOpts struct {
+	asJSON, dirty bool
+	login         string
+}
+
+func (o *parkOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&o.dirty, "dirty", false, "park even though the worktree has uncommitted edits (they stay in place)")
+	fs.StringVar(&o.login, "login", "", "the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
+}
+
+var parkSpec = &cmdSpec{
+	name:         "park",
+	flags:        func(fs *flag.FlagSet) { new(parkOpts).bind(fs) },
+	summary:      "close an idle agent but keep its worktree, branch and session, and write a park record on its host (claude, pi, opencode); --dirty confirms parking a worktree with uncommitted edits, which stay in place. Bring it back with `resume`. The user's alone",
+	args:         "AGENT",
+	placeholders: map[string]string{"login": "LOGIN"},
+	examples: []string{
+		`comebye park feat-x --login you@example.com`,
+		`comebye park myhost/w1Q:p1 --dirty --login you@example.com`,
+	},
+}
+
 func cmdPark(e *Env, args []string) error {
+	var o parkOpts
 	fs := flag.NewFlagSet("park", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	dirty := fs.Bool("dirty", false, "park even though the worktree has uncommitted edits (they stay in place)")
-	login := fs.String("login", "", "the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, parkSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, dirty, login := &o.asJSON, &o.dirty, &o.login
 	if len(pos) != 1 {
 		return usageErr("want one AGENT")
 	}
@@ -3382,20 +3751,47 @@ func listParked(c *client, host string, all bool) ([]byte, []parkedRow, error) {
 	return data, r.Parked, nil
 }
 
+// parkedOpts are parked's flags (parkedSpec.flags binds them).
+type parkedOpts struct {
+	asJSON, all bool
+	host        string
+}
+
+func (o *parkedOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&o.all, "all", false, "include agents already resumed (kept 30 days as history)")
+	fs.StringVar(&o.host, "host", "", "the host (default: this one)")
+}
+
+var parkedSpec = &cmdSpec{
+	name:         "parked",
+	flags:        func(fs *flag.FlagSet) { new(parkedOpts).bind(fs) },
+	summary:      "the agents parked on a host (this one by default); --all includes the resumed ones, kept 30 days as history",
+	placeholders: map[string]string{"host": "HOST"},
+	examples: []string{
+		`comebye parked`,
+		`comebye parked --host myhost --all`,
+		`comebye parked --json`,
+	},
+}
+
 func cmdParked(e *Env, args []string) error {
+	var o parkedOpts
 	fs := flag.NewFlagSet("parked", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	all := fs.Bool("all", false, "include agents already resumed")
-	host := fs.String("host", "", "the host (default: this one)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, parkedSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 0 {
-		return usageErr("unexpected argument %q", pos[0])
+	asJSON, all, host := &o.asJSON, &o.all, &o.host
+	if err := noArgs(pos); err != nil {
+		return err
 	}
 	c, err := newClient(e)
 	if err != nil {
+		return err
+	}
+	if err := checkHost(c, *host); err != nil {
 		return err
 	}
 	h, err := parkedHost(c, *host)
@@ -3427,21 +3823,48 @@ func cmdParked(e *Env, args []string) error {
 	return nil
 }
 
+// resumeOpts are resume's flags (resumeSpec.flags binds them).
+type resumeOpts struct {
+	asJSON, noNote bool
+	host, login    string
+}
+
+func (o *resumeOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&o.noNote, "no-note", false, "do not send the catch-up note")
+	fs.StringVar(&o.host, "host", "", "the host (default: this one)")
+	fs.StringVar(&o.login, "login", "", "the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
+}
+
+var resumeSpec = &cmdSpec{
+	name:         "resume",
+	flags:        func(fs *flag.FlagSet) { new(resumeOpts).bind(fs) },
+	summary:      "start a parked agent again: a new pane in the same worktree on its own session (claude --resume, pi --session, opencode -s), its scratchpad moved back, and a catch-up note. The user's alone",
+	args:         "ID|NAME",
+	placeholders: map[string]string{"host": "HOST", "login": "LOGIN"},
+	examples: []string{
+		`comebye resume pk_0123456789 --login you@example.com`,
+		`comebye resume feat-x --host myhost --no-note --login you@example.com`,
+	},
+}
+
 func cmdResume(e *Env, args []string) error {
+	var o resumeOpts
 	fs := flag.NewFlagSet("resume", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	noNote := fs.Bool("no-note", false, "do not send the catch-up note")
-	host := fs.String("host", "", "the host (default: this one)")
-	login := fs.String("login", "", "the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, resumeSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, noNote, host, login := &o.asJSON, &o.noNote, &o.host, &o.login
 	if len(pos) != 1 {
 		return usageErr("want a park ID (pk_…) or the agent's NAME")
 	}
 	c, err := newClient(e)
 	if err != nil {
+		return err
+	}
+	if err := checkHost(c, *host); err != nil {
 		return err
 	}
 	if c.user = peerLogin(e, *login); c.user == "" {
@@ -3558,19 +3981,44 @@ var restartRefusals = map[string]string{
 }
 
 // cmdRestart ends an idle agent and starts it again in the same pane.
+// restartOpts are restart's flags (restartSpec.flags binds them).
+type restartOpts struct {
+	asJSON, force, all, dry bool
+	login, kind, host       string
+}
+
+func (o *restartOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.BoolVar(&o.force, "force-schedule", false, "restart even though the session has a loop or wakeup scheduled (a restart ends it)")
+	fs.StringVar(&o.login, "login", "", "the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
+	fs.BoolVar(&o.all, "all", false, "restart every eligible agent of --kind on --host, one at a time")
+	fs.StringVar(&o.kind, "kind", "", "with --all: the agent kind")
+	fs.StringVar(&o.host, "host", "", "with --all: the host whose agents are restarted")
+	fs.BoolVar(&o.dry, "dry-run", false, "with --all: list what would be restarted or refused and change nothing")
+}
+
+var restartSpec = &cmdSpec{
+	name:         "restart",
+	flags:        func(fs *flag.FlagSet) { new(restartOpts).bind(fs) },
+	summary:      "restart an idle agent in its own pane on the same session, keeping its flags where they can be read (claude, pi, opencode); use it after a key or config change a running agent does not pick up; --all restarts every eligible agent of one kind on one host in turn (coordinators are skipped, a refusal does not stop the rest, --dry-run only lists). The user's alone",
+	args:         "AGENT | --all --kind KIND --host HOST",
+	enums:        map[string]enum{"kind": oneOf(park.Kinds...)},
+	placeholders: map[string]string{"host": "HOST", "login": "LOGIN"},
+	examples: []string{
+		`comebye restart feat-x --login you@example.com`,
+		`comebye restart --all --kind claude --host myhost --dry-run --login you@example.com`,
+	},
+}
+
 func cmdRestart(e *Env, args []string) error {
+	var o restartOpts
 	fs := flag.NewFlagSet("restart", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	force := fs.Bool("force-schedule", false, "restart even though the session has a loop or wakeup scheduled (a restart ends it)")
-	login := fs.String("login", "", "the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
-	all := fs.Bool("all", false, "restart every eligible agent of --kind on --host, one at a time")
-	kind := fs.String("kind", "", "with --all: the agent kind (claude, pi or opencode)")
-	host := fs.String("host", "", "with --all: the host whose agents are restarted")
-	dry := fs.Bool("dry-run", false, "with --all: list what would be restarted or refused and change nothing")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, restartSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, force, login, all, kind, host, dry := &o.asJSON, &o.force, &o.login, &o.all, &o.kind, &o.host, &o.dry
 	if *all {
 		if len(pos) != 0 || *kind == "" || *host == "" || *force {
 			return usageErr("restart --all wants --kind K and --host H, no AGENT and no --force-schedule")
@@ -3650,6 +4098,9 @@ func cmdRestart(e *Env, args []string) error {
 func restartAll(e *Env, kind, host string, dry, asJSON bool, login string) error {
 	c, err := newClient(e)
 	if err != nil {
+		return err
+	}
+	if err := checkHost(c, host); err != nil {
 		return err
 	}
 	if c.user = peerLogin(e, login); c.user == "" {

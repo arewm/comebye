@@ -102,7 +102,7 @@ func (s *Server) autoCleanOne(e ledger.Entry) {
 		log.Printf("auto cleanup of %s: %v", e.ID, err)
 		return
 	}
-	s.queueLine("cleanup", e.ID, e.ID, autoCleanLine(e))
+	s.queueLine(evCleanup, e.ID, e.ID, autoCleanLine(e))
 }
 
 // autoCleanLine is the one line the coordinator gets.

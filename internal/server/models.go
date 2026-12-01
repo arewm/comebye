@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jhjaggars/comebye/internal/vocab"
 )
 
 // Choosing a model at launch: which kinds take one, how it reaches the
@@ -33,7 +35,7 @@ const modelCatalogTTL = 5 * time.Minute
 const modelListTimeout = 20 * time.Second
 
 // thinkingLevels are pi's --thinking values.
-var thinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+var thinkingLevels = vocab.ThinkingLevels
 
 // modelRe is what a model name may look like. The name is typed into the
 // agent's pane by a shell, so it stays within characters no shell treats
@@ -50,7 +52,7 @@ var modelFlag = map[string]string{
 }
 
 // modelKinds lists the kinds that take a model, in the order they are shown.
-var modelKinds = []string{"pi", "claude", "codex", "gemini", "opencode"}
+var modelKinds = vocab.ModelKinds
 
 // modelError is a request's model that cannot be used, ready to answer.
 type modelError struct{ code, message string }

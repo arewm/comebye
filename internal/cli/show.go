@@ -10,16 +10,41 @@ import (
 // cmdShow declares the document the user should read beside an agent's
 // chat (the app's Doc panel). The hub checks the file at once, so an agent
 // hears here that the panel will not open it.
+// showOpts are show's flags (showSpec.flags binds them).
+type showOpts struct {
+	asJSON, clear  bool
+	section, agent string
+}
+
+func (o *showOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.section, "section", "", "the heading to open the document at")
+	fs.BoolVar(&o.clear, "clear", false, "stop showing a document")
+	fs.StringVar(&o.agent, "agent", "", "the agent whose panel it is (yours by default)")
+}
+
+var showSpec = &cmdSpec{
+	name:         "show",
+	flags:        func(fs *flag.FlagSet) { new(showOpts).bind(fs) },
+	summary:      "put a document (.md, .markdown, .txt, .html in your worktree or under home) in the Doc panel beside your chat, opened at a heading; --clear takes it away. The user sees it live as you edit it",
+	args:         "FILE | --clear",
+	placeholders: map[string]string{"section": "HEADING", "agent": "AGENT"},
+	examples: []string{
+		`comebye show docs/plan.md`,
+		`comebye show docs/plan.md --section "Slice 4"`,
+		`comebye show --clear`,
+	},
+}
+
 func cmdShow(e *Env, args []string) error {
+	var o showOpts
 	fs := flag.NewFlagSet("show", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	section := fs.String("section", "", "the heading to open the document at")
-	clear := fs.Bool("clear", false, "stop showing a document")
-	who := fs.String("agent", "", "the agent whose panel it is (yours by default)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, showSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, section, clear, who := &o.asJSON, &o.section, &o.clear, &o.agent
 	if *clear && (len(pos) > 0 || *section != "") {
 		return usageErr("--clear takes no FILE or --section")
 	}

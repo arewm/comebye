@@ -14,15 +14,39 @@ func recordDelivery(c *client, agentID string, pages, notCaptured []string) ([]b
 	return c.raw("POST", "/api/deliveries", nil, map[string]any{"agent_id": agentID, "pages": pages, "not_captured": notCaptured})
 }
 
+// deliverOpts are deliver's flags (deliverSpec.flags binds them).
+type deliverOpts struct {
+	asJSON      bool
+	notCaptured multiText
+}
+
+func (o *deliverOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.Var(&o.notCaptured, "not-captured", "something your pages do NOT hold (code, a data file…): while set, your files and commits still count as work to keep (repeatable)")
+}
+
+var deliverSpec = &cmdSpec{
+	name:         "deliver",
+	flags:        func(fs *flag.FlagSet) { new(deliverOpts).bind(fs) },
+	summary:      "record the Pages (pg_… ids from `publish`) that capture an agent's work; yours by default. When the agent is marked --discard, its uncommitted notes and local commits then show as captured in the removal review, and the user discards every such session with one confirmation",
+	args:         "[AGENT] PAGE…",
+	placeholders: map[string]string{"not-captured": "TEXT"},
+	examples: []string{
+		`comebye deliver pg_0123456789`,
+		`comebye deliver research-y pg_0123456789 pg_abcdef0123`,
+		`comebye deliver pg_0123456789 --not-captured "the raw CSV in data/"`,
+	},
+}
+
 func cmdDeliver(e *Env, args []string) error {
+	var o deliverOpts
 	fs := flag.NewFlagSet("deliver", flag.ContinueOnError)
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	var notCaptured multiText
-	fs.Var(&notCaptured, "not-captured", "something your pages do NOT hold (code, a data file…): while set, your files and commits still count as work to keep (repeatable)")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	pos, err := parseCmd(e, deliverSpec, fs, args)
 	if err != nil {
 		return err
 	}
+	asJSON, notCaptured := &o.asJSON, o.notCaptured
 	var pages []string
 	agent := ""
 	for _, p := range pos {

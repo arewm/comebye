@@ -24,6 +24,9 @@ type Query struct {
 // Dimensions a query may group or filter by.
 var Dimensions = []string{"kind", "model", "host", "project", "role", "purpose", "handoff", "session"}
 
+// Buckets are the spans a series is cut into; anything else is a day.
+var Buckets = []string{"hour", "day"}
+
 // Total is a Tokens with its derived figures.
 type Total struct {
 	Tokens

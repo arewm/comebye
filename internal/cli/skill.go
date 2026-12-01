@@ -15,19 +15,47 @@ import (
 // It writes only under $HOME/.claude/skills/comebye-pages and
 // $HOME/.pi/agent/skills/comebye-pages, and never replaces a SKILL.md the
 // user edited unless --force (which keeps the old one as SKILL.md.bak).
+// skillOpts are skill's flags (skillSpec.flags binds them).
+type skillOpts struct{ claude, pi, force, asJSON bool }
+
+func (o *skillOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.claude, "claude", false, "only claude (~/.claude/skills)")
+	fs.BoolVar(&o.pi, "pi", false, "only pi (~/.pi/agent/skills)")
+	fs.BoolVar(&o.force, "force", false, "install: replace a SKILL.md you edited (kept as SKILL.md.bak)")
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+}
+
+var skillSpec = &cmdSpec{
+	name:    "skill",
+	flags:   func(fs *flag.FlagSet) { new(skillOpts).bind(fs) },
+	summary: "install the comebye-pages skill (how to make a good page) where claude (~/.claude/skills) and pi (~/.pi/agent/skills) find it, or say whether it is there and current; never replaces a copy you edited unless --force",
+	common:  []string{"claude", "pi", "json"},
+	examples: []string{
+		`comebye skill status`,
+		`comebye skill install --claude`,
+		`comebye skill install --force`,
+	},
+	verbs: []verbSpec{
+		{name: "install", summary: "write the skill (both harnesses unless --claude or --pi)", flags: []string{"force"},
+			examples: []string{`comebye skill install`, `comebye skill install --pi --force`}},
+		{name: "status", summary: "whether the skill is there and current",
+			examples: []string{`comebye skill status --json`}},
+	},
+}
+
 func cmdSkill(e *Env, args []string) error {
+	var o skillOpts
 	fs := flag.NewFlagSet("skill", flag.ContinueOnError)
-	claude := fs.Bool("claude", false, "only claude (~/.claude/skills)")
-	pi := fs.Bool("pi", false, "only pi (~/.pi/agent/skills)")
-	force := fs.Bool("force", false, "install: replace a SKILL.md you edited (kept as SKILL.md.bak)")
-	asJSON := fs.Bool("json", false, "machine-readable output")
-	pos, err := parse(fs, args)
+	o.bind(fs)
+	v, rest, err := parseVerb(e, skillSpec, fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 || (pos[0] != "install" && pos[0] != "status") {
-		return usageErr("want skill install or skill status")
+	if err := noArgs(rest); err != nil {
+		return err
 	}
+	claude, pi, force, asJSON := &o.claude, &o.pi, &o.force, &o.asJSON
+	pos := []string{v.name}
 	var names []string
 	if *claude {
 		names = append(names, "claude")

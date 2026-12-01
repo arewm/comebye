@@ -91,8 +91,6 @@ func (s *Server) pushlessOf(host string) *pushlessFetchSettings {
 }
 
 const (
-	evPushFetch = "push-fetch" // the hub brought a push-less host's branch back, or could not
-
 	// pushFetchRetry is how long a failed fetch waits before the hub-check
 	// may try it again for the same report.
 	pushFetchRetry = 5 * time.Minute

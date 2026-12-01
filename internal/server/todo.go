@@ -23,6 +23,7 @@ import (
 
 	"github.com/jhjaggars/comebye/internal/herdr"
 	"github.com/jhjaggars/comebye/internal/ledger"
+	"github.com/jhjaggars/comebye/internal/vocab"
 )
 
 // The to-do list: questions and decisions the user has to deal with, and
@@ -38,10 +39,10 @@ import (
 // the coordinator.
 
 const (
-	TodoOpen     = "open"     // waiting for the user (or for someone to do it)
-	TodoAnswered = "answered" // the answer is in; it has still to reach whoever waits
-	TodoDone     = "done"     // the answer was relayed / the action happened
-	TodoDropped  = "dropped"
+	TodoOpen     = vocab.TodoOpen     // waiting for the user (or for someone to do it)
+	TodoAnswered = vocab.TodoAnswered // the answer is in; it has still to reach whoever waits
+	TodoDone     = vocab.TodoDone     // the answer was relayed / the action happened
+	TodoDropped  = vocab.TodoDropped
 
 	todoMaxQuestion = 300
 	todoMaxContext  = 8 << 10
@@ -58,7 +59,15 @@ const (
 	todoNoticeExpired = "expired"
 )
 
-var todoKinds = map[string]bool{"decision": true, "action": true, "followup": true, "release": true, "review": true, "approval": true}
+// todoKinds are the kinds an item may have: the ones `todo add` files
+// (vocab.TodoAddKinds, which the CLI checks too) and approval.
+var todoKinds = func() map[string]bool {
+	m := map[string]bool{vocab.TodoApproval: true}
+	for _, k := range vocab.TodoAddKinds {
+		m[k] = true
+	}
+	return m
+}()
 
 // TodoLink points at something the item is about: a URL (PR, artifact,
 // report) and/or a handoff entry.

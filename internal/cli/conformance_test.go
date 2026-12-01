@@ -13,24 +13,16 @@ import (
 	"testing"
 )
 
-// The conformance test holds every command on a spec (spec.go) to the
-// rules of issue #145: help from the command's own flags with examples,
-// usage errors that exit 2 and name what is valid, and none of it touching
-// the hub. Commands not yet moved are on notOnSpec; each slice moves some
-// and takes them off.
+// The conformance test holds every command to the rules of issue #145:
+// each is on a spec (spec.go), with help from the command's own flags and
+// examples, usage errors that exit 2 and name what is valid, and none of it
+// touching the hub. There is no allow-list: a new command fails
+// TestConformanceEveryCommand until it has a spec.
 //
 // Enum flags check their values (TestConformanceEnums). Still to come
 // with later slices: "0 …" empty states and "total":0, and a byte budget for --json lists.
 // The front door (Front: a bare or unknown first word never reaches the
 // server) is held at the end of this file.
-
-// notOnSpec are the commands not yet on a spec. Shrink it; never grow it.
-var notOnSpec = []string{
-	"archived", "inspect", "model", "models", "plan", "release", "cancel", "queue", "skill", "mod", "mark",
-	"show", "deliver", "scratch", "park", "restart", "parked", "resume", "sweep",
-	"unmark", "reask", "settings", "peer", "playbook", "presets",
-	"idle", "upgrade", "signin", "whoami", "api", "steward",
-}
 
 // noNetwork fails the test on any HTTP request.
 type noNetwork struct{ t *testing.T }
@@ -67,31 +59,24 @@ func specFlagNames(s *cmdSpec) []string {
 	return n
 }
 
-func TestConformanceAllowList(t *testing.T) {
-	waiting := map[string]bool{}
-	for _, n := range notOnSpec {
-		if waiting[n] {
-			t.Errorf("%s is on notOnSpec twice", n)
-		}
-		waiting[n] = true
-		if specs[n] != nil {
-			t.Errorf("%s is on a spec now: take it off notOnSpec", n)
-		}
-	}
+// Every command is on a spec; only help and version (no flags, no verbs)
+// are not.
+func TestConformanceEveryCommand(t *testing.T) {
 	known := map[string]bool{}
 	for _, c := range commands {
 		known[c.name] = true
 		if c.run == nil {
-			continue // help
+			if c.name != "help" && c.name != "version" {
+				t.Errorf("command %s runs nothing", c.name)
+			}
+			continue
 		}
-		if specs[c.name] == nil && !waiting[c.name] {
-			t.Errorf("command %s has no spec: describe it with a cmdSpec (spec.go)", c.name)
+		if specs[c.name] == nil {
+			t.Errorf("command %s has no spec: describe it with a cmdSpec (spec.go) and add it to specs", c.name)
 		}
 	}
-	for n := range waiting {
-		if !known[n] {
-			t.Errorf("notOnSpec names %s, which is no command", n)
-		}
+	if len(specs) != len(commands)-2 {
+		t.Errorf("%d specs for %d commands besides help and version", len(specs), len(commands)-2)
 	}
 	for n := range specs {
 		if !known[n] {
@@ -174,6 +159,12 @@ func TestConformanceSpecShape(t *testing.T) {
 		if s.args != "" {
 			t.Errorf("%s has verbs and args: args belong to the verbs", name)
 		}
+		if s.defaultVerb != "" && !slices.Contains(s.verbNames(), s.defaultVerb) {
+			t.Errorf("%s: default verb %q is not one of its verbs", name, s.defaultVerb)
+		}
+		if s.defaultVerb != "" && s.bareHelp {
+			t.Errorf("%s: a default verb and bare help", name)
+		}
 		for f := range defined {
 			if !used[f] {
 				t.Errorf("%s: flag --%s belongs to no verb (add it to a verb's flags or to common)", name, f)
@@ -245,7 +236,12 @@ func TestConformanceUsageErrors(t *testing.T) {
 	for name, s := range specs {
 		want := strings.Join(s.verbNames(), ", ")
 		var noVerb [][]string
-		if len(s.verbs) > 0 {
+		switch {
+		case len(s.verbs) == 0:
+		case s.defaultVerb != "" || s.bareHelp:
+			// The bare command lists (a hub call) or prints its help.
+			noVerb = [][]string{{name, "zz-unknown-verb"}}
+		default:
 			noVerb = [][]string{{name}, {name, "zz-unknown-verb"}}
 		}
 		for _, args := range noVerb {
@@ -346,12 +342,57 @@ func TestAgentsNoSuchHost(t *testing.T) {
 	}
 }
 
-// A command not yet on a spec still prints its own flags for --help.
-func TestFlagHelpOffSpec(t *testing.T) {
-	code, out, errb := runOffline(t, "sweep", "--help")
-	if code != 0 || errb != "" || !strings.Contains(out, "usage: comebye sweep ") ||
-		!strings.Contains(out, "  --mark-delivered\n      also mark the report-only workers") {
-		t.Fatalf("sweep --help: exit %d, stderr %q:\n%s", code, errb, out)
+// A bare command with bare help prints it; one with a default verb runs
+// that verb, the same as naming it.
+func TestConformanceBare(t *testing.T) {
+	for name, s := range specs {
+		if !s.bareHelp {
+			continue
+		}
+		_, help, _ := runOffline(t, name, "--help")
+		if code, out, errb := runOffline(t, name); code != 0 || errb != "" || out != help {
+			t.Errorf("comebye %s: exit %d, stderr %q; want its help", name, code, errb)
+		}
+	}
+	f, e, out, errb := newFake(t)
+	f.answers["GET /api/archived"] = answer{body: `{"archived":[],"count":0}`}
+	if code := run(e, "archived"); code != 0 || errb.Len() != 0 || !strings.Contains(out.String(), "(nothing archived)") {
+		t.Errorf("comebye archived: exit %d, stdout %q, stderr %q; want the list", code, out, errb)
+	}
+}
+
+// --help of a command that moved in slice 4 lists every flag with its
+// description and placeholder.
+func TestConformanceMovedHelp(t *testing.T) {
+	for args, want := range map[string]string{
+		"sweep --help":        "  --mark-delivered\n      also mark the report-only workers",
+		"settings --help":     "usage: comebye settings [VERB] [flags]",
+		"settings set --help": "  --max-workers N\n",
+		"upgrade --help":      "  --restart auto|systemd|launchd|exit\n",
+		"parked --help":       "  --host HOST\n      the host (default: this one)",
+		"restart --help":      "  --kind claude|pi|opencode\n",
+		"models --help":       "  --kind pi|claude|codex|gemini|opencode\n",
+	} {
+		code, out, errb := runOffline(t, strings.Fields(args)...)
+		if code != 0 || errb != "" || !strings.Contains(out, want) {
+			t.Errorf("%s: exit %d, stderr %q; no %q in:\n%s", args, code, errb, want, out)
+		}
+	}
+}
+
+// parked --host, models --host, resume --host and restart --all --host name a host the
+// hub knows, or exit 2 with "no such host".
+func TestNoSuchHost(t *testing.T) {
+	for _, args := range [][]string{
+		{"parked", "--host", "nosuchhost"},
+		{"models", "--host", "nosuchhost"},
+		{"resume", "pk_0123456789", "--host", "nosuchhost", "--login", "you@example.com"},
+		{"restart", "--all", "--kind", "claude", "--host", "nosuchhost", "--login", "you@example.com"},
+	} {
+		_, e, out, errb := newFake(t)
+		if code := run(e, args...); code != 2 || out.Len() != 0 || !strings.Contains(errb.String(), `no such host "nosuchhost" (the hub knows bee, kube, laharl)`) {
+			t.Errorf("%v: exit %d, stdout %q, stderr %q", args, code, out, errb)
+		}
 	}
 }
 

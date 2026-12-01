@@ -19,6 +19,12 @@ type cmdSpec struct {
 	// verbs are the command's subcommands; a verb's name may be two words
 	// ("set create").
 	verbs []verbSpec
+	// defaultVerb is the verb a line with none runs (archived: list);
+	// empty, a verb is required.
+	defaultVerb string
+	// bareHelp: the command alone prints its help (exit 0) instead of
+	// asking for a verb (api, steward).
+	bareHelp bool
 	// flags defines every flag the command takes on fs.
 	flags func(fs *flag.FlagSet)
 	// common names the flags every verb takes (e.g. "json").
@@ -198,6 +204,7 @@ func allFlags(fs *flag.FlagSet) []string {
 // hub.
 func parseVerb(e *Env, s *cmdSpec, fs *flag.FlagSet, args []string) (*verbSpec, []string, error) {
 	rest, asked := splitHelp(args)
+	asked = asked || (len(args) == 0 && s.bareHelp)
 	pos, err := parse(fs, rest)
 	if asked {
 		// Help wins over any other mistake on the line.
@@ -214,6 +221,9 @@ func parseVerb(e *Env, s *cmdSpec, fs *flag.FlagSet, args []string) (*verbSpec, 
 			return nil, nil, flagErr(err, fs.Name()+" "+v.name, s.verbFlags(v))
 		}
 		return nil, nil, flagErr(err, fs.Name(), allFlags(fs))
+	}
+	if len(pos) == 0 && s.defaultVerb != "" {
+		pos = []string{s.defaultVerb}
 	}
 	if len(pos) == 0 {
 		return nil, nil, s.wantVerbs("")
@@ -276,9 +286,17 @@ func (s *cmdSpec) usageLine() string {
 	}
 	var parts []string
 	for _, v := range s.verbs {
-		parts = append(parts, strings.TrimSpace(v.name+" "+v.args))
+		p := strings.TrimSpace(v.name + " " + v.args)
+		if v.name == s.defaultVerb {
+			p = strings.TrimSpace("[" + v.name + "] " + v.args)
+		}
+		parts = append(parts, p)
 	}
-	return strings.Join(parts, " | ") + "  [flags]"
+	fl := "  [flags]"
+	if len(allFlags(s.flagSet())) == 0 {
+		fl = ""
+	}
+	return strings.Join(parts, " | ") + fl
 }
 
 func writeCmdHelp(w io.Writer, s *cmdSpec, fs *flag.FlagSet) {
@@ -294,12 +312,21 @@ func writeCmdHelp(w io.Writer, s *cmdSpec, fs *flag.FlagSet) {
 		}
 		return
 	}
-	fmt.Fprintf(w, "usage: comebye %s VERB [flags]\n\n%s\n\nVerbs:\n", s.name, s.summary)
+	verb := "VERB"
+	if s.defaultVerb != "" {
+		verb = "[VERB]"
+	}
+	fmt.Fprintf(w, "usage: comebye %s %s [flags]\n\n%s\n\nVerbs:\n", s.name, verb, s.summary)
 	for _, v := range s.verbs {
 		fmt.Fprintf(w, "  %s\n      %s\n", strings.TrimSpace(v.name+" "+v.args), v.summary)
 	}
-	fmt.Fprintln(w, "\nFlags:")
-	writeFlags(w, fs, nil, s)
+	if s.defaultVerb != "" {
+		fmt.Fprintf(w, "\nWith no verb, comebye %s is comebye %s %s.\n", s.name, s.name, s.defaultVerb)
+	}
+	if len(allFlags(fs)) > 0 {
+		fmt.Fprintln(w, "\nFlags:")
+		writeFlags(w, fs, nil, s)
+	}
 	writeExamples(w, s.examples)
 	if s.schema != "" {
 		fmt.Fprintf(w, "\n%s\n", strings.TrimRight(s.schema, "\n"))
@@ -338,7 +365,7 @@ func writeExamples(w io.Writer, ex []string) {
 
 // writeFlags prints fs's flags (only those named in only, when it is not
 // nil), sorted, each with its value placeholder, description and default.
-// s (nil for a command not on a spec) names enum values and placeholders.
+// s names enum values and placeholders.
 func writeFlags(w io.Writer, fs *flag.FlagSet, only []string, s *cmdSpec) {
 	keep := map[string]bool{}
 	for _, n := range only {
@@ -420,19 +447,4 @@ func zeroDefault(f *flag.Flag) bool {
 		return true
 	}
 	return false
-}
-
-// flagHelp is the generic help of a command not yet on a spec: its usage
-// line and summary, then the flags its FlagSet defines.
-func flagHelp(w io.Writer, c command, fs *flag.FlagSet) {
-	fmt.Fprintf(w, "usage: comebye %s %s\n\n%s\n", c.name, c.args, c.summary)
-	if fs == nil {
-		return
-	}
-	n := 0
-	fs.VisitAll(func(*flag.Flag) { n++ })
-	if n > 0 {
-		fmt.Fprintln(w, "\nFlags:")
-		writeFlags(w, fs, nil, nil)
-	}
 }

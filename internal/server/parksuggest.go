@@ -354,5 +354,5 @@ func (s *Server) autoPark(ctx context.Context, a herdr.AgentInfo, key string, no
 	}
 	s.auditBy(ledger.AuditEvent{Action: "park.auto", By: "hub", OK: true, Host: a.Host,
 		Detail: fmt.Sprintf("%s parked automatically after a day idle (%s) (record %s)", a.Name, why, id)})
-	s.queueLine("park", id, id, fmt.Sprintf("%s was parked automatically (%s); resume it from Recently closed.", a.Name, why))
+	s.queueLine(evPark, id, id, fmt.Sprintf("%s was parked automatically (%s); resume it from Recently closed.", a.Name, why))
 }

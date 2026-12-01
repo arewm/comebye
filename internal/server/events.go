@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jhjaggars/comebye/internal/vocab"
 )
 
 // The event store is the hub's log of what it handled itself: a worker
@@ -34,13 +36,22 @@ const (
 	eventTextMax = 400
 )
 
-// Event kinds. A kind is part of the CLI's --kind filter.
+// Event kinds. They are defined once, in package vocab, which the CLI's
+// --kind filter reads too; events_test.go holds every logEvent and
+// queueLine call to one of these.
 const (
-	evLanded    = "landed"    // work landed (CI not failed)
-	evPark      = "park"      // an idle agent parked automatically
-	evBlocked   = "blocked"   // an agent is waiting on the user at a dialog
-	evUnblocked = "unblocked" // that dialog cleared
-	evHeld      = "held"      // a queued prompt still held for typing
+	evLanded      = vocab.EventLanded
+	evPark        = vocab.EventPark
+	evAutoremove  = vocab.EventAutoremove
+	evCleanup     = vocab.EventCleanup
+	evSweep       = vocab.EventSweep
+	evBlocked     = vocab.EventBlocked
+	evUnblocked   = vocab.EventUnblocked
+	evHeld        = vocab.EventHeld
+	evRelay       = vocab.EventRelay
+	evRelayFailed = vocab.EventRelayFailed
+	evArchive     = vocab.EventArchive
+	evPushFetch   = vocab.EventPushFetch
 )
 
 // Event is one thing the hub handled.
