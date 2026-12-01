@@ -59,7 +59,7 @@ type boardOpts struct {
 }
 
 func (o *boardOpts) bind(fs *flag.FlagSet) {
-	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output (the hub's /api/board answer)")
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output (the hub's /api/board answer, with total, the items in every lane, and help)")
 }
 
 var boardSpec = &cmdSpec{
@@ -88,13 +88,6 @@ func cmdBoard(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *asJSON {
-		data, err := c.raw("GET", "/api/board", nil, nil)
-		if err != nil {
-			return err
-		}
-		return rawJSON(e, data)
-	}
 	var v struct {
 		Lanes []boardLane `json:"lanes"`
 	}
@@ -105,6 +98,35 @@ func cmdBoard(e *Env, args []string) error {
 	if err := json.Unmarshal(data, &v); err != nil {
 		return fmt.Errorf("unexpected answer: %v", err)
 	}
+	// The board is lanes, not one list: emitList does not fit it, but it
+	// says how many items it holds, and an empty board says so.
+	total := 0
+	for _, l := range v.Lanes {
+		total += l.Count
+	}
+	zero := "0 items on the board: every lane is empty"
+	if *asJSON {
+		// The hub's answer, with the total and a hint beside it.
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(data, &m); err != nil {
+			return fmt.Errorf("unexpected answer: %v", err)
+		}
+		help := []string{"`comebye ledger` lists the handoffs; `comebye todo list` the to-do items"}
+		if total == 0 {
+			help = []string{zero}
+		}
+		out := ordered{{"lanes", m["lanes"]}, {"total", total}, {"help", help}}
+		for _, k := range sortedKeys(m) {
+			if k != "lanes" && k != "total" && k != "help" {
+				out = append(out, kv{k, m[k]})
+			}
+		}
+		return jsonOut(e, out)
+	}
+	if total == 0 {
+		fmt.Fprintln(e.Stdout, zero)
+		return nil
+	}
 	now := e.Now()
 	var parts []string
 	for _, l := range v.Lanes {
@@ -112,9 +134,6 @@ func cmdBoard(e *Env, args []string) error {
 		dl := l.digestLane()
 		dl.Name = name
 		parts = append(parts, strings.TrimRight(digest.FormatLane(dl, now), "\n"))
-	}
-	if len(parts) == 0 {
-		parts = append(parts, "(the board is empty)")
 	}
 	fmt.Fprintln(e.Stdout, strings.Join(parts, "\n\n"))
 	return nil

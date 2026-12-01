@@ -165,9 +165,12 @@ func applyScope(in *digest.Input, sc coordScope, plans []apiPlan) {
 // ---- list ----
 
 func cmdCoordList(e *Env, o *coordOpts, pos []string) error {
-	asJSON := &o.json
 	if len(pos) > 0 {
 		return usageErr("unexpected argument %q", pos[0])
+	}
+	o.out.asJSON = o.json
+	if err := o.out.check(); err != nil {
+		return err
 	}
 	c, err := newClient(e)
 	if err != nil {
@@ -181,25 +184,34 @@ func cmdCoordList(e *Env, o *coordOpts, pos []string) error {
 	if w, err := c.getWhoami(); err == nil {
 		me = w.Agent
 	}
-	if *asJSON {
-		type row struct {
-			apiCoordinator
-			StateFile string `json:"state_file"`
-			You       bool   `json:"you,omitempty"`
-		}
-		rows := make([]row, 0, len(cs))
-		for _, co := range cs {
-			rows = append(rows, row{co, coordStatePath(e, co.Name, co.Main), co.ID == me})
-		}
-		return jsonOut(e, map[string]any{"coordinators": rows})
+	rows := make([]coordRow, 0, len(cs))
+	for _, co := range cs {
+		rows = append(rows, coordRow{co, coordStatePath(e, co.Name, co.Main), co.ID == me})
 	}
-	if len(cs) == 0 {
-		fmt.Fprintln(e.Stdout, "no coordinator is registered")
+	l := listOut[coordRow]{items: rows, searched: "are registered with the hub",
+		hints: []string{"start one from the app's \"+\" sheet (Coordinator), or with `comebye coordinator new NAME` (the user's alone)"}}
+	return emitList(e, &o.out, coordList, l, func(rows []coordRow, total string) error {
+		return printCoordList(e, c, me, rows, total)
+	})
+}
+
+// coordRow is one coordinator of coordinator list.
+type coordRow struct {
+	apiCoordinator
+	StateFile string `json:"state_file"`
+	You       bool   `json:"you,omitempty"`
+}
+
+// printCoordList is coordinator list's table.
+func printCoordList(e *Env, c *client, me string, rows []coordRow, total string) error {
+	if len(rows) == 0 {
+		fmt.Fprintln(e.Stdout, total)
 		return nil
 	}
 	tw := tabwriter.NewWriter(e.Stdout, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tMAIN\tHOST/PANE\tSTATUS\tHANDOFFS\tTO-DOS\tPLANS\tSTATE FILE")
-	for _, co := range cs {
+	for _, r := range rows {
+		co := r.apiCoordinator
 		name := dash(co.Name)
 		if co.ID == me {
 			name += " *"
@@ -217,6 +229,7 @@ func cmdCoordList(e *Env, o *coordOpts, pos []string) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	fmt.Fprintln(e.Stdout, total)
 	if me != "" {
 		fmt.Fprintln(e.Stdout, "\n* you. Open counts are each coordinator's own (work nobody owns counts as main's).")
 	}

@@ -972,7 +972,7 @@ The user does these; nothing in this repository touches the cluster.
    `comebye-provisioner-tailscale-auth` (key `authkey`, a tagged key, first start only) and, only
    for create, `comebye-provisioner-tailscale-oauth` (key `tailscale-oauth`).
 4. Let the hub admit the pod: the same `-ts-allow-cap` grant the other peers use, and either
-   `comebye peers add` once or `-peer-self-register` on the hub with `COMEBYE_ANNOUNCE` on the pod.
+   `comebye peer add` once or `-peer-self-register` on the hub with `COMEBYE_ANNOUNCE` on the pod.
 5. Leave the hub's own manifest alone: its `-provision-host` default is unchanged. A VM that this pod
    and the default node both list is started and stopped through the pod (see
    [Start and Stop from the app](#start-and-stop-from-the-app)).

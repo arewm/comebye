@@ -58,13 +58,13 @@ func TestArchiveAndRecallCommands(t *testing.T) {
 		t.Fatalf("%v %s", err, out)
 	}
 	out, err := runR("recall", "search", "zebra", "--since", "2026-10-01", "--until", "2026-11-01")
-	if err != nil || !strings.Contains(out, "33333333") || !strings.Contains(out, "october migration") || strings.Contains(out, "nothing found") {
+	if err != nil || !strings.Contains(out, "33333333") || !strings.Contains(out, "october migration") || strings.Contains(out, "0 sessions") {
 		t.Fatalf("%v %s", err, out)
 	}
 	if out, err = runR("recall", "ask", "we once planned the zebra migration, what happened"); err != nil || !strings.Contains(out, "october migration") || !strings.Contains(out, "[t-") || !strings.Contains(out, "outcome:") {
 		t.Fatalf("%v %s", err, out)
 	}
-	if out, _ = runR("recall", "list", "--since", "2026-11-01"); !strings.Contains(out, "nothing found") {
+	if out, _ = runR("recall", "list", "--since", "2026-11-01"); !strings.Contains(out, "0 sessions are in the index --since 2026-11-01\n") {
 		t.Fatalf("%s", out)
 	}
 	if out, err = runR("archive", "delete", "3333"); err != nil || !strings.Contains(out, "would delete") {
@@ -73,7 +73,7 @@ func TestArchiveAndRecallCommands(t *testing.T) {
 	if out, err = runR("archive", "delete", "3333", "--yes"); err != nil || !strings.Contains(out, "deleted claude") {
 		t.Fatalf("%v %s", err, out)
 	}
-	if out, _ = runR("recall", "search", "zebra"); !strings.Contains(out, "nothing found") {
+	if out, _ = runR("recall", "search", "zebra"); !strings.Contains(out, "0 sessions match \"zebra\"\n") {
 		t.Fatalf("deleted session still found: %s", out)
 	}
 	if out, _ = runR("archive", "run"); !strings.Contains(out, "0 segments written") {
@@ -308,7 +308,7 @@ func TestAllHostsIfChangedAndVerifyCommands(t *testing.T) {
 	if !strings.Contains(threads, "2 sessions on hub,laharl") {
 		t.Errorf("threads --host:\n%s", threads)
 	}
-	if s := recall("hub", "recall", "threads", "--host", "lah"); !strings.Contains(s, "nothing found") {
+	if s := recall("hub", "recall", "threads", "--host", "lah"); !strings.Contains(s, "0 threads are in the index --host lah\n") {
 		t.Errorf("a part of a host name should not match:\n%s", s)
 	}
 

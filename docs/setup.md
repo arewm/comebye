@@ -553,7 +553,7 @@ on any hub:
 | Peers, the agent list, push and ntfy notifications, release | Work: the hub merges its peers' agents and notifies for them. |
 | Archive and `recall` search | Searching works (it reads the index, `-recall-index`). The server ships a transcript copy only when a **local** agent is removed, so a hub-only hub ships none. |
 | The app's host list | The hub's own host shows **"no agents here"** (`no_agents` in `/api/hosts`), not an error or a bare 0. Its peers' hosts are listed as usual. |
-| Launching (the + button, Coordinator preset, `comebye launch`), workers, repo checks | Not on the hub itself: `403 launch_disabled`, and the app greys out the hub's host in the launch form and starts on a peer. On a peer they work through the hub. |
+| Launching (the + button, Coordinator preset, `comebye handoff`), workers, repo checks | Not on the hub itself: `403 launch_disabled`, and the app greys out the hub's host in the launch form and starts on a peer. On a peer they work through the hub. |
 | Keys, answers, dialogs, images, output and prompts for a **local** pane | There are none: `409 no_herdr` ("this hub hosts no agents"). Peers' agents are reached through the proxy as before. |
 | Daily repository fsck | Nothing local to check; peers report their own. |
 

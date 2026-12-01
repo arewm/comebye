@@ -47,12 +47,25 @@ type apiPeer struct {
 type peerOpts struct {
 	asJSON     bool
 	login, tag string
+	out        outOpts
 }
 
 func (o *peerOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
 	fs.StringVar(&o.login, "login", "", "the Tailscale login to act as (one of the hub's -ts-allow-login; default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
 	fs.StringVar(&o.tag, "tag", "", "add: the tailnet tag the peer is expected to carry (tag:worker); recorded only")
+	o.out.bindOut(fs)
+}
+
+// peerList is peer list's items: the hub's peers (peerView in
+// internal/server/peers.go).
+var peerList = &listSpec{
+	cmd:      "peer list",
+	noun:     "peers",
+	defaults: []string{"name", "status", "agents", "version", "version_mismatch", "source"},
+	fields:   []string{"name", "status", "agents", "version", "source", "urls", "added_by", "added_at", "tag", "error", "class", "version_mismatch"},
+	extras:   []string{"version"},
+	next:     []string{"`comebye peer show NAME` prints one peer with its agent kinds, models and settings"},
 }
 
 var peerSpec = &cmdSpec{
@@ -60,14 +73,14 @@ var peerSpec = &cmdSpec{
 	flags:        func(fs *flag.FlagSet) { new(peerOpts).bind(fs) },
 	summary:      "(hub, the user's alone) the hub's peers: list them with their status and version, add one live, or remove a dynamic one; peers set with -peers are listed but only changed by editing the hub's environment",
 	common:       []string{"json", "login"},
-	placeholders: map[string]string{"login": "LOGIN", "tag": "TAG"},
+	placeholders: map[string]string{"login": "LOGIN", "tag": "TAG", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
 		`comebye peer list --login you@example.com`,
 		`comebye peer add myhost https://myhost.example.ts.net --login you@example.com`,
 		`comebye peer remove myhost --login you@example.com`,
 	},
 	verbs: []verbSpec{
-		{name: "list", summary: "every peer with its status, agents and version",
+		{name: "list", summary: "every peer with its status, agents and version", flags: []string{"fields", "limit", "full"}, list: peerList,
 			examples: []string{`comebye peer list --login you@example.com`}},
 		{name: "show", args: "NAME", summary: "one peer",
 			examples: []string{`comebye peer show myhost --login you@example.com`}},
@@ -104,51 +117,32 @@ func cmdPeer(e *Env, args []string) error {
 		if len(pos) != 1 {
 			return usageErr("peer list takes no arguments")
 		}
+		o.out.asJSON = *asJSON
+		if err := o.out.check(); err != nil {
+			return err
+		}
 		data, err := c.raw("GET", "/api/peers", nil, nil)
 		if err != nil {
 			return err
-		}
-		if *asJSON {
-			return rawJSON(e, data)
 		}
 		var r struct {
 			Peers   []apiPeer `json:"peers"`
 			Version string    `json:"version"`
 		}
+		var raw struct {
+			Peers []json.RawMessage `json:"peers"`
+		}
 		if err := json.Unmarshal(data, &r); err != nil {
 			return fmt.Errorf("unexpected answer: %v", err)
 		}
-		if len(r.Peers) == 0 {
-			fmt.Fprintln(e.Stdout, "(no peers; add one with `comebye peer add NAME https://NAME.tailnet.ts.net`)")
-			return nil
+		l := listOut[apiPeer]{items: r.Peers, extra: map[string]any{"version": r.Version}, searched: "are known to the hub",
+			hints: []string{"`comebye peer add NAME https://NAME.tailnet.ts.net` adds one"}}
+		if json.Unmarshal(data, &raw) == nil && len(raw.Peers) == len(r.Peers) {
+			l.raw = raw.Peers
 		}
-		tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "NAME\tSOURCE\tSTATUS\tAGENTS\tVERSION\tDEFAULT\tADDRESS\tADDED")
-		defaults := peerDefaults(c, r.Peers)
-		for _, p := range r.Peers {
-			ver := p.Version
-			switch {
-			case ver == "":
-				ver = "unknown"
-			case p.VersionMismatch:
-				ver += " (differs from the hub's " + r.Version + ")"
-			}
-			added := "-"
-			if p.AddedBy != "" || p.AddedAt != nil {
-				added = strings.TrimSpace(p.AddedBy)
-				if p.AddedAt != nil {
-					added = strings.TrimSpace(added + " " + p.AddedAt.Format("2006-01-02"))
-				}
-			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", p.Name, p.Source, p.Status, p.Agents, ver, defaults[p.Name], strings.Join(p.URLs, " | "), added)
-		}
-		tw.Flush()
-		for _, p := range r.Peers {
-			if p.Status == "down" && p.Error != "" {
-				fmt.Fprintf(e.Stdout, "peer %s is down: %s\n", p.Name, p.Error)
-			}
-		}
-		return nil
+		return emitList(e, &o.out, peerList, l, func(peers []apiPeer, total string) error {
+			return printPeers(e, c, &o.out, r.Version, peers, total)
+		})
 	case "show":
 		if len(pos) != 2 {
 			return usageErr("want peer show NAME")
@@ -236,7 +230,7 @@ func peerShow(e *Env, c *client, name string, asJSON bool) error {
 		}
 	}
 	if p == nil {
-		return fmt.Errorf("no peer named %s (see `comebye peer list`)", name)
+		return fmt.Errorf("no peer named %s; `comebye peer list` lists them", name)
 	}
 	var set *apiSettings
 	var catalogs []apiCatalog
@@ -275,6 +269,42 @@ func peerShow(e *Env, c *client, name string, asJSON bool) error {
 			def = ct.Default
 		}
 		fmt.Fprintf(w, "  %s models: %d (default %s)\n", ct.Kind, len(ct.Models), def)
+	}
+	return nil
+}
+
+// printPeers is peer list's table, then the peers that are down.
+func printPeers(e *Env, c *client, o *outOpts, hubVersion string, peers []apiPeer, total string) error {
+	if len(peers) == 0 {
+		fmt.Fprintln(e.Stdout, total)
+		return nil
+	}
+	tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "NAME\tSOURCE\tSTATUS\tAGENTS\tVERSION\tDEFAULT\tADDRESS\tADDED")
+	defaults := peerDefaults(c, peers)
+	for _, p := range peers {
+		ver := p.Version
+		switch {
+		case ver == "":
+			ver = "unknown"
+		case p.VersionMismatch:
+			ver += " (differs from the hub's " + hubVersion + ")"
+		}
+		added := "-"
+		if p.AddedBy != "" || p.AddedAt != nil {
+			added = strings.TrimSpace(p.AddedBy)
+			if p.AddedAt != nil {
+				added = strings.TrimSpace(added + " " + p.AddedAt.Format("2006-01-02"))
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\n", p.Name, p.Source, p.Status, p.Agents, ver, defaults[p.Name], o.cell(strings.Join(p.URLs, " | ")), added)
+	}
+	tw.Flush()
+	fmt.Fprintln(e.Stdout, total)
+	for _, p := range peers {
+		if p.Status == "down" && p.Error != "" {
+			fmt.Fprintf(e.Stdout, "peer %s is down: %s\n", p.Name, p.Error)
+		}
 	}
 	return nil
 }

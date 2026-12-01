@@ -79,10 +79,10 @@ cb() { COMEBYE_URL="http://127.0.0.1:$port" COMEBYE_STATE_DIR="$state" HERDR_PAN
 
 trap 'rc=$?; [ $rc = 0 ] || { echo "--- hub log"; tail -40 "$d/comebye.log"; }; cleanup' EXIT
 for _ in $(seq 60); do
-  n="$(cb archived --json | jq '.count')"; [ "$n" = 4 ] && break; sleep 1
+  n="$(cb archived --json | jq '.total')"; [ "$n" = 4 ] && break; sleep 1
 done
-cb archived --json >"$d/archived.json"
-[ "$(jq '.count' "$d/archived.json")" = 4 ] || { cat "$d/archived.json"; fail "want 4 archived"; }
+cb archived --json --fields all --full --limit 0 >"$d/archived.json"
+[ "$(jq '.total' "$d/archived.json")" = 4 ] || { cat "$d/archived.json"; fail "want 4 archived"; }
 echo "--- comebye archived"; cb archived
 echo "--- comebye ledger --archived"; cb ledger --archived
 
@@ -91,11 +91,11 @@ for f in a/a.txt b/b.txt c/wip.txt d/Cargo.toml d/notes.md d/.env; do [ -e "$wt/
 [ ! -e "$wt/d/target" ] || fail "target/ is still there"
 for b in feat/unmerged poc/demo feat/dirty feat/rust; do git -C "$d/proj" rev-parse -q --verify "refs/heads/$b" >/dev/null || fail "branch $b went"; done
 git -C "$d/proj" ls-remote --exit-code origin feat/unmerged >/dev/null || fail "origin/feat/unmerged went"
-freed="$(jq '[.archived[] | select(.name=="pi-d") | .archive.build_freed][0]' "$d/archived.json")"
+freed="$(jq '[.items[] | select(.name=="pi-d") | .archive.build_freed][0]' "$d/archived.json")"
 [ "$freed" -ge 52428800 ] && [ "$freed" -lt 53000000 ] || fail "pi-d freed $freed bytes, want about 50 MB"
 total="$(jq '.build_freed' "$d/archived.json")"; echo "build output freed: $total bytes (pi-d: $freed)"
 # Their panes are closed, each with a park record.
-parks="$(jq -r '[.archived[].archive.park_id | select(. != null and . != "")] | length' "$d/archived.json")"
+parks="$(jq -r '[.items[].archive.park_id | select(. != null and . != "")] | length' "$d/archived.json")"
 [ "$parks" = 4 ] || fail "want 4 park ids, got $parks"
 live="$(curl -sf "http://127.0.0.1:$port/api/agents" | jq -r '[.. | objects | select(has("name")) | .name | select(startswith("pi-"))] | unique | join(",")')"
 [ -z "$live" ] || fail "panes still open: $live"
@@ -114,5 +114,5 @@ for _ in $(seq 20); do
   curl -sf "http://127.0.0.1:$port/api/agents" | jq -e '[.. | objects | select(.name? == "pi-a")] | length > 0' >/dev/null && break; sleep 0.5
 done
 curl -sf "http://127.0.0.1:$port/api/agents" | jq -e '[.. | objects | select(.name? == "pi-a")] | length > 0' >/dev/null || fail "pi-a was not resumed"
-[ "$(cb archived --json | jq '.count')" = 3 ] || fail "want 3 archived after the restore"
+[ "$(cb archived --json | jq '.total')" = 3 ] || fail "want 3 archived after the restore"
 echo "OK: 4 archived, source and branches kept, target/ cleared ($freed bytes), panes parked, pi-a restored and resumed"

@@ -93,6 +93,14 @@ type listSpec struct {
 	newest bool
 	// extras names the keys beside items: always, and with --fields all.
 	extras, allExtras []string
+	// next are --json's help lines for the likely next command ("comebye
+	// read ID --report reads a handoff's report"), given when there are
+	// items.
+	next []string
+	// ownLimit: the list's --limit is its own (the index's row limit, sent
+	// with the query), so emitList cuts nothing and the total is what came
+	// back.
+	ownLimit bool
 }
 
 // helpText is the help's Fields section.
@@ -134,15 +142,33 @@ type listOut[T any] struct {
 	// added with --fields all.
 	extra, more map[string]any
 	help        []string
+	// searched says what was searched, for the line an empty list prints:
+	// "0 " + noun + " " + searched ("0 handoffs match --active", "0 events
+	// in the last 24h"). Empty: "on the hub".
+	searched string
+	// hints are the help lines of an empty list (at most two): what to try
+	// instead. Text prints them as "help: …" lines; JSON carries them in
+	// help.
+	hints []string
+}
+
+// emptyLine is the line an empty list prints: what was searched.
+func emptyLine(ls *listSpec, searched string) string {
+	if searched == "" {
+		searched = "on the hub"
+	}
+	return "0 " + ls.noun + " " + searched
 }
 
 // emitList prints a list. text renders the items (after --limit) as a
 // table; total is the line to print after it ("12 handoffs", "50 of 135
-// handoffs; …"), empty when there are none.
+// handoffs; …"), or for an empty list the "0 …" line that says what was
+// searched (emptyLine), which text prints in place of the table. An empty
+// list's hints follow as "help: …" lines.
 func emitList[T any](e *Env, o *outOpts, ls *listSpec, l listOut[T], text func(items []T, total string) error) error {
 	total := len(l.items)
 	lo, hi := 0, total
-	if o.limit > 0 && total > o.limit {
+	if o.limit > 0 && total > o.limit && !ls.ownLimit {
 		if ls.tail {
 			lo = total - o.limit
 		} else {
@@ -156,15 +182,32 @@ func emitList[T any](e *Env, o *outOpts, ls *listSpec, l listOut[T], text func(i
 		more = fmt.Sprintf("%s %d of %d %s; --limit 0 shows all", which(ls), len(items), total, ls.noun)
 		help = append(help, more)
 	}
+	var hints []string // an empty list's, at most two
+	if total == 0 {
+		hints = l.hints[:min(len(l.hints), 2)]
+	}
 	if !o.asJSON {
-		line := ""
+		var line string
 		switch {
 		case more != "":
 			line = fmt.Sprintf("%d of %d %s (%s; --limit 0 shows all)", len(items), total, ls.noun, which(ls))
 		case total > 0:
 			line = fmt.Sprintf("%d %s", total, ls.noun)
+		default:
+			line = emptyLine(ls, l.searched)
 		}
-		return text(items, line)
+		if err := text(items, line); err != nil {
+			return err
+		}
+		for _, h := range hints {
+			fmt.Fprintln(e.Stdout, "help: "+h)
+		}
+		return nil
+	}
+	if total == 0 {
+		help = append(append(help, emptyLine(ls, l.searched)), hints...)
+	} else {
+		help = append(help, ls.next...)
 	}
 	maps := make([]map[string]any, len(items))
 	for i := range items {
@@ -230,7 +273,7 @@ func emitList[T any](e *Env, o *outOpts, ls *listSpec, l listOut[T], text func(i
 	if cut {
 		help = append(help, fmt.Sprintf("text over %d characters is cut ({\"text\",\"truncated\":true,\"chars\":N}); --full prints it whole", cutChars))
 	}
-	if fields != nil && o.fields == "" {
+	if fields != nil && o.fields == "" && total > 0 {
 		help = append(help, "--fields all prints every field (`comebye "+ls.cmd+" --help` names them)")
 	}
 	out := ordered{{"items", objs}, {"total", total}, {"shown", len(items)}, {"help", help}}

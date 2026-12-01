@@ -191,12 +191,48 @@ func (c *client) raw(method, path string, query url.Values, body any) ([]byte, e
 			e.message = e.message[:300]
 		}
 	}
+	if resp.StatusCode == http.StatusNotFound && e.code != "" && !strings.Contains(e.message, "comebye ") {
+		if l := notFoundList(path, e.code); l != "" {
+			e.message += "; `" + l + "` lists them"
+		}
+	}
 	if resp.StatusCode == http.StatusUnauthorized && c.user != "" {
 		e.message = "the local Comebye did not accept the login " + c.user + ": it must be one of its -ts-allow-login logins (pass --login)"
 	} else if resp.StatusCode == http.StatusUnauthorized {
 		e.message = "the local Comebye did not accept the agent token (" + c.tokenPath + "); was it created by the server that listens at " + c.base + "?"
 	}
 	return nil, e
+}
+
+// notFoundList is the command that lists what a request's id names, for a
+// not-found answer (a JSON 404 with a code) to point at: "no such to-do
+// item; `comebye todo list` lists them". Empty: no list fits.
+func notFoundList(path, code string) string {
+	switch code {
+	case "agent_not_found", "unknown_agent":
+		return "comebye agents"
+	case "unknown_plan":
+		return "comebye plan list"
+	case "unknown_peer":
+		return "comebye peer list"
+	case "unknown_host":
+		return ""
+	}
+	switch {
+	case strings.HasPrefix(path, "/api/todos/"):
+		return "comebye todo list"
+	case strings.HasPrefix(path, "/api/pages/"):
+		return "comebye pages list"
+	case strings.HasPrefix(path, "/api/queue/"):
+		return "comebye queue"
+	case strings.HasPrefix(path, "/api/plans/"):
+		return "comebye plan list"
+	case path == "/api/archived/restore":
+		return "comebye archived"
+	case path == "/api/archived", strings.HasPrefix(path, "/api/handoffs/"), strings.HasPrefix(path, "/api/ledger/"):
+		return "comebye ledger"
+	}
+	return ""
 }
 
 // How long the CLI keeps trying while the local server restarts (an upgrade
@@ -577,7 +613,7 @@ func (c *client) resolve(arg string) (target, error) {
 	if len(elsewhere) > 0 {
 		return target{}, fmt.Errorf("no agent %q on this host (%s); did you mean %s?", arg, local, strings.Join(elsewhere, " or "))
 	}
-	return target{}, fmt.Errorf("no agent named or with pane id %q (see `comebye agents`)", arg)
+	return target{}, fmt.Errorf("no agent named or with pane id %q; `comebye agents` lists them", arg)
 }
 
 // hostPath is a per-agent API path on the agent's host.

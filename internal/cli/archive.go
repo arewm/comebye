@@ -539,6 +539,9 @@ type recallOpts struct {
 	index       string
 	f           archive.Filter
 	text        int
+	// out: the lists' --fields and --full; --limit is the index's own
+	// (f.Limit), sent with the query.
+	out outOpts
 }
 
 func (o *recallOpts) bind(fs *flag.FlagSet) {
@@ -554,9 +557,72 @@ func (o *recallOpts) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.f.Ledger, "ledger", "", "a handoff id")
 	fs.IntVar(&o.f.Limit, "limit", 0, "most rows (default 30; search 15)")
 	fs.IntVar(&o.text, "text", 0, "show: also print the first N indexed messages")
+	fs.StringVar(&o.out.fields, "fields", "", "with --json: the item fields to print, comma-separated, or all (default: the list's own few, named under Fields)")
+	fs.BoolVar(&o.out.full, "full", false, fmt.Sprintf("do not cut long text (JSON strings over %d characters, table cells over %d)", cutChars, cellChars))
 }
 
-var recallFilters = []string{"since", "until", "host", "kind", "project", "branch", "ledger", "limit"}
+var recallFilters = []string{"since", "until", "host", "kind", "project", "branch", "ledger", "limit", "fields", "full"}
+
+// The recall lists. Their --limit is the index's (sent with the query), so
+// the total is what came back.
+var (
+	recallThreads = &listSpec{
+		cmd:      "recall threads",
+		noun:     "threads",
+		defaults: []string{"id", "title", "verdict", "outcome", "started", "ended"},
+		fields:   []string{"id", "title", "verdict", "outcome", "started", "ended", "brief", "hosts", "repos", "branches", "keywords", "summary", "outcomes", "sessions", "score"},
+		newest:   true,
+		ownLimit: true,
+		next:     []string{"`comebye recall show THREAD` prints a thread's outcomes and sessions"},
+	}
+	recallSessions = &listSpec{
+		cmd:      "recall list",
+		noun:     "sessions",
+		defaults: []string{"id", "host", "kind", "repo", "branch", "started", "title"},
+		fields: []string{"id", "host", "kind", "repo", "branch", "started", "title", "ended", "n_msgs", "n_sub", "ledger_id", "plan_id",
+			"ref", "summary", "first_prompt", "snippet", "role", "seq"},
+		newest:   true,
+		ownLimit: true,
+		next:     []string{"`comebye recall show SESSION --text 20` prints a session and its first messages"},
+	}
+	recallProduced = &listSpec{
+		cmd:      "recall produced",
+		noun:     "artifacts",
+		defaults: []string{"type", "ref", "session", "verdict"},
+		fields:   []string{"type", "ref", "session", "verdict", "url", "repo", "branch", "title", "rel", "detail", "seq", "sub", "ts", "patch_id", "pr"},
+		ownLimit: true,
+		next:     []string{"`comebye recall show SESSION` prints the session that made it"},
+	}
+)
+
+// recallSearched says what a recall list searched, for its "0 …" line:
+// the words and the filters.
+func recallSearched(sub string, pos []string, f archive.Filter) string {
+	var w []string
+	switch sub {
+	case "ask", "search":
+		w = append(w, fmt.Sprintf("match %q", strings.Join(pos, " ")))
+	case "todo":
+		w = append(w, "ended without landing")
+	case "commit":
+		w = append(w, "are behind commit "+strings.Join(pos, " "))
+	case "produced":
+		w = append(w, "match "+strings.Join(pos, " "))
+	default:
+		w = append(w, "are in the index")
+	}
+	for _, kv := range [][2]string{{"since", f.Since}, {"until", f.Until}, {"host", f.Host}, {"kind", f.Kind}, {"project", f.Project}, {"branch", f.Branch}, {"ledger", f.Ledger}} {
+		if kv[1] != "" {
+			w = append(w, "--"+kv[0]+" "+kv[1])
+		}
+	}
+	return strings.Join(w, " ")
+}
+
+// filtered says whether any filter narrows a recall query.
+func filtered(f archive.Filter) bool {
+	return f.Since != "" || f.Until != "" || f.Host != "" || f.Kind != "" || f.Project != "" || f.Branch != "" || f.Ledger != ""
+}
 
 var recallSpec = &cmdSpec{
 	name:         "recall",
@@ -571,21 +637,21 @@ var recallSpec = &cmdSpec{
 		`comebye recall commit 69a1ce6`,
 	},
 	verbs: []verbSpec{
-		{name: "ask", args: "QUESTION", summary: "the pieces of work that match what you remember, with how each ended", flags: recallFilters,
+		{name: "ask", args: "QUESTION", summary: "the pieces of work that match what you remember, with how each ended", flags: recallFilters, list: recallThreads,
 			examples: []string{`comebye recall ask "gpg unlock with a passkey"`, `comebye recall ask "spot prices" --project comebye --limit 5`}},
-		{name: "threads", summary: "the pieces of work (threads), newest first", flags: recallFilters,
+		{name: "threads", summary: "the pieces of work (threads), newest first", flags: recallFilters, list: recallThreads,
 			examples: []string{`comebye recall threads --since 2026-11-20`}},
-		{name: "todo", summary: "threads that ended without landing: work that may still be owed", flags: recallFilters,
+		{name: "todo", summary: "threads that ended without landing: work that may still be owed", flags: recallFilters, list: recallThreads,
 			examples: []string{`comebye recall todo --project comebye`}},
-		{name: "list", summary: "the sessions, newest first", flags: recallFilters,
+		{name: "list", summary: "the sessions, newest first", flags: recallFilters, list: recallSessions,
 			examples: []string{`comebye recall list --host myhost --kind pi`}},
-		{name: "search", args: "WORDS...", summary: "sessions whose messages contain the words", flags: recallFilters,
+		{name: "search", args: "WORDS...", summary: "sessions whose messages contain the words", flags: recallFilters, list: recallSessions,
 			examples: []string{`comebye recall search conformance test`, `comebye recall search "front door" --branch main --json`}},
 		{name: "show", args: "THREAD|SESSION", summary: "one thread (its outcomes and sessions) or one session (its commits, what it produced and, with --text, its messages)", flags: []string{"text"},
 			examples: []string{`comebye recall show t-8c8978bb`, `comebye recall show 1a2b3c4d --text 20`}},
-		{name: "commit", args: "SHA", summary: "the sessions behind a commit",
+		{name: "commit", args: "SHA", summary: "the sessions behind a commit", flags: []string{"fields", "full"}, list: recallSessions,
 			examples: []string{`comebye recall commit ba3dfc2`}},
-		{name: "produced", args: "REF", summary: "the session that produced an artifact: a commit SHA, pg_ id, owner/repo#N, owner/repo@tag, GitHub URL or sha256: digest", flags: recallFilters,
+		{name: "produced", args: "REF", summary: "the session that produced an artifact: a commit SHA, pg_ id, owner/repo#N, owner/repo@tag, GitHub URL or sha256: digest", flags: recallFilters, list: recallProduced,
 			examples: []string{`comebye recall produced pg_0123456789`, `comebye recall produced jhjaggars/comebye#145`}},
 	},
 }
@@ -653,48 +719,64 @@ func cmdRecall(e *Env, args []string) error {
 			return err
 		}
 	}
-	return printRecall(e, sub, o.json, a)
+	return printRecall(e, sub, &o, pos, a)
+}
+
+// recallList prints one of recall's lists through emitList: the total,
+// whether the index's --limit cut it, and what was searched when empty.
+func recallList[T any](e *Env, o *recallOpts, ls *listSpec, sub string, pos []string, items []T, each func(i int, it T)) error {
+	out := o.out
+	out.asJSON, out.limit = o.json, 0
+	if err := out.check(); err != nil {
+		return err
+	}
+	l := listOut[T]{items: items, searched: recallSearched(sub, pos, o.f)}
+	lim := o.f.Limit
+	if lim == 0 {
+		lim = map[string]int{"search": 15, "list": 30, "threads": 30, "todo": 30}[sub]
+	}
+	cut := ""
+	if lim > 0 && len(items) >= lim {
+		cut = fmt.Sprintf("the index stops at --limit %d; --limit %d finds more", lim, lim*4)
+		l.help = []string{cut}
+	}
+	switch {
+	case filtered(o.f):
+		l.hints = []string{"without --since, --until, --host, --kind, --project, --branch and --ledger it looks through every session"}
+	case sub == "search":
+		l.hints = []string{"`comebye recall ask \"what you remember\"` finds work by what it was about"}
+	}
+	return emitList(e, &out, ls, l, func(items []T, total string) error {
+		for i, it := range items {
+			each(i, it)
+		}
+		if cut != "" {
+			total += " (" + cut + ")"
+		}
+		fmt.Fprintln(e.Stdout, total)
+		return nil
+	})
 }
 
 // printRecall prints one recall answer.
-func printRecall(e *Env, sub string, asJSON bool, a *archive.RecallAnswer) error {
+func printRecall(e *Env, sub string, o *recallOpts, pos []string, a *archive.RecallAnswer) error {
+	asJSON := o.json
 	switch sub {
 	case "ask", "threads", "todo":
-		if asJSON {
-			return jsonOut(e, orEmpty(a.Threads))
-		}
-		if len(a.Threads) == 0 {
-			fmt.Fprintln(e.Stdout, "nothing found")
-		}
-		for i, v := range a.Threads {
+		return recallList(e, o, recallThreads, sub, pos, a.Threads, func(i int, v archive.ThreadView) {
 			printThread(e, i+1, v, sub == "ask")
-		}
-		return nil
+		})
 	case "list", "search", "commit":
-		if asJSON {
-			return jsonOut(e, orEmpty(a.Rows))
-		}
-		if len(a.Rows) == 0 {
-			fmt.Fprintln(e.Stdout, "nothing found")
-		}
-		for _, r := range a.Rows {
+		return recallList(e, o, recallSessions, sub, pos, a.Rows, func(_ int, r map[string]any) {
 			printSession(e, r)
-		}
-		return nil
+		})
 	case "produced":
 		if !a.Known {
 			return usageErr("that is not an artifact reference: give a commit SHA (7+ hex), a pg_ id, owner/repo#N, owner/repo@tag, a GitHub URL or a sha256: digest")
 		}
-		if asJSON {
-			return jsonOut(e, orEmpty(a.Items))
-		}
-		if len(a.Items) == 0 {
-			fmt.Fprintln(e.Stdout, "nothing found")
-		}
-		for _, it := range a.Items {
+		return recallList(e, o, recallProduced, sub, pos, a.Items, func(_ int, it archive.ProducedItem) {
 			printProduced(e, it, true)
-		}
-		return nil
+		})
 	case "show":
 		if v := a.Thread; v != nil {
 			if asJSON {
@@ -740,14 +822,6 @@ func printRecall(e *Env, sub string, asJSON bool, a *archive.RecallAnswer) error
 		return nil
 	}
 	return nil
-}
-
-// orEmpty keeps a JSON answer a list ([]) when nothing was found.
-func orEmpty[T any](v []T) []T {
-	if v == nil {
-		return []T{}
-	}
-	return v
 }
 
 // printProduced prints one artifact: with its session when it answers a lookup,

@@ -131,9 +131,9 @@ func TestStewardPassAgainstAHub(t *testing.T) {
 	})
 	os.WriteFile(cfg, b, 0o600)
 	queued := func() []map[string]any {
-		_, out, _ := h.cli(dir, "", env, "queue", "--json")
+		_, out, _ := h.cli(dir, "", env, "queue", "--json", "--fields", "all", "--full", "--limit", "0")
 		var v struct {
-			Queue []map[string]any `json:"queue"`
+			Queue []map[string]any `json:"items"`
 		}
 		if err := json.Unmarshal([]byte(out), &v); err != nil {
 			t.Fatalf("queue --json: %v\n%s", err, out)

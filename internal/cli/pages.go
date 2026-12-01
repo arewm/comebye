@@ -283,6 +283,7 @@ type pagesOpts struct {
 	json, mine, body, text, backfill, all, dryRun bool
 	handoff, typ, title, ctxFile                  string
 	version                                       int
+	out                                           outOpts
 }
 
 func (o *pagesOpts) bind(fs *flag.FlagSet) {
@@ -298,6 +299,18 @@ func (o *pagesOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.all, "all", false, "thumbs --backfill: every page")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "thumbs --backfill: list what would be done, render nothing")
 	fs.StringVar(&o.ctxFile, "context", "", "note: the finding's details: - for stdin, else the text itself (never a file path)")
+	o.out.bindOut(fs)
+}
+
+// pagesList is pages list's items: the hub's pages (pageMeta in
+// internal/server/pages.go), newest first.
+var pagesList = &listSpec{
+	cmd:      "pages list",
+	noun:     "pages",
+	defaults: []string{"id", "title", "kind", "version", "by", "updated_at"},
+	fields:   []string{"id", "title", "kind", "version", "by", "updated_at", "key", "agent", "host", "tagged", "handoff", "created_at", "script", "size", "versions"},
+	newest:   true,
+	next:     []string{"`comebye pages show ID --body --text` prints a page as text"},
 }
 
 var pagesSpec = &cmdSpec{
@@ -305,14 +318,14 @@ var pagesSpec = &cmdSpec{
 	summary:      "the published pages: list them, show one (with its source, or --body --text as plain text), print its link, or delete one of yours; thumbs --backfill makes the gallery thumbnails of pages that have none (run by the user or a coordinator for any page; another agent only for its own); guide prints how to make a good page (the comebye-pages skill), new prints a starter page built on the Comebye page template",
 	flags:        func(fs *flag.FlagSet) { new(pagesOpts).bind(fs) },
 	enums:        map[string]enum{"type": oneOf(pageskit.Types...)},
-	placeholders: map[string]string{"context": "TEXT|-", "handoff": "ID", "version": "N"},
+	placeholders: map[string]string{"context": "TEXT|-", "handoff": "ID", "version": "N", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
 		`comebye pages list --mine`,
 		`comebye pages show pg_0123456789 --body --text`,
 		`comebye pages new --type mockup --title "Login screen" > page.html`,
 	},
 	verbs: []verbSpec{
-		{name: "list", aliases: []string{"ls"}, summary: "the published pages, newest first", flags: []string{"mine", "handoff", "json"},
+		{name: "list", aliases: []string{"ls"}, summary: "the published pages, newest first", flags: []string{"mine", "handoff", "json", "fields", "limit", "full"}, list: pagesList,
 			examples: []string{`comebye pages list`, `comebye pages list --handoff h0123 --json`}},
 		{name: "show", args: "ID", summary: "one page's details and link; --body adds its source, --body --text its text", flags: []string{"body", "text", "version", "json"},
 			examples: []string{`comebye pages show pg_0123456789`, `comebye pages show pg_0123456789 --body --text --version 2`}},
@@ -380,40 +393,63 @@ func cmdPages(e *Env, args []string) error {
 		if len(pos) != 0 {
 			return usageErr("pages list takes flags only")
 		}
+		o.out.asJSON = o.json
+		if err := o.out.check(); err != nil {
+			return err
+		}
 		q := url.Values{}
+		l := listOut[apiPage]{searched: "are published"}
 		if o.mine {
 			q.Set("mine", "1")
+			l.searched = "are yours (--mine)"
 		}
 		if o.handoff != "" {
 			q.Set("handoff", o.handoff)
+			l.searched = "are for handoff " + o.handoff
+			if o.mine {
+				l.searched = "of yours are for handoff " + o.handoff
+			}
+		}
+		if o.mine || o.handoff != "" {
+			l.hints = []string{"`comebye pages list` lists every page"}
 		}
 		data, err := c.raw("GET", "/api/pages", q, nil)
 		if err != nil {
 			return err
 		}
-		if o.json {
-			return rawJSON(e, data)
-		}
 		var r struct {
 			Pages []apiPage `json:"pages"`
+		}
+		var raw struct {
+			Pages []json.RawMessage `json:"pages"`
 		}
 		if err := json.Unmarshal(data, &r); err != nil {
 			return err
 		}
-		if len(r.Pages) == 0 {
-			fmt.Fprintln(e.Stdout, "No pages.")
-			return nil
+		l.items = r.Pages
+		if json.Unmarshal(data, &raw) == nil && len(raw.Pages) == len(r.Pages) {
+			l.raw = raw.Pages
 		}
-		tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "ID\tKIND\tVER\tSIZE\tAGE\tBY\tTITLE")
-		for _, p := range r.Pages {
-			t := p.Title
-			if rs := []rune(t); len(rs) > 60 {
-				t = string(rs[:60]) + "…"
+		return emitList(e, &o.out, pagesList, l, func(pages []apiPage, total string) error {
+			if len(pages) == 0 {
+				fmt.Fprintln(e.Stdout, total)
+				return nil
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", p.ID, p.Kind, p.Version, humanSize(p.Size), ago(e, p.Updated), p.By, t)
-		}
-		return tw.Flush()
+			tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
+			fmt.Fprintln(tw, "ID\tKIND\tVER\tSIZE\tAGE\tBY\tTITLE")
+			for _, p := range pages {
+				t := p.Title
+				if rs := []rune(t); len(rs) > 60 && !o.out.full {
+					t = string(rs[:60]) + "…"
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", p.ID, p.Kind, p.Version, humanSize(p.Size), ago(e, p.Updated), o.out.cell(p.By), t)
+			}
+			if err := tw.Flush(); err != nil {
+				return err
+			}
+			fmt.Fprintln(e.Stdout, total)
+			return nil
+		})
 	case "show", "link":
 		id, err := one()
 		if err != nil {

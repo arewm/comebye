@@ -45,7 +45,8 @@ func (f *fakeComebye) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a, ok := f.answers[r.Method+" "+r.URL.Path]
 	f.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
-	if r.Header.Get(headerToken) != f.token {
+	// The agent token, or a user's call (peer, settings): the login header.
+	if r.Header.Get(headerToken) != f.token && r.Header.Get("Tailscale-User-Login") == "" {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -287,7 +288,7 @@ func TestAgentsLong(t *testing.T) {
 	}
 	out.Reset()
 	run(e, "agents", "--long", "--over", "99h")
-	if !strings.Contains(out.String(), "no workers running longer than 99h") {
+	if !strings.Contains(out.String(), "0 agents have run longer than 99h (--long)\n") {
 		t.Errorf("empty = %q", out)
 	}
 }
@@ -912,7 +913,7 @@ func TestModelsCommand(t *testing.T) {
 	// No host: the local one.
 	f.answers["GET /api/models"] = answer{body: `{"host":"laharl","catalogs":[]}`}
 	out.Reset()
-	if code := run(e, "models"); code != 0 || !strings.Contains(out.String(), "no installed agent kind on laharl takes a model") {
+	if code := run(e, "models"); code != 0 || !strings.Contains(out.String(), "0 agent kinds that take a model are installed on laharl\n") {
 		t.Fatalf("empty: %d %s", code, out)
 	}
 	if code := run(e, "models", "stray"); code != 2 {
@@ -1114,5 +1115,42 @@ func TestLoopSetAndClear(t *testing.T) {
 		if code := run(e, args...); code != 2 {
 			t.Fatalf("%v: %d", args, code)
 		}
+	}
+}
+
+// loop set says when the next pass comes; when that is about an interval
+// away, how to run one now.
+func TestLoopSetNextPass(t *testing.T) {
+	// The fake's clock is 2026-10-22 09:00 UTC; laharl/w3:p1 is idle in
+	// agentsJSON, laharl/w2:p1 working.
+	entry := func(extra string) string {
+		return `{"entry":{"id":"hd1","branch":"steward/notes","agent_name":"steward","agent_id":"laharl/w3:p1","status":"running","loop":"run a steward pass","loop_every_minutes":60` + extra + `}}`
+	}
+	for name, c := range map[string]struct {
+		extra, want, notWant string
+	}{
+		"just ended":     {`,"last_pass_at":"2026-10-22T08:55:00Z"`, "(1h after the last pass ended 5m ago)\nhelp: `comebye prompt steward 'run a steward pass'` runs a pass now; the next then comes 1h after it ends\n", ""},
+		"half way":       {`,"last_pass_at":"2026-10-22T08:30:00Z"`, "(1h after the last pass ended 30m ago)\n", "help:"},
+		"overdue":        {`,"last_pass_at":"2026-10-22T07:00:00Z"`, "next pass: due now (1h after the last pass ended): the hub sends it once the worker is idle\n", "help:"},
+		"first":          {``, "(1h after the hub first sees it idle; it is idle now)\nhelp: `comebye prompt steward", ""},
+		"first, working": {`,"live":{"present":true,"agent_status":"working"}`, "next pass: 1h after its current turn ends (it is working)\nhelp: `comebye prompt steward", ""},
+	} {
+		f, e, out, errb := newFake(t)
+		f.answers["POST /api/handoffs/steward/loop"] = answer{body: entry(c.extra)}
+		if code := run(e, "loop", "set", "steward", "--every", "1h"); code != 0 || !strings.Contains(out.String(), c.want) || (c.notWant != "" && strings.Contains(out.String(), c.notWant)) {
+			t.Errorf("%s: exit %d, stderr %q:\n%s\nwant %q", name, code, errb, out, c.want)
+		}
+	}
+	f, e, out, _ := newFake(t)
+	f.answers["POST /api/handoffs/steward/loop"] = answer{body: entry(`,"last_pass_at":"2026-10-22T08:55:00Z"`)}
+	if code := run(e, "loop", "set", "steward", "--every", "1h", "--json"); code != 0 ||
+		!strings.Contains(out.String(), `"next_pass_at":"2026-10-22T09:55:00Z","help":["next pass: about `) || !strings.Contains(out.String(), "`comebye prompt steward") {
+		t.Errorf("--json: exit %d: %s", code, out)
+	}
+	// No --every: no passes, only the idle nudge.
+	f, e, out, _ = newFake(t)
+	f.answers["POST /api/handoffs/steward/loop"] = answer{body: `{"entry":{"id":"hd1","branch":"steward/notes","status":"running","loop":"watch PR 1"}}`}
+	if code := run(e, "loop", "set", "steward"); code != 0 || !strings.Contains(out.String(), "next pass: none scheduled: without --every") {
+		t.Errorf("no --every: exit %d: %s", code, out)
 	}
 }

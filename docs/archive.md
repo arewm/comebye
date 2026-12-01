@@ -67,7 +67,12 @@ comebye recall show THREAD|SESSION [--text N]   # a session also lists what it p
 ```
 
 Every `recall` command takes `--json` and filters `--since`, `--until`,
-`--host`, `--project`, `--branch`, `--kind`, `--ledger`, `--limit`. `--host` takes
+`--host`, `--project`, `--branch`, `--kind`, `--ledger`, `--limit`. Its
+lists' `--json` is `{"items": […], "total": N, "shown": N, "help": […]}`
+with a few default fields per item (`--fields a,b` or `all`, `--full` for
+uncut text; see [docs/agents.md](agents.md)); `--limit` is the index's, so
+the total is what came back, and an empty answer says what it searched
+("0 sessions match "zebra" --host myhost"). `--host` takes
 a host's exact name, for sessions and for threads (a thread matches if any of its
 sessions is on that host); `--host w1` also finds every VM that was called `w1`
 (see [Spot workers](#spot-workers)). `list`, `search` and `show` print each

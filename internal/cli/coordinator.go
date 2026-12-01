@@ -36,6 +36,7 @@ type coordOpts struct {
 	hook, note, uninstall, json, refresh bool
 	harness, bin, login, host, dir, kind string
 	maxBytes                             int
+	out                                  outOpts
 }
 
 const coordLoginUsage = "the Tailscale login to act as (one of the hub's -ts-allow-login; default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)"
@@ -53,6 +54,17 @@ func (o *coordOpts) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.host, "host", "", "new: the host to start it on (default: the host COMEBYE_URL talks to)")
 	fs.StringVar(&o.dir, "dir", "", "new: the directory it works in, an absolute path inside the host's launch roots (default <state>/coordinators/NAME on that host)")
 	fs.StringVar(&o.kind, "kind", "", "new: the agent kind (default: the host's default kind)")
+	o.out.bindOut(fs)
+}
+
+// coordList is coordinator list's items: the hub's coordinators
+// (internal/server/coordinator.go) with their notes file.
+var coordList = &listSpec{
+	cmd:      "coordinator list",
+	noun:     "coordinators",
+	defaults: []string{"id", "name", "main", "status", "state_file", "you"},
+	fields:   []string{"id", "name", "main", "status", "state_file", "you", "host", "pane_id", "at", "handoffs", "closed", "todos", "plans"},
+	next:     []string{"`comebye coordinator digest` prints what a fresh coordinator session needs"},
 }
 
 var coordinatorSpec = &cmdSpec{
@@ -63,7 +75,7 @@ var coordinatorSpec = &cmdSpec{
 		"harness": oneOf(playbook.Harnesses...),
 		"kind":    oneOf(herdr.AgentKinds...),
 	},
-	placeholders: map[string]string{"bin": "PATH", "login": "LOGIN", "host": "HOST", "dir": "DIR", "max-bytes": "N"},
+	placeholders: map[string]string{"bin": "PATH", "login": "LOGIN", "host": "HOST", "dir": "DIR", "max-bytes": "N", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
 		`comebye coordinator digest`,
 		`comebye coordinator list --json`,
@@ -82,7 +94,7 @@ var coordinatorSpec = &cmdSpec{
 			examples: []string{`comebye coordinator main`, `comebye coordinator main infra --login you@example.com`}},
 		{name: "new", args: "NAME", summary: "start another coordinator with its own context, notes and digest (the user's alone)", flags: []string{"host", "dir", "kind", "json", "login"},
 			examples: []string{`comebye coordinator new infra --host myhost --login you@example.com`}},
-		{name: "list", summary: "each coordinator with its host, pane, notes file and open work", flags: []string{"json"},
+		{name: "list", summary: "each coordinator with its host, pane, notes file and open work", flags: []string{"json", "fields", "limit", "full"}, list: coordList,
 			examples: []string{`comebye coordinator list`}},
 	},
 }

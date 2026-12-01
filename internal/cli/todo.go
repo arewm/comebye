@@ -248,6 +248,7 @@ var todoList = &listSpec{
 		"approval", "set", "source", "dialog", "auto_key", "suggested", "page", "review", "review_of", "relay", "version", "items"},
 	extras:    []string{"open", "answered"},
 	allExtras: []string{"auto"},
+	next:      []string{"`comebye todo show ID` prints an item's context, links and answer"},
 }
 
 // todoSetSchema is the JSON `todo set create --from` reads: TodoSet and its
@@ -594,6 +595,16 @@ func cmdTodo(e *Env, args []string) error {
 			return err
 		}
 		l := listOut[apiTodo]{items: r.Todos, extra: map[string]any{"open": r.Open, "answered": r.Answered}, more: map[string]any{}}
+		switch {
+		case o.all:
+			l.searched = "on the to-do list, closed ones included (--all)"
+		case o.state != "":
+			l.searched = "are " + o.state + " (--state " + o.state + ")"
+			l.hints = []string{"`comebye todo list --all` lists every item"}
+		default:
+			l.searched = "are open or answered"
+			l.hints = []string{"`comebye todo list --all` includes done and dropped items"}
+		}
 		if json.Unmarshal(data, &raw) == nil && len(raw.Todos) == len(r.Todos) {
 			l.raw = raw.Todos
 			if raw.Auto != nil {
@@ -601,8 +612,8 @@ func cmdTodo(e *Env, args []string) error {
 			}
 		}
 		return emitList(e, &o.out, todoList, l, func(todos []apiTodo, total string) error {
-			if total == "" {
-				fmt.Fprintln(e.Stdout, "Nothing on the to-do list.")
+			if len(todos) == 0 {
+				fmt.Fprintln(e.Stdout, total)
 				return nil
 			}
 			tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)

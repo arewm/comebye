@@ -37,31 +37,48 @@ type archivedRecord struct {
 	Unpushed      int            `json:"unpushed"`
 }
 
+// archivedSession is one archived session of GET /api/archived.
+type archivedSession struct {
+	ID      string         `json:"id"`
+	Name    string         `json:"name"`
+	Host    string         `json:"host"`
+	Project string         `json:"project"`
+	Branch  string         `json:"branch"`
+	Purpose string         `json:"purpose"`
+	Archive archivedRecord `json:"archive"`
+}
+
 type archivedListResp struct {
-	Archived []struct {
-		ID      string         `json:"id"`
-		Name    string         `json:"name"`
-		Host    string         `json:"host"`
-		Project string         `json:"project"`
-		Branch  string         `json:"branch"`
-		Purpose string         `json:"purpose"`
-		Archive archivedRecord `json:"archive"`
-	} `json:"archived"`
-	Count         int   `json:"count"`
-	BuildFreed    int64 `json:"build_freed"`
-	WorktreeBytes int64 `json:"worktree_bytes"`
+	Archived      []archivedSession `json:"archived"`
+	Count         int               `json:"count"`
+	BuildFreed    int64             `json:"build_freed"`
+	WorktreeBytes int64             `json:"worktree_bytes"`
 }
 
 // archivedOpts are archived's flags (archivedSpec.flags binds them).
 type archivedOpts struct {
 	asJSON, resume bool
 	reason         string
+	out            outOpts
 }
 
 func (o *archivedOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
 	fs.StringVar(&o.reason, "reason", "", "add: why it can be put away (required for an agent)")
 	fs.BoolVar(&o.resume, "resume", false, "restore: also resume its parked pane")
+	o.out.bindOut(fs)
+}
+
+// archivedList is archived list's items: archived sessions (archivedView in
+// internal/server/archived.go), newest first.
+var archivedList = &listSpec{
+	cmd:      "archived list",
+	noun:     "archived sessions",
+	defaults: []string{"id", "name", "project", "branch", "archive"},
+	fields:   []string{"id", "name", "project", "branch", "archive", "host", "purpose"},
+	newest:   true,
+	extras:   []string{"build_freed", "worktree_bytes"},
+	next:     []string{"`comebye archived restore NAME [--resume]` brings one back"},
 }
 
 var archivedSpec = &cmdSpec{
@@ -70,15 +87,15 @@ var archivedSpec = &cmdSpec{
 	flags:        func(fs *flag.FlagSet) { new(archivedOpts).bind(fs) },
 	common:       []string{"json"},
 	defaultVerb:  "list",
-	placeholders: map[string]string{"reason": "TEXT"},
+	placeholders: map[string]string{"reason": "TEXT", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
 		`comebye archived`,
 		`comebye archived add feat-old-thing --reason "superseded by #140"`,
 		`comebye archived restore feat-old-thing --resume`,
 	},
 	verbs: []verbSpec{
-		{name: "list", summary: "the archived sessions, with what each keeps and frees",
-			examples: []string{`comebye archived list`, `comebye archived list --json`}},
+		{name: "list", summary: "the archived sessions, with what each keeps and frees", flags: []string{"fields", "limit", "full"}, list: archivedList,
+			examples: []string{`comebye archived list`, `comebye archived list --json --fields name,archive --limit 5`}},
 		{name: "add", args: "NAME --reason TEXT", summary: "archive a session now (a worker's name, its agent id or its handoff id)", flags: []string{"reason"},
 			examples: []string{`comebye archived add feat-old-thing --reason "superseded by #140"`}},
 		{name: "restore", args: "NAME", summary: "bring an archived session back to the state it was archived from", flags: []string{"resume"},
@@ -104,6 +121,10 @@ func cmdArchived(e *Env, args []string) error {
 	if err := noArgs(pos); err != nil {
 		return err
 	}
+	o.out.asJSON = *asJSON
+	if err := o.out.check(); err != nil {
+		return err
+	}
 	c, err := newClient(e)
 	if err != nil {
 		return err
@@ -112,20 +133,32 @@ func cmdArchived(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *asJSON {
-		return rawJSON(e, data)
-	}
 	var r archivedListResp
+	var raw struct {
+		Archived []json.RawMessage `json:"archived"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	if r.Count == 0 {
-		fmt.Fprintln(e.Stdout, "(nothing archived)")
+	l := listOut[archivedSession]{items: r.Archived, searched: "(the hub archives finished work after 7 days without progress)",
+		extra: map[string]any{"build_freed": r.BuildFreed, "worktree_bytes": r.WorktreeBytes}}
+	if json.Unmarshal(data, &raw) == nil && len(raw.Archived) == len(r.Archived) {
+		l.raw = raw.Archived
+	}
+	return emitList(e, &o.out, archivedList, l, func(items []archivedSession, total string) error {
+		return printArchived(e, &o.out, &r, items, total)
+	})
+}
+
+// printArchived is archived list's table.
+func printArchived(e *Env, o *outOpts, r *archivedListResp, items []archivedSession, total string) error {
+	if len(items) == 0 {
+		fmt.Fprintln(e.Stdout, total)
 		return nil
 	}
 	tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tPROJECT\tBRANCH\tARCHIVED\tWHY\tNOT IN MAIN\tLEFT\tDISK\tBUILD FREED")
-	for _, a := range r.Archived {
+	for _, a := range items {
 		x := a.Archive
 		commits := "?"
 		if x.Unmerged >= 0 {
@@ -157,7 +190,7 @@ func cmdArchived(e *Env, args []string) error {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.Name, dash(a.Project), dash(a.Branch), ago(e, x.At), clipText(x.Why, 60), commits, dash(clipText(strings.Join(left, "; "), 60)), disk, freed)
 	}
 	tw.Flush()
-	fmt.Fprintf(e.Stdout, "\n%d archived; %s of build output freed", r.Count, buildout.Human(r.BuildFreed))
+	fmt.Fprintf(e.Stdout, "\n%s; %s of build output freed", total, buildout.Human(r.BuildFreed))
 	if r.WorktreeBytes > 0 {
 		fmt.Fprintf(e.Stdout, "; their worktrees use %s", buildout.Human(r.WorktreeBytes))
 	}

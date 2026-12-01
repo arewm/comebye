@@ -496,7 +496,7 @@ func TestLogJSON(t *testing.T) {
 
 func TestLogEmptyAndArguments(t *testing.T) {
 	e, out, _, _ := peerEnv(t, map[string]string{}, map[string]answer{"GET /api/log": {200, `{"events":[]}`}})
-	if code := run(e, "log"); code != 0 || !strings.Contains(out.String(), "handled nothing") {
+	if code := run(e, "log"); code != 0 || !strings.Contains(out.String(), "0 events in the last 24h\n") {
 		t.Fatalf("exit %d: %s", code, out)
 	}
 	if code := run(e, "log", "extra"); code == 0 {

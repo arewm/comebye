@@ -483,6 +483,7 @@ var agentsList = &listSpec{
 	fields: []string{"id", "name", "kind", "status", "project", "role", "host", "pane_id", "model", "thinking", "branch",
 		"cwd", "main", "ledger_status", "self", "instance", "quiet_since", "running_sec", "note", "note_at", "note_age_sec"},
 	extras: []string{"hosts"},
+	next:   []string{"`comebye read AGENT` prints an agent's last messages", "`comebye prompt AGENT TEXT` sends it one"},
 }
 
 var agentsSpec = &cmdSpec{
@@ -610,6 +611,18 @@ func cmdAgents(e *Env, args []string) error {
 		return a.ID < b.ID
 	})
 	l := listOut[agentRow]{items: rows, extra: map[string]any{"hosts": ar.Hosts}}
+	switch {
+	case *long && *hostF != "":
+		l.searched = fmt.Sprintf("on host %s have run longer than %s (--long)", *hostF, *overF)
+	case *long:
+		l.searched = fmt.Sprintf("have run longer than %s (--long)", *overF)
+		l.hints = []string{"`comebye agents --long --over 30m` looks at shorter runs"}
+	case *hostF != "":
+		l.searched = "on host " + *hostF
+		l.hints = []string{"`comebye agents` lists every host's agents"}
+	default:
+		l.searched = "on any host"
+	}
 	return emitList(e, &o.outOpts, agentsList, l, func(rows []agentRow, total string) error {
 		return printAgents(e, &o, ar, rows, total)
 	})
@@ -618,12 +631,8 @@ func cmdAgents(e *Env, args []string) error {
 // printAgents is agents's table (or --long's lines), then the peers that
 // did not answer.
 func printAgents(e *Env, o *agentsOpts, ar *agentsResp, rows []agentRow, total string) error {
-	hostF, long, overF := &o.hostF, &o.long, &o.overF
+	hostF, long := &o.hostF, &o.long
 	if *long {
-		if len(rows) == 0 {
-			fmt.Fprintf(e.Stdout, "(no workers running longer than %s)\n", *overF)
-			return nil
-		}
 		for _, r := range rows {
 			fmt.Fprintf(e.Stdout, "%s  %s  running %s  %s\n", r.ID, dash(r.Name), shortDur(time.Duration(r.RunningSec)*time.Second), dash(r.Branch))
 			if r.Note == "" {
@@ -636,7 +645,9 @@ func printAgents(e *Env, o *agentsOpts, ar *agentsResp, rows []agentRow, total s
 		return nil
 	}
 	tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "AGENT\tNAME\tKIND\tMODEL\tSTATUS\tPROJECT\tBRANCH\tROLE")
+	if len(rows) > 0 {
+		fmt.Fprintln(tw, "AGENT\tNAME\tKIND\tMODEL\tSTATUS\tPROJECT\tBRANCH\tROLE")
+	}
 	for _, r := range rows {
 		role := r.Role
 		if r.Main {
@@ -651,9 +662,7 @@ func printAgents(e *Env, o *agentsOpts, ar *agentsResp, rows []agentRow, total s
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, dash(r.Name), dash(r.Kind), dash(modelLabel(r.Model, r.Thinking)), statusText(e, r), dash(r.Project), dash(r.Branch), dash(role))
 	}
 	tw.Flush()
-	if total != "" {
-		fmt.Fprintln(e.Stdout, total)
-	}
+	fmt.Fprintln(e.Stdout, total)
 	for _, h := range ar.Hosts {
 		if !h.Local && h.Status != "ok" && (*hostF == "" || *hostF == h.Name) {
 			// "peer bee unreachable: dns (since 3h ago): cannot resolve
@@ -689,9 +698,6 @@ func printAgents(e *Env, o *agentsOpts, ar *agentsResp, rows []agentRow, total s
 		if *hostF == "" || strings.Contains(w, "host "+*hostF+" ") {
 			fmt.Fprintln(e.Stdout, w)
 		}
-	}
-	if len(rows) == 0 {
-		fmt.Fprintln(e.Stdout, "(no agents)")
 	}
 	return nil
 }
@@ -795,6 +801,7 @@ var ledgerList = &listSpec{
 		"loop", "loop_every_minutes", "last_pass_at", "last_pass_report", "progress", "plan_id", "after", "wait_kind",
 		"wait_note", "callback", "mark", "archive", "approval", "land_check", "live", "candidate", "checks", "queue"},
 	tail:      true,
+	next:      []string{"`comebye read ID --report` prints a handoff's final report", "`comebye inspect AGENT` checks a worker's git state"},
 	extras:    []string{"marks", "roles"},
 	allExtras: []string{"asks", "plans"},
 }
@@ -848,6 +855,16 @@ func cmdLedger(e *Env, args []string) error {
 	}
 	// The filters, once, for the table and the JSON alike.
 	l := listOut[apiEntry]{extra: map[string]any{}, more: map[string]any{}}
+	switch {
+	case o.active:
+		l.searched = "match --active (removed and failed ones hidden)"
+		l.hints = []string{"`comebye ledger` lists every handoff"}
+	case o.archivedOnly:
+		l.searched = "are archived"
+		l.hints = []string{"`comebye ledger` lists every handoff"}
+	default:
+		l.hints = []string{"`comebye handoff --help` says how to start one"}
+	}
 	for i, en := range lg.Entries {
 		if o.active && (en.Status == "removed" || en.Status == "failed") {
 			continue
@@ -881,7 +898,9 @@ func cmdLedger(e *Env, args []string) error {
 // printLedger is the ledger's table, then the marks and asks.
 func printLedger(e *Env, o *outOpts, lg *ledgerResp, entries []apiEntry, total string) error {
 	tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ENTRY\tSTATUS\tHOST\tREPO\tBRANCH\tWORKER\tMODEL\tREPORT\tNOTES")
+	if len(entries) > 0 {
+		fmt.Fprintln(tw, "ENTRY\tSTATUS\tHOST\tREPO\tBRANCH\tWORKER\tMODEL\tREPORT\tNOTES")
+	}
 	for _, en := range entries {
 		worker := en.AgentName
 		if en.AgentID != "" {
@@ -968,11 +987,7 @@ func printLedger(e *Env, o *outOpts, lg *ledgerResp, entries []apiEntry, total s
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", en.ID, en.Status, en.Host, dash(en.RepoName), en.Branch, dash(worker), dash(modelLabel(en.Model, en.Thinking)), report, o.cell(strings.Join(notes, "; ")))
 	}
 	tw.Flush()
-	if total == "" {
-		fmt.Fprintln(e.Stdout, "(no handoffs)")
-	} else {
-		fmt.Fprintln(e.Stdout, total)
-	}
+	fmt.Fprintln(e.Stdout, total)
 	if len(lg.Marks) > 0 {
 		fmt.Fprintln(e.Stdout, "\nOther sessions marked ready to remove:")
 		for _, m := range lg.Marks {
@@ -1961,6 +1976,8 @@ type landOpts struct {
 	status bool
 	move   int
 	skip   bool
+	// out: --status's --fields, --limit and --full (asJSON is asJSON).
+	out outOpts
 }
 
 func (o *landOpts) bind(fs *flag.FlagSet) {
@@ -1973,6 +1990,18 @@ func (o *landOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.status, "status", false, "show the landing queues (who is landing, who waits) instead of landing")
 	fs.IntVar(&o.move, "move", 0, "move AGENT's landing to this place in its queue (1 is the front; the one landing now keeps the front)")
 	fs.BoolVar(&o.skip, "skip", false, "send AGENT's landing to the back of its queue; if it is landing now, its turn passes to the next worker")
+	o.out.bindOut(fs)
+}
+
+// landList is land --status's items: one per landing in a queue (the
+// hub's queues, one per host, repo and base, flattened), in queue order.
+var landList = &listSpec{
+	cmd:      "land --status",
+	noun:     "landings",
+	defaults: []string{"agent_name", "branch", "repo", "base", "position", "turn"},
+	fields:   []string{"agent_name", "branch", "repo", "base", "position", "turn", "agent_id", "host", "turn_at"},
+	extras:   []string{"turn_timeout_seconds"},
+	next:     []string{"`comebye land AGENT --move N` moves a waiting landing; `--skip` sends one to the back"},
 }
 
 var landSpec = &cmdSpec{
@@ -1980,7 +2009,8 @@ var landSpec = &cmdSpec{
 	flags:        func(fs *flag.FlagSet) { new(landOpts).bind(fs) },
 	summary:      "after the user OKs it, record the approval and tell a finished worker to land its own work: rebase as plain commits, test, fast-forward push, watch CI, delete its branch, report; the hub then checks it landed. --status shows the landing queues; --move and --skip reorder them",
 	args:         "AGENT --note TEXT | --status | AGENT --move N | AGENT --skip",
-	placeholders: map[string]string{"note": `"THE USER'S OK"`, "base": "BRANCH", "branch": "BRANCH", "move": "N"},
+	placeholders: map[string]string{"note": `"THE USER'S OK"`, "base": "BRANCH", "branch": "BRANCH", "move": "N", "fields": "a,b|all", "limit": "N"},
+	list:         landList,
 	examples: []string{
 		`comebye land feat-x --note "user: yes, land it"`,
 		`comebye land --status`,
@@ -2001,7 +2031,11 @@ func cmdLand(e *Env, args []string) error {
 		if len(pos) != 0 {
 			return usageErr("--status takes no AGENT")
 		}
-		return landStatus(e, *asJSON)
+		o.out.asJSON = *asJSON
+		if err := o.out.check(); err != nil {
+			return err
+		}
+		return landStatus(e, &o.out)
 	}
 	if *move > 0 || *skip {
 		if len(pos) != 1 || (*move > 0 && *skip) {
@@ -2106,8 +2140,21 @@ type apiLandQueue struct {
 	TurnTimeoutSeconds int `json:"turn_timeout_seconds"`
 }
 
+// landRow is one landing of land --status.
+type landRow struct {
+	AgentName string     `json:"agent_name"`
+	Branch    string     `json:"branch"`
+	Repo      string     `json:"repo"`
+	Base      string     `json:"base"`
+	Position  int        `json:"position"`
+	Turn      bool       `json:"turn"`
+	AgentID   string     `json:"agent_id"`
+	Host      string     `json:"host"`
+	TurnAt    *time.Time `json:"turn_at,omitempty"`
+}
+
 // landStatus prints the landing queues.
-func landStatus(e *Env, asJSON bool) error {
+func landStatus(e *Env, o *outOpts) error {
 	c, err := newClient(e)
 	if err != nil {
 		return err
@@ -2116,20 +2163,24 @@ func landStatus(e *Env, asJSON bool) error {
 	if err != nil {
 		return err
 	}
-	if asJSON {
-		return rawJSON(e, data)
-	}
 	var q apiLandQueue
 	if err := json.Unmarshal(data, &q); err != nil {
 		return err
 	}
-	if len(q.Queues) == 0 {
-		fmt.Fprintln(e.Stdout, "No landings are queued or in progress.")
-		return nil
-	}
+	l := listOut[landRow]{extra: map[string]any{"turn_timeout_seconds": q.TurnTimeoutSeconds}, searched: "are queued or in progress"}
 	for _, v := range q.Queues {
-		fmt.Fprintf(e.Stdout, "%s %s -> %s\n", v.Host, filepath.Base(v.Repo), v.Base)
 		for _, it := range v.Items {
+			l.items = append(l.items, landRow{AgentName: it.AgentName, Branch: it.Branch, Repo: v.Repo, Base: v.Base, Position: it.Position,
+				Turn: it.Turn, AgentID: it.AgentID, Host: v.Host, TurnAt: it.TurnAt})
+		}
+	}
+	return emitList(e, o, landList, l, func(rows []landRow, total string) error {
+		last := ""
+		for _, it := range rows {
+			if k := it.Host + "\x00" + it.Repo + "\x00" + it.Base; k != last {
+				fmt.Fprintf(e.Stdout, "%s %s -> %s\n", it.Host, filepath.Base(it.Repo), it.Base)
+				last = k
+			}
 			who := it.AgentName
 			if who == "" {
 				who = it.AgentID
@@ -2141,13 +2192,14 @@ func landStatus(e *Env, asJSON bool) error {
 					state += " since " + it.TurnAt.Local().Format("15:04")
 				}
 			}
-			fmt.Fprintf(e.Stdout, "  %d. %s  %s  %s\n", it.Position, who, state, it.Branch)
+			fmt.Fprintf(e.Stdout, "  %d. %s  %s  %s\n", it.Position, who, state, o.cell(it.Branch))
 		}
-	}
-	if q.TurnTimeoutSeconds > 0 {
-		fmt.Fprintf(e.Stdout, "A turn is released after %d minutes.\n", q.TurnTimeoutSeconds/60)
-	}
-	return nil
+		fmt.Fprintln(e.Stdout, total)
+		if len(rows) > 0 && q.TurnTimeoutSeconds > 0 {
+			fmt.Fprintf(e.Stdout, "A turn is released after %d minutes.\n", q.TurnTimeoutSeconds/60)
+		}
+		return nil
+	})
 }
 
 // landQueueEdit moves or skips an agent's landing in its queue.
@@ -2227,12 +2279,24 @@ func queuePrompt(e *Env, c *client, t target, text string, asJSON bool) error {
 type queueOpts struct {
 	asJSON, all bool
 	cancel      string
+	out         outOpts
 }
 
 func (o *queueOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
 	fs.BoolVar(&o.all, "all", false, "include prompts delivered, expired, dropped or withdrawn in the last day")
 	fs.StringVar(&o.cancel, "cancel", "", "withdraw the pending prompt with this id")
+	o.out.bindOut(fs)
+}
+
+// queueList is queue's items: the hub's queued prompts (queuedPrompt in
+// internal/server/promptqueue.go), oldest first.
+var queueList = &listSpec{
+	cmd:      "queue",
+	noun:     "queued prompts",
+	defaults: []string{"id", "state", "agent_id", "name", "from", "at", "text"},
+	fields:   []string{"id", "state", "agent_id", "name", "from", "at", "text", "tries", "settled_at", "held"},
+	next:     []string{"`comebye queue --cancel ID` withdraws a pending prompt"},
 }
 
 var queueSpec = &cmdSpec{
@@ -2240,7 +2304,8 @@ var queueSpec = &cmdSpec{
 	flags:        func(fs *flag.FlagSet) { new(queueOpts).bind(fs) },
 	summary:      "prompts queued with `prompt --queue`: pending ones (for one AGENT, or all), or withdraw one",
 	args:         "[AGENT]",
-	placeholders: map[string]string{"cancel": "ID"},
+	list:         queueList,
+	placeholders: map[string]string{"cancel": "ID", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
 		`comebye queue`,
 		`comebye queue feat-x --all`,
@@ -2264,6 +2329,10 @@ func cmdQueue(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	o.out.asJSON = *asJSON
+	if err := o.out.check(); err != nil {
+		return err
+	}
 	if *cancel != "" {
 		if len(pos) > 0 || *all {
 			return usageErr("--cancel takes only an id")
@@ -2279,47 +2348,62 @@ func cmdQueue(e *Env, args []string) error {
 		return nil
 	}
 	q := url.Values{}
+	l := listOut[apiQueued]{searched: "are pending"}
 	if len(pos) == 1 {
 		t, err := c.resolve(pos[0])
 		if err != nil {
 			return err
 		}
 		q.Set("agent", t.ID)
+		l.searched = "are pending for " + t.label()
 	}
 	if *all {
 		q.Set("all", "1")
+		l.searched = strings.Replace(l.searched, "are pending", "are pending or settled in the last day (--all)", 1)
+	} else {
+		l.hints = []string{"`comebye queue --all` adds the prompts delivered, expired, dropped or withdrawn in the last day"}
 	}
 	data, err := c.raw("GET", "/api/queue", q, nil)
 	if err != nil {
 		return err
 	}
-	if *asJSON {
-		return rawJSON(e, data)
-	}
 	var r struct {
 		Queue []apiQueued `json:"queue"`
+	}
+	var raw struct {
+		Queue []json.RawMessage `json:"queue"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return err
 	}
-	if len(r.Queue) == 0 {
-		fmt.Fprintln(e.Stdout, "No queued prompts.")
+	l.items = r.Queue
+	if json.Unmarshal(data, &raw) == nil && len(raw.Queue) == len(r.Queue) {
+		l.raw = raw.Queue
+	}
+	return emitList(e, &o.out, queueList, l, func(items []apiQueued, total string) error {
+		if len(items) == 0 {
+			fmt.Fprintln(e.Stdout, total)
+			return nil
+		}
+		tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tSTATE\tTO\tFROM\tQUEUED\tTEXT")
+		for _, it := range items {
+			text := strings.Join(strings.Fields(it.Text), " ")
+			if r := []rune(text); len(r) > 60 && !o.out.full {
+				text = string(r[:60]) + "…"
+			}
+			state := it.State
+			if it.Held != "" && it.State == "pending" {
+				state = "held (typing)"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", it.ID, state, o.out.cell(strings.TrimSpace(it.Name+" "+it.Agent)), it.From, it.At.Local().Format("15:04"), text)
+		}
+		if err := tw.Flush(); err != nil {
+			return err
+		}
+		fmt.Fprintln(e.Stdout, total)
 		return nil
-	}
-	tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tSTATE\tTO\tFROM\tQUEUED\tTEXT")
-	for _, it := range r.Queue {
-		text := strings.Join(strings.Fields(it.Text), " ")
-		if r := []rune(text); len(r) > 60 {
-			text = string(r[:60]) + "…"
-		}
-		state := it.State
-		if it.Held != "" && it.State == "pending" {
-			state = "held (typing)"
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", it.ID, state, strings.TrimSpace(it.Name+" "+it.Agent), it.From, it.At.Local().Format("15:04"), text)
-	}
-	return tw.Flush()
+	})
 }
 
 // ---- mark / unmark ----
@@ -3005,19 +3089,114 @@ func cmdLoop(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *asJSON {
-		return rawJSON(e, data)
-	}
 	var r struct {
 		Entry apiEntry `json:"entry"`
 	}
 	_ = json.Unmarshal(data, &r)
 	if verb == "clear" {
+		if *asJSON {
+			return rawJSON(e, data)
+		}
 		fmt.Fprintf(e.Stdout, "%s (%s) is no longer a loop worker: its next pass end finishes it as usual.\n", r.Entry.Branch, r.Entry.ID)
 		return nil
 	}
+	status := r.Entry.Live.Status
+	if !r.Entry.Live.Present && r.Entry.AgentID != "" {
+		if ar, err := c.getAgents(); err == nil {
+			for _, a := range ar.Agents {
+				if a.ID == r.Entry.AgentID {
+					status = a.Status
+				}
+			}
+		}
+	}
+	np := nextPass(e, r.Entry, status)
+	if np.at != nil {
+		t := np.at.UTC().Truncate(time.Second)
+		np.at = &t
+	}
+	if *asJSON {
+		// The hub's answer, with when the next pass comes and how to send one now.
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(data, &m); err != nil {
+			return rawJSON(e, data)
+		}
+		out := ordered{}
+		for _, k := range sortedKeys(m) {
+			out = append(out, kv{k, m[k]})
+		}
+		help := []string{"next pass: " + np.line}
+		if np.now != "" {
+			help = append(help, np.now)
+		}
+		return jsonOut(e, append(out, kv{"next_pass_at", np.at}, kv{"help", help}))
+	}
 	fmt.Fprintf(e.Stdout, "%s (%s) is a loop worker: %s. Its pass ends are between passes now, not finished (status %s).\n", r.Entry.Branch, r.Entry.ID, loopNote(e, r.Entry), r.Entry.Status)
+	fmt.Fprintf(e.Stdout, "next pass: %s\n", np.line)
+	if np.now != "" {
+		fmt.Fprintf(e.Stdout, "help: %s\n", np.now)
+	}
 	return nil
+}
+
+// A loopPass says when a loop worker's next pass comes.
+type loopPass struct {
+	// line: "about 14:05 (1h after the last pass ended)", "due now: …".
+	line string
+	// at: when, if the hub's clock says (nil before the first pass).
+	at *time.Time
+	// now: when the next pass is about an interval away, how to run one
+	// now ("`comebye prompt …` runs a pass now; …").
+	now string
+}
+
+// nextPass is when the hub sends en its next pass (internal/server's
+// loopPass): an interval after the last pass ended (any turn's end counts),
+// or before the first, an interval after the hub first sees it idle.
+// status is the agent's own (idle, working, …).
+func nextPass(e *Env, en apiEntry, status string) loopPass {
+	now := e.Now()
+	every := time.Duration(en.LoopEveryMinutes) * time.Minute
+	if every <= 0 {
+		return loopPass{line: "none scheduled: without --every the hub only nudges it when it sits idle with nothing running (after 10 minutes)"}
+	}
+	d := shortDur(every)
+	who := en.AgentName
+	if who == "" {
+		who = en.AgentID
+	}
+	if who == "" {
+		who = en.ID
+	}
+	sendNow := fmt.Sprintf("`comebye prompt %s %s` runs a pass now; the next then comes %s after it ends", shellQuote(who), shellQuote(orStr(en.Loop, "run one pass of your loop")), d)
+	if en.LastPassAt != nil {
+		due := en.LastPassAt.Add(every)
+		if !due.After(now) {
+			return loopPass{line: fmt.Sprintf("due now (%s after the last pass ended): the hub sends it once the worker is idle", d), at: &due}
+		}
+		p := loopPass{line: fmt.Sprintf("about %s (%s after the last pass ended %s)", clock(due, now), d, ago(e, *en.LastPassAt)), at: &due}
+		if due.Sub(now) > every*3/4 {
+			p.now = sendNow
+		}
+		return p
+	}
+	if status == "idle" || status == "done" {
+		due := now.Add(every)
+		return loopPass{line: fmt.Sprintf("about %s (%s after the hub first sees it idle; it is idle now)", clock(due, now), d), at: &due, now: sendNow}
+	}
+	return loopPass{line: fmt.Sprintf("%s after its current turn ends (it is %s)", d, orStr(status, "not idle")), now: sendNow}
+}
+
+// clock is t as HH:MM today, else with the date.
+func clock(t, now time.Time) string {
+	return logWhen(t, now)
+}
+
+func orStr(s, def string) string {
+	if strings.TrimSpace(s) == "" {
+		return def
+	}
+	return s
 }
 
 // reportOpts are report's flags (reportSpec.flags binds them).
@@ -3417,12 +3596,25 @@ type apiCatalog struct {
 type modelsOpts struct {
 	asJSON     bool
 	host, kind string
+	out        outOpts
 }
 
 func (o *modelsOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
 	fs.StringVar(&o.host, "host", "", "the host (default: this one)")
 	fs.StringVar(&o.kind, "kind", "", "only this agent kind (default: every installed kind that takes a model)")
+	o.out.bindOut(fs)
+}
+
+// modelsList is models's items: one catalog per agent kind (Catalog in
+// internal/models).
+var modelsList = &listSpec{
+	cmd:      "models",
+	noun:     "agent kinds",
+	defaults: []string{"kind", "default", "default_thinking", "models", "source"},
+	fields:   []string{"kind", "default", "default_thinking", "models", "source", "thinking_levels", "exact", "error"},
+	extras:   []string{"host"},
+	next:     []string{"`comebye handoff --model M` starts a worker on one; `comebye model AGENT M` switches a running agent"},
 }
 
 var modelsSpec = &cmdSpec{
@@ -3430,7 +3622,8 @@ var modelsSpec = &cmdSpec{
 	flags:        func(fs *flag.FlagSet) { new(modelsOpts).bind(fs) },
 	summary:      "the models an agent kind can be started with on a host (for `handoff --model`)",
 	enums:        map[string]enum{"kind": oneOf(vocab.ModelKinds...)},
-	placeholders: map[string]string{"host": "HOST"},
+	list:         modelsList,
+	placeholders: map[string]string{"host": "HOST", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
 		`comebye models`,
 		`comebye models --host myhost --kind pi`,
@@ -3446,8 +3639,12 @@ func cmdModels(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	asJSON, host, kind := &o.asJSON, &o.host, &o.kind
+	host, kind := &o.host, &o.kind
 	if err := noArgs(pos); err != nil {
+		return err
+	}
+	o.out.asJSON = o.asJSON
+	if err := o.out.check(); err != nil {
 		return err
 	}
 	c, err := newClient(e)
@@ -3469,21 +3666,36 @@ func cmdModels(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *asJSON {
-		return rawJSON(e, data)
-	}
 	var r struct {
 		Host     string       `json:"host"`
 		Catalogs []apiCatalog `json:"catalogs"`
 	}
+	var raw struct {
+		Catalogs []json.RawMessage `json:"catalogs"`
+	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return fmt.Errorf("unexpected answer: %v", err)
 	}
-	if len(r.Catalogs) == 0 {
-		fmt.Fprintf(e.Stdout, "(no installed agent kind on %s takes a model)\n", dash(r.Host))
-		return nil
+	l := listOut[apiCatalog]{items: r.Catalogs, extra: map[string]any{"host": r.Host}, searched: "that take a model are installed on " + dash(r.Host)}
+	if *kind != "" {
+		l.searched = "of kind " + *kind + " that take a model are installed on " + dash(r.Host)
+		l.hints = []string{"`comebye models` lists every installed kind"}
 	}
-	for i, ct := range r.Catalogs {
+	if json.Unmarshal(data, &raw) == nil && len(raw.Catalogs) == len(r.Catalogs) {
+		l.raw = raw.Catalogs
+	}
+	return emitList(e, &o.out, modelsList, l, func(cats []apiCatalog, total string) error {
+		printModels(e, r.Host, cats)
+		if len(cats) == 0 || len(cats) < len(r.Catalogs) {
+			fmt.Fprintln(e.Stdout, total)
+		}
+		return nil
+	})
+}
+
+// printModels prints each agent kind's catalog.
+func printModels(e *Env, host string, cats []apiCatalog) {
+	for i, ct := range cats {
 		if i > 0 {
 			fmt.Fprintln(e.Stdout)
 		}
@@ -3494,7 +3706,7 @@ func cmdModels(e *Env, args []string) error {
 		if ct.DefaultThinking != "" {
 			def += ", thinking " + ct.DefaultThinking
 		}
-		fmt.Fprintf(e.Stdout, "%s on %s (source: %s; default: %s)\n", ct.Kind, dash(r.Host), ct.Source, def)
+		fmt.Fprintf(e.Stdout, "%s on %s (source: %s; default: %s)\n", ct.Kind, dash(host), ct.Source, def)
 		if ct.Error != "" {
 			fmt.Fprintf(e.Stdout, "  warning: %s\n", ct.Error)
 		}
@@ -3517,7 +3729,6 @@ func cmdModels(e *Env, args []string) error {
 			fmt.Fprintf(e.Stdout, "  thinking levels: %s\n", strings.Join(ct.Levels, ", "))
 		}
 	}
-	return nil
 }
 
 // cmdModel switches a running agent's model.
@@ -3840,6 +4051,7 @@ var parkedList = &listSpec{
 		"scratch_to", "scratch_bytes", "worktree_bytes", "session_bytes", "build_freed", "resumed_pane", "pinned"},
 	extras: []string{"host"},
 	newest: true,
+	next:   []string{"`comebye resume ID` starts a parked agent again (the user's alone)"},
 }
 
 var parkedSpec = &cmdSpec{
@@ -3887,15 +4099,17 @@ func cmdParked(e *Env, args []string) error {
 	var r struct {
 		Parked []json.RawMessage `json:"parked"`
 	}
-	l := listOut[parkedRow]{items: rows, extra: map[string]any{"host": h}}
+	l := listOut[parkedRow]{items: rows, extra: map[string]any{"host": h}, searched: "on " + h}
+	if o.all {
+		l.searched += ", resumed ones included (--all)"
+	} else {
+		l.searched += " now"
+		l.hints = []string{"`comebye parked --all` includes the agents resumed in the last 30 days"}
+	}
 	if json.Unmarshal(data, &r) == nil && len(r.Parked) == len(rows) {
 		l.raw = r.Parked
 	}
 	return emitList(e, &o.outOpts, parkedList, l, func(rows []parkedRow, total string) error {
-		if total == "" {
-			fmt.Fprintf(e.Stdout, "Nothing is parked on %s.\n", h)
-			return nil
-		}
 		for _, r := range rows {
 			state := "parked " + r.ParkedAt.Local().Format("2006-01-02 15:04")
 			if r.ResumedAt != nil {
@@ -3977,7 +4191,7 @@ func cmdResume(e *Env, args []string) error {
 		}
 		switch len(hit) {
 		case 0:
-			return fmt.Errorf("nothing parked on %s is called %q (see `comebye parked`)", h, id)
+			return fmt.Errorf("nothing parked on %s is called %q; `comebye parked` lists them", h, id)
 		case 1:
 			id = hit[0].ID
 		default:

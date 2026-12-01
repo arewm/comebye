@@ -20,8 +20,10 @@ import (
 // touching the hub. There is no allow-list: a new command fails
 // TestConformanceEveryCommand until it has a spec.
 //
-// Enum flags check their values (TestConformanceEnums). Still to come
-// with later slices: "0 …" empty states and "total":0, and a byte budget for --json lists.
+// Enum flags check their values (TestConformanceEnums). Every list keeps
+// its --json under a byte budget (TestConformanceListBudget), says "0 …"
+// and what it searched when empty (TestConformanceEmptyLists), and a
+// not-found error names the list command (TestConformanceNotFound).
 // The front door (Front: a bare or unknown first word never reaches the
 // server) is held at the end of this file.
 
@@ -357,7 +359,7 @@ func TestConformanceBare(t *testing.T) {
 	}
 	f, e, out, errb := newFake(t)
 	f.answers["GET /api/archived"] = answer{body: `{"archived":[],"count":0}`}
-	if code := run(e, "archived"); code != 0 || errb.Len() != 0 || !strings.Contains(out.String(), "(nothing archived)") {
+	if code := run(e, "archived"); code != 0 || errb.Len() != 0 || !strings.Contains(out.String(), "0 archived sessions (the hub archives finished work after 7 days without progress)\n") {
 		t.Errorf("comebye archived: exit %d, stdout %q, stderr %q; want the list", code, out, errb)
 	}
 }
@@ -547,8 +549,29 @@ func bigHub(n int) (map[string]answer, string) {
 		events = append(events, fmt.Sprintf(`{"id":"e%d","at":"2026-10-22T08:00:00Z","kind":"landed","subject":"h%d","text":%q}`, i, i, text))
 		todos = append(todos, fmt.Sprintf(`{"id":"t%010d","question":"q%d","context":%q,"kind":"decision","state":"open","created_at":"2026-10-22T08:00:00Z"}`, i, i, long))
 	}
+	var queue, lands, archived, pages, threads, rows, produced, coords, catalogs, peers []string
+	for i := range n {
+		queue = append(queue, fmt.Sprintf(`{"id":"q%09d","agent_id":"laharl/w%d:p1","name":"w%d","text":"run the tests","from":"coordinator","at":"2026-10-22T08:00:00Z","state":"pending","tries":0,"held":%q}`, i, i, i, long))
+		lands = append(lands, fmt.Sprintf(`{"agent_id":"laharl/w%d:p1/%s","agent_name":"w%d","branch":"b%d","position":%d,"turn":%v}`, i, long, i, i, i+1, i == 0))
+		archived = append(archived, fmt.Sprintf(`{"id":"h%03d","name":"w%d","host":"laharl","project":"proj","branch":"b%d","purpose":%q,"archive":{"at":"2026-10-22T08:00:00Z","by":"hub","why":"poc work, reported","unmerged":0,"unpushed":0}}`, i, i, i, long))
+		pages = append(pages, fmt.Sprintf(`{"id":"pg_%010d","key":%q,"title":"page %d","kind":"html","by":"w%d","created_at":"2026-10-22T08:00:00Z","updated_at":"2026-10-22T08:00:00Z","version":1,"size":100}`, i, long, i, i))
+		threads = append(threads, fmt.Sprintf(`{"id":"t-%08d","title":"thread %d","brief":%q,"started":"2026-10-22","ended":"2026-10-22","verdict":"landed","outcome":"landed","sessions":[]}`, i, i, long))
+		rows = append(rows, fmt.Sprintf(`{"id":"%08d-aaaa","host":"laharl","kind":"claude","repo":"proj","branch":"b%d","started":"2026-10-22T08:00:00Z","title":"s%d","summary":%q}`, i, i, i, long))
+		produced = append(produced, fmt.Sprintf(`{"session":{"host":"laharl","kind":"claude","id":"%08d"},"type":"commit","ref":"abc%04d","detail":%q,"seq":1}`, i, i, long))
+		coords = append(coords, fmt.Sprintf(`{"id":"laharl/c%d:p1","host":"laharl","pane_id":"c%d:p1","name":"c%d","status":"idle","at":"2026-10-22T08:00:00Z","handoffs":[%q]}`, i, i, i, long))
+		catalogs = append(catalogs, fmt.Sprintf(`{"kind":"k%d","models":[{"id":"m%d"}],"default":"m%d","source":"curated","exact":true,"thinking_levels":[],"error":"","note":%q}`, i, i, i, long))
+		peers = append(peers, fmt.Sprintf(`{"name":"p%d","urls":["https://p%d.example"],"source":"dynamic","tag":%q,"status":"ok","agents":1,"version":"v1"}`, i, i, long))
+	}
 	j := func(s []string) string { return strings.Join(s, ",") }
 	return map[string]answer{
+		"GET /api/queue":               {body: `{"queue":[` + j(queue) + `]}`},
+		"GET /api/landings/queue":      {body: `{"queues":[{"host":"laharl","repo":"/r/proj","base":"main","items":[` + j(lands) + `]}],"turn_timeout_seconds":2700}`},
+		"GET /api/archived":            {body: fmt.Sprintf(`{"archived":[%s],"count":%d,"build_freed":0}`, j(archived), n)},
+		"GET /api/pages":               {body: `{"pages":[` + j(pages) + `]}`},
+		"POST /api/recall/query":       {body: `{"threads":[` + j(threads) + `],"rows":[` + j(rows) + `],"items":[` + j(produced) + `],"known":true}`},
+		"GET /api/coordinators":        {body: `{"coordinators":[` + j(coords) + `]}`},
+		"GET /api/models":              {body: `{"host":"laharl","catalogs":[` + j(catalogs) + `]}`},
+		"GET /api/peers":               {body: `{"peers":[` + j(peers) + `],"version":"v1"}`},
 		"GET /api/ledger":              {body: `{"entries":[` + j(ledger) + `],"marks":[],"roles":{}}`},
 		"GET /api/agents":              {body: `{"agents":[` + j(agents) + `],"hosts":[{"name":"laharl","local":true,"status":"ok"}]}`},
 		"GET /api/hosts/laharl/parked": {body: `{"host":"laharl","parked":[` + j(parked) + `]}`},
@@ -557,20 +580,40 @@ func bigHub(n int) (map[string]answer, string) {
 	}, long
 }
 
-// listCommands are the command lines of every list on the spec.
-func listCommands() [][]string {
-	var out [][]string
+// listArgs are the arguments a list needs to run (its words, a login).
+var listArgs = map[string][]string{
+	"recall ask":      {"zebra"},
+	"recall search":   {"zebra"},
+	"recall commit":   {"abc1234"},
+	"recall produced": {"abc1234"},
+	"peer list":       {"--login", "you@example.com"},
+}
+
+// A listCmd is one list on the spec, as a command line.
+type listCmd struct {
+	args []string
+	ls   *listSpec
+}
+
+// listCommands are the command lines of every list on the spec: a verbless
+// command's list runs as its listSpec.cmd says (land --status).
+func listCommands() []listCmd {
+	var out []listCmd
 	for name, s := range specs {
 		if s.list != nil {
-			out = append(out, []string{name})
+			out = append(out, listCmd{strings.Fields(s.list.cmd), s.list})
+			if s.list.cmd != name && !strings.HasPrefix(s.list.cmd, name+" ") {
+				panic("list " + s.list.cmd + " is not command " + name)
+			}
 		}
 		for _, v := range s.verbs {
 			if v.list != nil {
-				out = append(out, append([]string{name}, strings.Fields(v.name)...))
+				line := name + " " + v.name
+				out = append(out, listCmd{append(strings.Fields(line), listArgs[line]...), v.list})
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return strings.Join(out[i], " ") < strings.Join(out[j], " ") })
+	sort.Slice(out, func(i, j int) bool { return strings.Join(out[i].args, " ") < strings.Join(out[j].args, " ") })
 	return out
 }
 
@@ -599,12 +642,28 @@ func TestConformanceListBudget(t *testing.T) {
 		return code, out.Bytes(), errb.String()
 	}
 	_, long := bigHub(0)
-	for _, l := range lists {
+	for _, lc := range lists {
+		l := lc.args
 		args := append(append([]string{}, l...), "--json")
 		code, out, errb := runList(200, args...)
 		var r result
 		if code != 0 || json.Unmarshal(out, &r) != nil {
 			t.Errorf("%v: exit %d, stderr %q, stdout %.300s", args, code, errb, out)
+			continue
+		}
+		if lc.ls.ownLimit {
+			// The index cuts at its own --limit: what came back is shown,
+			// with long text cut, and an empty answer is "total":0.
+			if r.Total != 200 || r.Shown != 200 || bytes.Contains(out, []byte(long[:cutChars+1])) {
+				t.Errorf("%v: total %d, shown %d, or long text not cut", args, r.Total, r.Shown)
+			}
+			all := append(append([]string{}, args...), "--fields", "all", "--full")
+			if code, out, errb = runList(200, all...); code != 0 || !bytes.Contains(out, []byte(long)) {
+				t.Errorf("%v: exit %d, stderr %q, the long text not whole", all, code, errb)
+			}
+			if code, out, _ = runList(0, args...); code != 0 || !bytes.Contains(out, []byte(`"items":[],"total":0`)) {
+				t.Errorf("%v on an empty hub: exit %d: %s", args, code, out)
+			}
 			continue
 		}
 		if len(out) > listBudget {
@@ -671,5 +730,122 @@ func TestListFields(t *testing.T) {
 	e.TTY = true
 	if code := run(e, "ledger", "--json", "--limit", "1"); code != 0 || !strings.HasPrefix(out.String(), "{\n  \"items\": [") {
 		t.Errorf("ledger --json on a terminal: exit %d: %.100s", code, out)
+	}
+}
+
+// zeroLineRE is the line an empty list prints: "0 handoffs match --active",
+// "0 events in the last 24h": a count of zero, the noun and what was
+// searched.
+var zeroLineRE = regexp.MustCompile(`(?m)^0 [a-z][a-z -]* [a-z(-].+$`)
+
+// Every list on an empty hub exits 0 with a "0 …" line that says what was
+// searched, at most two help lines, and in --json "total":0 with that line
+// in help.
+func TestConformanceEmptyLists(t *testing.T) {
+	runList := func(args ...string) (int, string, string) {
+		f, e, out, errb := newFake(t)
+		hub, _ := bigHub(0)
+		for k, v := range hub {
+			f.answers[k] = v
+		}
+		code := run(e, args...)
+		return code, out.String(), errb.String()
+	}
+	lists := listCommands()
+	if len(lists) < 18 {
+		t.Fatalf("%d lists on the spec", len(lists))
+	}
+	for _, lc := range lists {
+		code, out, errb := runList(lc.args...)
+		zero := zeroLineRE.FindString(out)
+		if code != 0 || errb != "" || zero == "" || !strings.HasPrefix(zero, "0 "+lc.ls.noun+" ") {
+			t.Errorf("%v on an empty hub: exit %d, stderr %q; want a \"0 %s …\" line:\n%s", lc.args, code, errb, lc.ls.noun, out)
+			continue
+		}
+		t.Logf("%s: %s", strings.Join(lc.args, " "), strings.ReplaceAll(strings.TrimSpace(out), "\n", " | "))
+		if n := len(regexp.MustCompile(`(?m)^help: `).FindAllString(out, -1)); n > 2 {
+			t.Errorf("%v: %d help lines, want at most 2:\n%s", lc.args, n, out)
+		}
+		if strings.Contains(out, "ENTRY\t") || strings.Contains(out, "ID  ") {
+			t.Errorf("%v: an empty table's header:\n%s", lc.args, out)
+		}
+		args := append(append([]string{}, lc.args...), "--json")
+		code, out, _ = runList(args...)
+		var r struct {
+			Total int
+			Help  []string
+		}
+		if code != 0 || json.Unmarshal([]byte(out), &r) != nil || !strings.Contains(out, `"items":[],"total":0`) || !slices.Contains(r.Help, zero) {
+			t.Errorf("%v on an empty hub: exit %d; want \"total\":0 and %q in help: %s", args, code, zero, out)
+		}
+	}
+}
+
+// The board is lanes, not a list on emitList; an empty one says so too,
+// and its --json carries the total.
+func TestBoardEmpty(t *testing.T) {
+	for args, want := range map[string]string{
+		"board":        "0 items on the board: every lane is empty\n",
+		"board --json": `{"lanes":[{"key":"needs","name":"Needs you","count":0,"items":[]}],"total":0,"help":["0 items on the board: every lane is empty"],"loose":{"archived":0}}` + "\n",
+	} {
+		f, e, out, errb := newFake(t)
+		f.answers["GET /api/board"] = answer{body: `{"lanes":[{"key":"needs","name":"Needs you","count":0,"items":[]}],"loose":{"archived":0}}`}
+		if code := run(e, strings.Fields(args)...); code != 0 || out.String() != want {
+			t.Errorf("%s: exit %d, stderr %q:\n%s\nwant:\n%s", args, code, errb, out, want)
+		}
+	}
+}
+
+// What an empty list says it searched follows its filters.
+func TestEmptyListSearched(t *testing.T) {
+	for args, want := range map[string]string{
+		"ledger --active":                   "0 handoffs match --active (removed and failed ones hidden)\nhelp: `comebye ledger` lists every handoff\n",
+		"log --kind relay":                  "0 events of kind relay in the last 24h\nhelp: `comebye log --since 24h` lists every kind\n",
+		"log --since 2d":                    "0 events in the last 2d\nhelp: `comebye log --since 7d` looks further back\n",
+		"todo list --state done":            "0 items are done (--state done)\nhelp: `comebye todo list --all` lists every item\n",
+		"pages list --handoff h1":           "0 pages are for handoff h1\nhelp: `comebye pages list` lists every page\n",
+		"queue --all":                       "0 queued prompts are pending or settled in the last day (--all)\n",
+		"land --status":                     "0 landings are queued or in progress\n",
+		"recall search zebra --host laharl": "0 sessions match \"zebra\" --host laharl\nhelp: without --since, --until, --host, --kind, --project, --branch and --ledger it looks through every session\n",
+	} {
+		f, e, out, errb := newFake(t)
+		hub, _ := bigHub(0)
+		for k, v := range hub {
+			f.answers[k] = v
+		}
+		f.answers["GET /api/ledger"] = answer{body: `{"entries":[{"id":"h1","status":"removed"}]}`}
+		f.answers["GET /api/todos"] = answer{body: `{"todos":[],"open":0,"answered":0}`}
+		if code := run(e, strings.Fields(args)...); code != 0 || out.String() != want {
+			t.Errorf("%s: exit %d, stderr %q:\n%s\nwant:\n%s", args, code, errb, out, want)
+		}
+	}
+}
+
+// A not-found error names the command that lists what is there.
+func TestConformanceNotFound(t *testing.T) {
+	for args, want := range map[string]string{
+		"todo show tzz":         "comebye todo: no such to-do item; `comebye todo list` lists them\n",
+		"todo done tzz":         "comebye todo: no such to-do item; `comebye todo list` lists them\n",
+		"pages show pg_nope":    "comebye pages: no such page; `comebye pages list` lists them\n",
+		"pages link pg_nope":    "comebye pages: no such page; `comebye pages list` lists them\n",
+		"read nosuch":           "comebye read: no agent named or with pane id \"nosuch\"; `comebye agents` lists them\n",
+		"read nosuch --report":  "comebye read: no agent named or with pane id \"nosuch\"; `comebye agents` lists them\n",
+		"queue --cancel q0nope": "comebye queue: no such prompt; `comebye queue` lists them\n",
+		"loop set nobody":       "comebye loop: no handoff, worker or branch \"nobody\"; `comebye ledger` lists them\n",
+		"plan show pl_nope":     "comebye plan: no such plan; `comebye plan list` lists them\n",
+	} {
+		f, e, out, errb := newFake(t)
+		nf := func(msg string) answer {
+			return answer{code: 404, body: `{"code":"not_found","message":"` + msg + `"}`}
+		}
+		f.answers["GET /api/todos/tzz"] = nf("no such to-do item")
+		f.answers["POST /api/todos/tzz/done"] = nf("no such to-do item")
+		f.answers["GET /api/pages/pg_nope"] = nf("no such page")
+		f.answers["DELETE /api/queue/q0nope"] = nf("no such prompt")
+		f.answers["POST /api/handoffs/nobody/loop"] = answer{code: 404, body: `{"code":"no_handoff","message":"no handoff, worker or branch \"nobody\""}`}
+		f.answers["GET /api/plans/pl_nope"] = answer{code: 404, body: `{"code":"unknown_plan","message":"no such plan"}`}
+		if code := run(e, strings.Fields(args)...); code != 1 || out.Len() != 0 || errb.String() != want {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 1 and %q", args, code, out, errb, want)
+		}
 	}
 }

@@ -66,6 +66,7 @@ var logList = &listSpec{
 	defaults: []string{"at", "kind", "subject", "text"},
 	fields:   []string{"at", "kind", "subject", "text", "id", "who"},
 	newest:   true,
+	next:     []string{"`comebye ledger` shows the handoffs an event names", "`comebye log --since 7d` looks further back"},
 }
 
 var logSpec = &cmdSpec{
@@ -108,9 +109,16 @@ func cmdLog(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	return emitList(e, &o.outOpts, logList, listOut[logEvent]{items: evs}, func(evs []logEvent, total string) error {
-		if total == "" {
-			fmt.Fprintf(e.Stdout, "(the hub handled nothing in the last %s)\n", o.since)
+	l := listOut[logEvent]{items: evs, searched: "in the last " + o.since}
+	if o.kind != "" {
+		l.searched = "of kind " + strings.ReplaceAll(o.kind, ",", " or ") + " in the last " + o.since
+		l.hints = []string{"`comebye log --since " + o.since + "` lists every kind"}
+	} else {
+		l.hints = []string{"`comebye log --since 7d` looks further back"}
+	}
+	return emitList(e, &o.outOpts, logList, l, func(evs []logEvent, total string) error {
+		if len(evs) == 0 {
+			fmt.Fprintln(e.Stdout, total)
 			return nil
 		}
 		now := e.Now()

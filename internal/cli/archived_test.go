@@ -13,7 +13,7 @@ func TestArchivedCommands(t *testing.T) {
 	if code := run(e, "archived"); code != 0 {
 		t.Fatalf("archived: %d %s", code, errb)
 	}
-	for _, want := range []string{"kv-spoke", "poc/kv-spoke", "12 (pushed)", "a git stash entry", "18.4 GB: target", "1 archived; 18.4 GB of build output freed", "No source is ever deleted"} {
+	for _, want := range []string{"kv-spoke", "poc/kv-spoke", "12 (pushed)", "a git stash entry", "18.4 GB: target", "1 archived sessions; 18.4 GB of build output freed", "No source is ever deleted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("archived output lacks %q:\n%s", want, out)
 		}
