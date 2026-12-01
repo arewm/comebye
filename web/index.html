@@ -1827,22 +1827,28 @@
     .nv .badge { position: absolute; top: 0; right: 0; min-width: 16px; padding: 0 var(--sp-4); border-radius: var(--r-10); background: var(--orange); color: var(--on-orange); font-size: var(--fs-11); font-weight: 700; text-align: center; line-height: 16px; }
     .nv .bdot.bdot-o { background: var(--orange); box-shadow: 0 0 6px var(--orange); }
     .nv-dot { display: inline-block; width: 8px; height: 8px; margin-left: var(--sp-8); border-radius: 50%; background: var(--orange); vertical-align: middle; } .nv-dot[hidden] { display: none; }
-    /* The label under each icon (data-tip; the aria-label is its accessible name): on hover where there is a mouse, and on
-       keyboard focus. Not a native title, which waits a second, never shows on focus, and would show twice under this one.
-       Drawn only while shown, so a hidden label takes no room; the ends align to their edge so the label stays in the column. */
-    .nv[data-tip]::after {
+    /* The label under an icon button (data-tip; the aria-label is its accessible name): the nav's icon row and the list
+       header's buttons. On hover and on keyboard focus, where there is a mouse. Not a native title, which waits a second,
+       never shows on focus, and would show twice under this one. Drawn only while shown, so a hidden label takes no room;
+       a label at the end of its row aligns to that edge so it stays in the column. */
+    :is(.nv, #list header .bell)[data-tip] { position: relative; }
+    :is(.nv, #list header .bell)[data-tip]::after {
       content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); z-index: var(--z-pop);
       display: none; padding: var(--sp-4) var(--sp-8); border-radius: var(--r-8); white-space: nowrap; pointer-events: none;
       background: var(--panel2); color: var(--text); border: 1px solid var(--border); box-shadow: var(--elev-2);
-      font-family: var(--ff-sys); font-size: var(--fs-12); font-weight: 500; line-height: 1.3;
+      font-family: var(--ff-sys); font-size: var(--fs-12); font-weight: 500; line-height: 1.3; text-align: left;
       animation: nv-tip 120ms ease-out 250ms both;
     }
     .nv[data-tip]:first-child::after { left: 0; transform: none; }
-    .nv[data-tip]:last-child::after { left: auto; right: 0; transform: none; }
-    @media (hover: hover) { .nv[data-tip]:hover::after { display: block; } }
-    .nv[data-tip]:focus-visible::after { display: block; animation-delay: 0ms; }
+    :is(.nv:last-child, #list header .bell:last-child)[data-tip]::after { left: auto; right: 0; transform: none; }
+    /* Only where there is a mouse: a touch screen never shows one, not even on the focus the app gives back to a button when
+       its dialog closes (that counts as :focus-visible after a key such as Escape, and would stay up). */
+    @media (hover: hover) {
+      :is(.nv, #list header .bell)[data-tip]:hover::after { display: block; }
+      :is(.nv, #list header .bell)[data-tip]:focus-visible::after { display: block; animation-delay: 0ms; }
+    }
     @keyframes nv-tip { from { opacity: 0; } to { opacity: 1; } }
-    @media (prefers-reduced-motion: reduce) { .nv[data-tip]::after { animation: none; } }
+    @media (prefers-reduced-motion: reduce) { :is(.nv, #list header .bell)[data-tip]::after { animation: none; } }
     .nv .bdot { position: absolute; top: 5px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 6px var(--blue); }
 
     /* Status: one card per project, built from live data. Used on the desktop page and on the phone's Status screen. */
@@ -3614,21 +3620,21 @@
       <span class="conn" id="conn-list"></span>
       <h1>Comebye</h1>
       <span class="count" id="count"></span>
-      <button type="button" class="bell launch" id="btn-cmds" aria-label="Commands" aria-haspopup="dialog" aria-controls="palette"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m5 8 5 4-5 4M12 17h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      <button type="button" class="bell launch" id="btn-collapse" aria-label="Collapse the list" aria-controls="agents" aria-expanded="true" title="Collapse the list ( [ )">
+      <button type="button" class="bell launch" id="btn-cmds" aria-label="Commands" data-tip="Commands" aria-haspopup="dialog" aria-controls="palette"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="m5 8 5 4-5 4M12 17h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button type="button" class="bell launch" id="btn-collapse" aria-label="Collapse the list" aria-controls="agents" aria-expanded="true" data-tip="Collapse the list ( [ )">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.5 4.5v15M16 9.5l-2.5 2.5 2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </button>
-      <button type="button" class="bell launch" id="btn-recall" aria-label="Search transcripts">
+      <button type="button" class="bell launch" id="btn-recall" aria-label="Search transcripts" data-tip="Search transcripts">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
       </button>
-      <button type="button" class="bell launch" id="btn-launch" aria-label="New agent" aria-haspopup="dialog" aria-controls="launch">
+      <button type="button" class="bell launch" id="btn-launch" aria-label="New agent" data-tip="New agent" aria-haspopup="dialog" aria-controls="launch">
         <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
       </button>
-      <button type="button" class="bell launch" id="btn-theme-q" aria-label="Switch theme"></button>
-      <button type="button" class="bell launch" id="btn-notify" aria-label="Notifications" aria-expanded="false" aria-haspopup="dialog" aria-controls="notify-panel">
+      <button type="button" class="bell launch" id="btn-theme-q" aria-label="Switch theme" data-tip="Switch theme"></button>
+      <button type="button" class="bell launch" id="btn-notify" aria-label="Notifications" data-tip="Notifications" aria-expanded="false" aria-haspopup="dialog" aria-controls="notify-panel">
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15L6 16zM10 20.5a2 2 0 0 0 4 0"/></svg>
       </button>
-      <button type="button" class="bell" id="btn-fleet" aria-label="More: fleet actions" aria-haspopup="menu" aria-expanded="false" aria-controls="f-menu">&#8942;</button>
+      <button type="button" class="bell" id="btn-fleet" aria-label="More: fleet actions" data-tip="More: fleet actions" aria-haspopup="menu" aria-expanded="false" aria-controls="f-menu">&#8942;</button>
     </header>
     <div id="sheet-bk" hidden></div>
     <section id="hp-pop" class="attach-menu pop hp-pop" role="dialog" aria-label="Choose hosts" hidden>

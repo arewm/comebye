@@ -6557,7 +6557,7 @@ function applyTheme() {
     patchHTML(q, t.mode === "dark" ? SUN_SVG : MOON_SVG);
     const label = cp ? "Switch to " + CT.byId[cp].name : t.name + " has no " + other + " version";
     q.setAttribute("aria-label", label);
-    q.title = label;
+    q.dataset.tip = label; // the hover/focus label (index.html: [data-tip]::after), not a native title
     q.setAttribute("aria-disabled", String(!cp));
   }
 }

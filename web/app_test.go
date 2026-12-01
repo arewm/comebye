@@ -979,12 +979,65 @@ console.log(JSON.stringify(out));
 		t.Fatal(err)
 	}
 	for _, re := range []string{
-		`\.nv\[data-tip\]::after \{\s*content: attr\(data-tip\)`,
-		`@media \(hover: hover\) \{ \.nv\[data-tip\]:hover::after \{ display: block; \} \}`, // no stuck label after a tap
-		`\.nv\[data-tip\]:focus-visible::after \{ display: block;`,
+		`:is\(\.nv, #list header \.bell\)\[data-tip\]::after \{\s*content: attr\(data-tip\)`,
+		// Both only where there is a mouse: no label stuck on a touch screen after a tap, or on the focus a closed dialog gives back.
+		`(?s)@media \(hover: hover\) \{\s*:is\(\.nv, #list header \.bell\)\[data-tip\]:hover::after \{ display: block; \}\s*:is\(\.nv, #list header \.bell\)\[data-tip\]:focus-visible::after \{ display: block;[^}]*\}\s*\}`,
 	} {
 		if !regexp.MustCompile(re).Match(html) {
 			t.Errorf("index.html does not match %s", re)
 		}
+	}
+}
+
+// The list header's icon buttons carry the same label as the nav's icons: a data-tip, an aria-label, no native title.
+// The theme button's label follows the theme (applyTheme), so it is set there, also without a title.
+func TestHeaderIconLabels(t *testing.T) {
+	html, err := FS.ReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := regexp.MustCompile(`(?s)<div id="list">\s*<header>(.*?)</header>`).FindSubmatch(html)
+	if head == nil {
+		t.Fatal("index.html has no list header")
+	}
+	want := map[string]string{
+		"btn-cmds": "Commands", "btn-collapse": "Collapse the list ( [ )", "btn-recall": "Search transcripts", "btn-launch": "New agent",
+		"btn-theme-q": "Switch theme", "btn-notify": "Notifications", "btn-fleet": "More: fleet actions",
+	}
+	seen := 0
+	for _, m := range regexp.MustCompile(`<button ([^>]*)>`).FindAllSubmatch(head[1], -1) {
+		attr := func(k string) (string, bool) {
+			v := regexp.MustCompile(` ` + k + `="([^"]*)"`).FindSubmatch(m[1])
+			if v == nil {
+				return "", false
+			}
+			return string(v[1]), true
+		}
+		id, _ := attr("id")
+		tip, ok := attr("data-tip")
+		if !ok || tip != want[id] {
+			t.Errorf("%s: data-tip %q, want %q", id, tip, want[id])
+		}
+		if aria, _ := attr("aria-label"); aria == "" {
+			t.Errorf("%s: no aria-label", id)
+		}
+		if title, ok := attr("title"); ok {
+			t.Errorf("%s: has a native title %q as well as the label", id, title)
+		}
+		seen++
+	}
+	if seen != len(want) {
+		t.Errorf("%d header buttons, want %d", seen, len(want))
+	}
+	src, err := FS.ReadFile("app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theme := regexp.MustCompile(`(?s)\nfunction applyTheme\(.*?\n\}\n`).Find(src)
+	if theme == nil {
+		t.Fatal("app.js has no applyTheme")
+	}
+	if !strings.Contains(string(theme), "q.dataset.tip = label") || strings.Contains(string(theme), "q.title") {
+		t.Errorf("applyTheme should set the theme button's data-tip, not its title:\n%s", theme)
 	}
 }

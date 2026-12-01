@@ -107,11 +107,12 @@ for (const dark of [false, true]) {
     } finally { await browser.close(); }
   });
 
-  await check(`${scheme} @1280: the label shows on hover and on keyboard focus, inside the column, over the list`, async () => {
+  await check(`${scheme} @1280: the nav's and the header's labels show on hover and on keyboard focus, inside the column, over what is below`, async () => {
     const { browser, page } = await open(1280, dark);
     try {
+      // A key of the nav row, or a selector (the list header's buttons).
       const tip = (key) => page.evaluate((k) => {
-        const e = document.querySelector(`#nav .nv[data-page="${k}"]`), s = getComputedStyle(e, "::after");
+        const sel = k.startsWith("#") ? k : `#nav .nv[data-page="${k}"]`, e = document.querySelector(sel), s = getComputedStyle(e, "::after");
         if (s.display === "none") return null;
         // The pseudo-element has no box of its own to measure: its edges from the button's and its computed offsets.
         const b = e.getBoundingClientRect(), w = parseFloat(s.width) + parseFloat(s.paddingLeft) + parseFloat(s.paddingRight);
@@ -119,9 +120,9 @@ for (const dark of [false, true]) {
         const col = document.querySelector("#agents").getBoundingClientRect();
         // Painted over the list: the element under the label's middle is the button (its ::after), not a row below it.
         // The label lets the pointer through (pointer-events: none), so it takes hits just for this look.
-        const st = document.createElement("style"); st.textContent = ".nv[data-tip]::after { pointer-events: auto !important; }"; document.head.append(st);
+        const st = document.createElement("style"); st.textContent = "[data-tip]::after { pointer-events: auto !important; }"; document.head.append(st);
         const top = b.bottom + 6 + 4, hit = document.elementFromPoint(left + w / 2, top); st.remove();
-        return { text: s.content, left, right: left + w, colL: col.left, colR: col.right, over: !!(hit && hit.closest(`#nav .nv[data-page="${k}"]`)) };
+        return { text: s.content, left, right: left + w, colL: col.left, colR: col.right, over: !!(hit && hit.closest(sel)) };
       }, key);
       if (await tip("settings")) throw new Error("a label shows with nothing hovered");
       for (const key of ["status", "settings", "removals"]) { // the first, a middle one and the last
@@ -136,6 +137,21 @@ for (const dark of [false, true]) {
       }
       await page.mouse.move(900, 600);
       if (await tip("removals")) throw new Error("the label stays after the mouse leaves");
+      // The list header's icon buttons: the same label, over the nav row (the theme button's follows the theme).
+      const theme = dark ? "Switch to Comebye Light" : "Switch to Comebye Dark";
+      for (const [sel, want] of [["#btn-collapse", "Collapse the list ( [ )"], ["#btn-recall", "Search transcripts"], ["#btn-launch", "New agent"], ["#btn-theme-q", theme], ["#btn-notify", "Notifications"], ["#btn-fleet", "More: fleet actions"]]) {
+        if (await page.locator(sel).getAttribute("title")) throw new Error(`${sel} has a native title`);
+        if (sel === "#btn-recall" && !(await page.locator(sel).isVisible())) continue; // the desktop has Search in the nav row
+        await page.hover(sel);
+        await page.waitForTimeout(450);
+        const t = await tip(sel);
+        if (!t) throw new Error(`${sel}: no label on hover`);
+        if (t.text !== JSON.stringify(want)) throw new Error(`${sel}: label ${t.text}, want ${want}`);
+        if (t.left < t.colL - 0.5 || t.right > t.colR + 0.5) throw new Error(`${sel}: label ${Math.round(t.left)}..${Math.round(t.right)} leaves the column ${Math.round(t.colL)}..${Math.round(t.colR)}`);
+        if (!t.over) throw new Error(`${sel}: the label is drawn under the nav row`);
+        if (sel === "#btn-launch") await page.screenshot({ path: `${out}/leftnav-headtip-${scheme}.png`, clip: { x: 0, y: 0, width: 420, height: 160 } });
+      }
+      await page.mouse.move(900, 600);
       // Keyboard: Tab onto a button shows its label straight away.
       await page.evaluate(() => document.querySelector('#nav .nv[data-page="pages"]').previousElementSibling.focus());
       await page.keyboard.press("Tab");
@@ -170,11 +186,18 @@ for (const dark of [false, true]) {
     } finally { await browser.close(); }
   });
 
-  await check(`${scheme} @390: no icon row; Pages, Usage, Peers, Settings stay in the fleet menu; Search stays`, async () => {
+  await check(`${scheme} @390: no icon row, no header label after a tap; Pages, Usage, Peers, Settings stay in the fleet menu; Search stays`, async () => {
     const { browser, page } = await open(390, dark);
     try {
       if (await page.locator("#nav").isVisible()) throw new Error("the icon row shows on a phone");
       if (!(await page.locator("#btn-recall").isVisible())) throw new Error("no Search button on the phone list");
+      // No header label on a touch screen: not after a tap, nor on the focus the New agent dialog gives back when Escape closes it.
+      const shown = () => page.evaluate(() => [...document.querySelectorAll("#list header [data-tip]")].filter((e) => getComputedStyle(e, "::after").display !== "none").map((e) => e.id));
+      await page.tap("#btn-launch");
+      await page.waitForSelector("#launch:not([hidden])", { state: "visible" });
+      await page.keyboard.press("Escape");
+      await page.waitForSelector("#launch", { state: "hidden" });
+      if ((await shown()).length) throw new Error("a header label shows on the phone: " + (await shown()).join(", "));
       await page.click("#btn-fleet");
       await page.waitForSelector("#f-menu:not([hidden])");
       for (const id of ["f-pages", "f-usage", "f-peers", "f-settings"]) {
