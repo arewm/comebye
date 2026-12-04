@@ -345,6 +345,21 @@ account on the VM:
 another operator's workers are never judged by your cloud, and it never deletes
 a key whose VM it could not check.
 
+**Keeping the model list current.** With `COMEBYE_PI_REFRESH_PROVIDER` set to
+the provider's name in its environment, `comebye serve` rebuilds that
+provider's `models` list in `~/.pi/agent/models.json` from the ids the gateway
+allows the worker's key (`GET <baseUrl>/models`, the key from `auth.json`): once
+at start-up, in the background, and every 12 hours after. Entries already there
+keep their fields and order, new ids are added after them, the configured
+default stays first (with a warning in the log when the gateway no longer
+allows it), and the file is replaced atomically, with its mode kept, only when
+the list changed. An unreachable or failing gateway is retried after 5, 15, 30
+and 60 s; a refused key or an unreadable `auth.json` waits for the next run.
+On every failure the file stays as it was, and an empty answer never empties
+it. `auth.json` and `settings.json` are only read. Each run logs one line
+(`pi models (PROVIDER): ...`), and a rewrite refreshes the app's model chip.
+Unset, nothing runs.
+
 Anything pi can use, the model's shell tool on that VM can read. The key is
 therefore per worker, capped in budget, rate and models, and revoked at
 `destroy`; the gateway's tailnet policy (`tag:worker` to the gateway on tcp:443

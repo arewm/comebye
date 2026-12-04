@@ -601,7 +601,8 @@ func serverMain(args []string, bare bool) {
 	go srv.RunRelease(context.Background()) // rollout (with the catch-up), auto rollout, release sweep
 	go srv.RunProvision(context.Background())
 	go srv.RunRepoHealth(context.Background())
-	go srv.RunGPGWatch(context.Background()) // -gpg-watch: the unlock's 8 h end and the "GPG is locked" item
+	go srv.RunGPGWatch(context.Background())  // -gpg-watch: the unlock's 8 h end and the "GPG is locked" item
+	go srv.RunPiRefresh(context.Background()) // COMEBYE_PI_REFRESH_PROVIDER: a worker's pi model list from its gateway
 
 	go func() {
 		sig := make(chan os.Signal, 1)
