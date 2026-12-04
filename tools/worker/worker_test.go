@@ -691,12 +691,45 @@ func TestScriptsParse(t *testing.T) {
 	c := testCfg(t)
 	rs, _ := rootScript(c)
 	us, _ := userScript(c, "w1", "v0.3.1")
-	for name, s := range map[string]string{"startup": startupScript, "root": rs, "user": us, "idle": idleCheck} {
+	gw := *c
+	gw.LLMGatewayURL, gw.Agents, gw.PiVersion = "https://l.t.ts.net", []string{"pi"}, "1.5.0"
+	ugw, err := userScript(&gw, "w1", "v0.3.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, s := range map[string]string{"startup": startupScript, "root": rs, "user": us, "user (gateway)": ugw, "idle": idleCheck} {
 		cmd := exec.Command(bash, "-n")
 		cmd.Stdin = strings.NewReader(s)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Errorf("%s script: bash -n: %v\n%s", name, err, out)
 		}
+	}
+}
+
+// A gateway worker's env file names the pi provider for comebye serve's model
+// refresh; without a gateway the variable is empty and the line is left out.
+func TestUserScriptPiRefreshProvider(t *testing.T) {
+	c := testCfg(t)
+	us, err := userScript(c, "w1", "v0.3.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(us, "WK_PI_REFRESH_PROVIDER=''\n") {
+		t.Errorf("no gateway, but the refresh provider is set:\n%s", us[:strings.Index(us, "export ")])
+	}
+	gw := *c
+	gw.LLMGatewayURL, gw.Agents, gw.PiVersion = "https://l.t.ts.net", []string{"pi"}, "1.5.0"
+	us, err = userScript(&gw, "w1", "v0.3.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(us, "WK_PI_REFRESH_PROVIDER='"+llmProvider+"'\n") {
+		t.Errorf("gateway worker lacks WK_PI_REFRESH_PROVIDER=%s", llmProvider)
+	}
+	// the script writes it into the env file only when it is set
+	if !strings.Contains(bootstrapUser, `if [ -n "$WK_PI_REFRESH_PROVIDER" ]; then
+  echo "COMEBYE_PI_REFRESH_PROVIDER=$WK_PI_REFRESH_PROVIDER" >>"$HOME/.config/comebye/env"`) {
+		t.Error("bootstrap-user.sh does not write COMEBYE_PI_REFRESH_PROVIDER conditionally")
 	}
 }
 

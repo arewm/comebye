@@ -70,7 +70,18 @@ func userScript(c *Config, name, version string) (string, error) {
 		{"WK_LOGIN", c.TSAllowLogin},
 		{"WK_AGENTS", strings.Join(c.Agents, ",")},
 		{"WK_PI_VERSION", c.PiVersion},
+		{"WK_PI_REFRESH_PROVIDER", piRefreshProvider(c)},
 	})
+}
+
+// piRefreshProvider is the pi provider whose model list comebye serve keeps
+// current from the gateway (COMEBYE_PI_REFRESH_PROVIDER): llmProvider when
+// the worker has a gateway, and "" (nothing runs) otherwise.
+func piRefreshProvider(c *Config) string {
+	if c.LLMGatewayURL == "" {
+		return ""
+	}
+	return llmProvider
 }
 
 // guestMaxRun is the seconds for the on-VM max-run timer: only where the

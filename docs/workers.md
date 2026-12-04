@@ -358,7 +358,13 @@ and 60 s; a refused key or an unreadable `auth.json` waits for the next run.
 On every failure the file stays as it was, and an empty answer never empties
 it. `auth.json` and `settings.json` are only read. Each run logs one line
 (`pi models (PROVIDER): ...`), and a rewrite refreshes the app's model chip.
-Unset, nothing runs.
+Unset, nothing runs. `worker create` sets it for gateway workers. A worker
+made before that gets it when `create` is run again for it: each run rewrites
+the env file, and comebye reads it at its next restart (the run's `comebye
+upgrade` restarts it when the version changes; at the same version, restart
+`comebye.service` on the worker). On a new worker, the first refresh can run before
+`auth.json` exists and waits for the 12-hour run; until then the list is the one
+`create` wrote, which is the same set the key allows.
 
 Anything pi can use, the model's shell tool on that VM can read. The key is
 therefore per worker, capped in budget, rate and models, and revoked at
@@ -446,7 +452,9 @@ only) is what limits where it works from.
    release rollout from the app can upgrade the worker), `COMEBYE_PUSH=false`,
    `COMEBYE_TS_ALLOW_LOGIN`, `COMEBYE_LAUNCH_ROOTS=/data/code` and
    `COMEBYE_WORKTREE_ROOT=/data/worktrees`, so repos and worktrees live on the
-   data disk and survive a rebuilt boot disk.
+   data disk and survive a rebuilt boot disk. With `llm_gateway_url` set it also
+   sets `COMEBYE_PI_REFRESH_PROVIDER=homelab-enmaas`, so the worker keeps its pi
+   model list current from the gateway (below); without it, the line is left out.
    It also runs `herdr integration install` for pi, claude and codex. These are
    hooks only; they are what lets herdr report an agent's session file and state,
    without which the comebye app shows raw terminal output. herdr refuses unless

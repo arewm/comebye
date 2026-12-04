@@ -7,6 +7,7 @@ set -euo pipefail
 WK_HERDR_SHA="${WK_HERDR_SHA:-}"
 WK_AGENTS="${WK_AGENTS:-pi}"
 WK_PI_VERSION="${WK_PI_VERSION:-}"
+WK_PI_REFRESH_PROVIDER="${WK_PI_REFRESH_PROVIDER:-}"
 export PATH="$HOME/.local/bin:$PATH"
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user" "$HOME/.config/comebye"
@@ -111,6 +112,8 @@ UNIT
 # The env file is the worker's join: COMEBYE_HUB + COMEBYE_ANNOUNCE make it
 # register itself with the hub (the hub must allow the worker tag).
 # COMEBYE_RELEASE_UPGRADE lets the app's rollout upgrade this worker.
+# COMEBYE_PI_REFRESH_PROVIDER (gateway workers only) makes comebye serve keep
+# that provider's pi model list current from the gateway.
 umask 077
 cat >"$HOME/.config/comebye/env" <<ENV
 COMEBYE_HOST_NAME=$WK_NAME
@@ -122,6 +125,9 @@ COMEBYE_RELEASE_UPGRADE=true
 COMEBYE_LAUNCH_ROOTS=/data/code
 COMEBYE_WORKTREE_ROOT=/data/worktrees
 ENV
+if [ -n "$WK_PI_REFRESH_PROVIDER" ]; then
+  echo "COMEBYE_PI_REFRESH_PROVIDER=$WK_PI_REFRESH_PROVIDER" >>"$HOME/.config/comebye/env"
+fi
 umask 022
 
 systemctl --user daemon-reload
