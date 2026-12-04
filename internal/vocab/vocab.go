@@ -5,6 +5,8 @@
 // missing from a copy.
 package vocab
 
+import "regexp"
+
 // Event kinds: what the hub's log (GET /api/log, `comebye log --kind`)
 // records. Every one is in EventKinds (vocab_test.go holds it).
 const (
@@ -55,3 +57,9 @@ var ThinkingLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh"
 // ModelKinds are the agent kinds that take a model at launch, in the order
 // they are shown (`comebye models --kind`).
 var ModelKinds = []string{"pi", "claude", "codex", "gemini", "opencode", "goose"}
+
+// ModelName is what a model name may look like. The name is typed into an
+// agent's pane by a shell, so it stays within characters no shell treats
+// specially. The server checks launch requests with it, and the pi model
+// refresh (internal/pimodels) keeps only gateway ids that pass it.
+var ModelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)

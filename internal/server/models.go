@@ -37,10 +37,8 @@ const modelListTimeout = 20 * time.Second
 // thinkingLevels are pi's --thinking values.
 var thinkingLevels = vocab.ThinkingLevels
 
-// modelRe is what a model name may look like. The name is typed into the
-// agent's pane by a shell, so it stays within characters no shell treats
-// specially.
-var modelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)
+// modelRe is what a model name may look like (vocab.ModelName).
+var modelRe = vocab.ModelName
 
 // modelFlag is the flag each supporting kind takes its model with.
 var modelFlag = map[string]string{

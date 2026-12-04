@@ -1,0 +1,33 @@
+{
+  "providers": {
+    "homelab-enmaas": {
+      "api": "openai-completions",
+      "baseUrl": "https://gateway.invalid/v1",
+      "models": [
+        {
+          "id": "glm-5-3"
+        },
+        {
+          "id": "old-model",
+          "name": "Old",
+          "reasoning": true,
+          "contextWindow": 131072
+        },
+        {
+          "id": "deepseek-v4"
+        }
+      ]
+    },
+    "local": {
+      "baseUrl": "http://local.invalid:11434/v1",
+      "api": "openai-completions",
+      "apiKey": "none",
+      "models": [
+        {
+          "id": "qwen3:8b",
+          "contextWindow": 32768
+        }
+      ]
+    }
+  }
+}
