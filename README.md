@@ -27,8 +27,8 @@ Beyond watching agents, it can:
 - read the **Pages** agents publish: `comebye publish report.html` (or
   Markdown) from any agent, shown in a sandbox. Agents learn to make good ones
   from the `comebye-pages` skill (`comebye skill install`, `comebye pages new`);
-- show a **side panel** beside a chat with the agent's Doc, Diff, Status and
-  Pages, and a **Status** screen of what needs you, what runs and what landed;
+- show a **side panel** beside a chat with the agent's Doc, Diff, Status,
+  Pages and Settings, and a **Status** screen of what needs you, what runs and what landed;
 - let a **coordinator** agent (Claude Code, Pi or others) organize work and
   tell you where things stand when you ask, and a **steward** check PRs, plans
   and stalled work every hour, with rules rather than a model, and tell the

@@ -9,8 +9,13 @@
  * so it stays live on the hub's events like the full-screen page. Pages come
  * from the Pages screen's own list (app.js's pagesLoad, GET /api/pages), read
  * again while the tab is shown as often as the Pages screen reads it.
+ * Settings is the Settings screen (app.js's renderSettings) drawn into #sp-sx:
+ * only one place holds its markup at a time (the full-screen #/settings covers
+ * the agent view and closes it), so its sx-* ids stay unique. Like Status it is
+ * not about one agent, so it stays open on the next agent's panel.
  * Desktop: a split beside the chat (drag the divider; D toggles it);
- * phone: a bottom sheet with Doc, Diff, Status and Pages tabs.
+ * phone: a bottom sheet with Doc, Diff, Status, Pages and Settings tabs; the
+ * tab strip scrolls sideways inside itself, the × stays outside it.
  *
  * Uses app.js's globals: $, esc, escAttr, api, agentById, agentPath, state,
  * toast, renderMarkdown. Everything from the host is untrusted text: it goes
@@ -26,7 +31,7 @@
   // The Doc panel renders Markdown up to the host's own 1 MB cap (chat bubbles stop at MD_MAX_CHARS).
   const DOC_MD_MAX = 1100000;
   const reduced = () => matchMedia("(prefers-reduced-motion:reduce)").matches;
-  const TABS = ["doc", "diff", "status", "pages"];
+  const TABS = ["doc", "diff", "status", "pages", "settings"];
   // The Pages tab reads the hub's Pages list as often as the Pages screen does (every 20 s; faster in test mode).
   const PAGES_MS = 20000;
 
@@ -83,17 +88,20 @@
     if (!det || $("sp")) return;
     const btn = document.createElement("button");
     btn.id = "sp-btn"; btn.type = "button"; btn.className = "more"; btn.setAttribute("aria-pressed", "false");
-    btn.setAttribute("aria-label", "Side panel: document, diff, status and pages"); btn.title = "Document, diff, status and pages (D)";
+    btn.setAttribute("aria-label", "Side panel: document, diff, status, pages and settings"); btn.title = "Document, diff, status, pages and settings (D)";
     btn.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M14 4v16" stroke="currentColor" stroke-width="2"/></svg>';
     $("d-refresh").before(btn);
     const sp = document.createElement("aside");
     sp.id = "sp"; sp.setAttribute("aria-label", "Side panel");
     sp.innerHTML = `<div id="sp-grip" role="separator" aria-orientation="vertical" aria-label="Resize the panel" aria-valuemin="25" aria-valuemax="70" tabindex="0"></div>
-      <div class="sp-tabs" role="tablist" aria-label="Side panel">
+      <div class="sp-tabs">
+        <div class="sp-tl" role="tablist" aria-label="Side panel">
         <button type="button" class="sp-tab" role="tab" id="sp-tab-doc" data-tab="doc">Doc</button>
         <button type="button" class="sp-tab" role="tab" id="sp-tab-diff" data-tab="diff">Diff<span class="sp-badge" id="sp-n" hidden></span></button>
         <button type="button" class="sp-tab" role="tab" id="sp-tab-status" data-tab="status">Status</button>
         <button type="button" class="sp-tab" role="tab" id="sp-tab-pages" data-tab="pages">Pages<span class="sp-badge" id="sp-pgn" hidden></span></button>
+        <button type="button" class="sp-tab" role="tab" id="sp-tab-settings" data-tab="settings">Settings</button>
+        </div>
         <button type="button" class="sp-x" aria-label="Close the panel">&times;</button>
       </div>
       <div class="sp-bar" id="sp-bar"></div>
@@ -102,11 +110,12 @@
     btn.addEventListener("click", () => toggle());
     sp.querySelector(".sp-x").addEventListener("click", () => toggle(false));
     sp.querySelectorAll(".sp-tab").forEach((t) => t.addEventListener("click", () => setTab(t.dataset.tab)));
-    sp.querySelector(".sp-tabs").addEventListener("keydown", (e) => {
+    sp.querySelector(".sp-tl").addEventListener("keydown", (e) => {
       if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
       e.preventDefault();
       setTab(TABS[(TABS.indexOf(st.tab) + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length]);
-      $("sp-tab-" + st.tab).focus();
+      $("sp-tab-" + st.tab).focus({ preventScroll: true });
+      reveal();
     });
     sp.addEventListener("keydown", (e) => { if (e.key === "Escape" && st.open) { e.stopPropagation(); toggle(false); $("sp-btn").focus(); } });
     bindBar($("sp-bar"));
@@ -114,6 +123,8 @@
     // Status in the panel answers clicks as the Status page does (app.js's handlers), only inside #sp-st.
     $("sp-body").addEventListener("click", (e) => { if (e.target.closest && e.target.closest("#sp-st") && window.onStatusClick) window.onStatusClick(e); });
     $("sp-body").addEventListener("toggle", (e) => { if (e.target.closest && e.target.closest("#sp-st") && window.onStatusToggle) window.onStatusToggle(e); }, true);
+    // Settings in the panel binds its own handlers on #sp-sx (app.js's sxBind, when the host is made). Esc in its rename
+    // field cancels the rename there (its keydown runs first and stops it); any other Esc closes the panel, as below.
     // A card in the Pages tab opens its Page here (a modified or middle click keeps the link's own behaviour: #/pages/<id>).
     $("sp-body").addEventListener("click", (e) => {
       const c = e.target.closest && e.target.closest("#sp-pgl a.pgs-card");
@@ -196,24 +207,40 @@
       t.tabIndex = on ? 0 : -1;
     }
     $("sp-body").setAttribute("aria-labelledby", "sp-tab-" + st.tab);
-    if (st.open) { renderBar(); renderBody(); }
+    if (!(st.open && st.tab === "settings")) dropSettings();
+    if (st.open) { renderBar(); renderBody(); reveal(); }
     if (st.open) start();
+  }
+  // The Settings markup leaves the panel when its tab does not show (closed, another tab, no agent): its ids are the
+  // full-screen #/settings' as well, and only one of the two may hold them.
+  function dropSettings() {
+    const h = $("sp-sx");
+    if (h) { h.remove(); $("sp-body")._pgl = ""; }
+  }
+  // The tab strip scrolls sideways inside itself (a phone with the Diff and Pages badges): keep the selected tab in view.
+  function reveal() {
+    const tl = $("sp").querySelector(".sp-tl"), t = $("sp-tab-" + st.tab);
+    if (!tl || !t || tl.scrollWidth <= tl.clientWidth) return;
+    const l = t.offsetLeft - tl.offsetLeft, r = l + t.offsetWidth;
+    if (l < tl.scrollLeft) tl.scrollLeft = l;
+    else if (r > tl.scrollLeft + tl.clientWidth) tl.scrollLeft = r - tl.clientWidth;
   }
 
   // The app tells us which agent is shown (null: none).
   function onAgent(id) {
     if (id === st.id) return;
     stop();
-    // Status is not about one agent: open beside one agent's chat, it stays open on the next agent's (an "open" link in it,
-    // j and k), and that agent remembers it. Doc and Diff are each agent's own and follow that agent's memory.
-    const carry = !!id && !!st.id && st.open && st.tab === "status";
+    // Status and Settings are not about one agent: open beside one agent's chat, they stay open on the next agent's (an
+    // "open" link in Status, j and k), and that agent remembers it. Doc, Diff and Pages are each agent's own and follow
+    // that agent's memory.
+    const carry = !!id && !!st.id && st.open && (st.tab === "status" || st.tab === "settings") ? st.tab : "";
     st.id = id;
     Object.assign(st, { pick: null, doc: null, pin: null, pinSeen: "", list: null, docErr: "", diff: null, diffErr: "", closed: new Set(), opened: new Set(), known: new Set(), loaded: new Map(), loading: new Set(), loadErr: new Map() });
     newSources();
     const det = $("detail");
-    if (!id) { st.open = false; det.classList.remove("sp-open"); $("sp-btn").hidden = true; return; }
-    const m = carry ? { ...recall(), open: true, tab: "status" } : recall();
-    if (carry) remember({ open: true, tab: "status" });
+    if (!id) { st.open = false; det.classList.remove("sp-open"); $("sp-btn").hidden = true; dropSettings(); return; }
+    const m = carry ? { ...recall(), open: true, tab: carry } : recall();
+    if (carry) remember({ open: true, tab: carry });
     st.open = !!m.open;
     st.tab = TABS.includes(m.tab) ? m.tab : "doc";
     st.pg = typeof m.pg === "string" && m.pg ? m.pg : null; st.pgVer = 0; st.pgKey = "";
@@ -275,7 +302,7 @@
   async function tick(now) {
     syncStream();
     if (!st.open || !st.id || document.hidden) return;
-    if (st.tab === "status") return; // drawn from the app's own state (renderStatus), which the hub's events keep current
+    if (st.tab === "status" || st.tab === "settings") return; // drawn by app.js (renderStatus, renderSettings), not polled here
     if (st.tab === "pages") { loadPages(now); return; }
     // With the push stream up, a poll is only a safety net.
     if (!now && st.live && Date.now() - st.fetchedAt < SAFETY_MS) return;
@@ -477,6 +504,8 @@
         const n = pgs.loaded ? mine().length : 0;
         html = `<span class="sp-tot">${n ? `<b>${n} page${n === 1 ? "" : "s"}</b> <span class="muted">this agent published</span>` : `<span class="muted">Pages this agent publishes</span>`}</span>${liveTag(pagesSrc, pgs.err || pgs.pollErr, "live")}`;
       }
+    } else if (st.tab === "settings") {
+      html = `<span class="sp-tot muted">Settings · saved on this device, passkeys on the hub</span>`;
     } else if (st.tab === "status") {
       // Full screen is the desktop's Status page; on a phone the sheet is nearly that already.
       const lost = hubLost() || srcStale(ledgerSrc);
@@ -593,6 +622,16 @@
     body.classList.toggle("sp-flush", st.tab === "pages" && !!st.pg && pgs.items.some((x) => x.id === st.pg));
     if (st.tab !== "pages") st.pgKey = "";
     if (st.tab === "pages") { pagesBody(body, opts, top); renderBar(); return; }
+    if (st.tab === "settings") {
+      // Made once per showing: app.js binds its handlers on it, resets the screen's state and reads the passkeys (sxPanel).
+      if (!$("sp-sx")) {
+        body._pgl = "";
+        body.innerHTML = '<div id="sp-sx" class="sx-wrap" aria-live="polite"></div>';
+        if (window.sxPanel) window.sxPanel($("sp-sx"));
+      } else if (window.renderSettings) window.renderSettings();
+      renderBar();
+      return;
+    }
     if (st.tab === "status") {
       if (!$("sp-st")) { body._pgl = ""; body.innerHTML = '<div id="sp-st" class="sp-st"></div>'; }
       if (window.renderStatus) window.renderStatus();
@@ -954,6 +993,7 @@
 
   // hubChanged: the live connection came or went (app.js's strip): the bar's "live" follows it.
   const hubChanged = () => { if (st.open && st.id) renderBar(); };
-  window.SP = { toggle, show, onAgent, isOpen: () => st.open, statusShown: () => st.open && !!st.id && st.tab === "status" && !!$("sp-st"), pagesChanged, pageRefocus, hubChanged };
+  window.SP = { toggle, show, onAgent, isOpen: () => st.open, statusShown: () => st.open && !!st.id && st.tab === "status" && !!$("sp-st"),
+    settingsShown: () => st.open && !!st.id && st.tab === "settings" && !!$("sp-sx"), pagesChanged, pageRefocus, hubChanged };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", inject); else inject();
 })();

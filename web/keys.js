@@ -113,7 +113,7 @@
     const L = [
       { id: "a-prompt", label: "Focus the prompt box", keys: ["i"], run: () => focusPrompt() },
     ];
-    L.push({ id: "a-panel", label: "Show / hide the side panel (document, diff, status, pages)", keys: ["d"], run: () => window.SP && window.SP.toggle() });
+    L.push({ id: "a-panel", label: "Show / hide the side panel (document, diff, status, pages, settings)", keys: ["d"], run: () => window.SP && window.SP.toggle() });
     if (ledger.on !== false) L.push({ id: "a-panel-status", label: "Status beside the chat", run: () => window.SP && window.SP.show("status") });
     if (ledger.on !== false) L.push({ id: "a-panel-pages", label: "This agent's Pages beside the chat", run: () => window.SP && window.SP.show("pages") });
     if (hasLedger()) {

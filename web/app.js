@@ -6644,7 +6644,7 @@ function initFontPanel() {
     CT.fontSet(CT.fontChoice() ? "" : "serif");
     applyFont();
     toast("Font: " + fontLabel());
-    if (sx.route) renderSettings();
+    if (sx.on()) renderSettings();
   }));
   window.addEventListener("storage", (e) => { if (e.key === CT.KEY_FONT) applyFont(); });
   applyFont();
@@ -12274,7 +12274,15 @@ function closeUsage() {
 // PRF output of the check is dropped at once and nothing is stored.
 
 const SX_NO_PRF = "This passkey does not support PRF, which comebye needs. Use a passkey that does: Apple Passwords passkeys do (in iOS, turn on Passwords under Settings, General, AutoFill & Passwords, AutoFill From).";
-const sx = { route: false, status: "loading", err: "", list: [], rp: "", csrf: "", max: 16, busy: "", msg: "", msgErr: false, confirm: "", rename: "", name: "", forgot: false };
+const sx = { route: false, on: () => !!sxHost(), status: "loading", err: "", list: [], rp: "", csrf: "", max: 16, busy: "", msg: "", msgErr: false, confirm: "", rename: "", name: "", forgot: false };
+
+// sxHost: where Settings is drawn now. The full-screen #/settings (#sx-view), or the side panel's Settings tab beside an
+// agent's chat (sidepanel.js, #sp-sx); never both, so the sx-* ids stay unique: the full screen covers the agent view and
+// closes it, which takes the panel's host away, and leaving the full screen empties #sx-view.
+function sxHost() {
+  if (sx.route) return $("sx-view");
+  return window.SP && window.SP.settingsShown() ? $("sp-sx") : null;
+}
 
 const sxB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 const sxUnb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -12442,7 +12450,7 @@ function sxRowVals() {
 function sxReset() {
   CT.resetAppearance();
   renderSettings();
-  const b = $("sx-view").querySelector("#sx-col-default");
+  const b = $("sx-col-default");
   if (b) b.focus({ preventScroll: true });
 }
 
@@ -12452,7 +12460,7 @@ function sxRadios(kind, lbl, list, cur) {
 
 // The preview is a copy of the conversation drawn at the window's own pane width and scaled down to fit the screen.
 function sxFitPreview() {
-  const wrap = document.querySelector("#sx-view .sx-prev-wrap"), pv = wrap && wrap.firstElementChild;
+  const host = sxHost(), wrap = host && host.querySelector(".sx-prev-wrap"), pv = wrap && wrap.firstElementChild;
   if (!pv) return;
   const pane = Math.max(1, Math.round($("settings").getBoundingClientRect().width || window.innerWidth));
   const k = Math.min(1, wrap.clientWidth / pane);
@@ -12467,7 +12475,7 @@ function sxPick(kind, val) {
   if (!p) return;
   p[1](val);
   renderSettings();
-  const r = $("sx-view").querySelector(`#sx-${kind}-${val || "default"}`);
+  const r = $(`sx-${kind}-${val || "default"}`);
   if (r) r.focus({ preventScroll: true });
 }
 
@@ -12486,8 +12494,8 @@ function sxColKey(ev) {
 }
 
 function renderSettings() {
-  const el = $("sx-view");
-  if (!el || !sx.route) return;
+  const el = sxHost();
+  if (!el) return;
   let h = sxAppearance() + sxSaved() + `<h2>Passkeys</h2><p class="sx-note">A passkey approves a sensitive action. Any passkey works if it supports PRF: Apple Passwords passkeys do (in iOS, turn on Passwords under Settings, General, AutoFill &amp; Passwords, AutoFill From).</p>`;
   if (sx.status === "loading") h += `<div class="empty">Loading…</div>`;
   else if (sx.status === "off") h += `<div class="empty"><b>Passkeys live on the hub</b><span>Open the hub's app to manage them.</span></div>`;
@@ -12645,13 +12653,53 @@ function syncSettings() {
   const was = !el.hidden;
   sx.route = on;
   el.hidden = !on;
-  if (!on) return;
+  if (!on) { if (was) { const v = $("sx-view"); v.innerHTML = ""; v._html = ""; } return; } // its ids are free for the panel
   if (!was) {
-    sx.status = "loading"; sx.msg = ""; sx.rename = ""; sx.confirm = ""; sx.forgot = false; el._html = "";
+    sxFresh($("sx-view"));
     sxLoad();
     ($("sx-back").offsetParent ? $("sx-back") : $("sx-body")).focus({ preventScroll: true });
   }
   renderSettings();
+}
+
+// sxFresh: Settings is shown anew in a host: no message, rename or confirm left from before, and the passkeys read again.
+function sxFresh(host) {
+  sx.status = "loading"; sx.msg = ""; sx.rename = ""; sx.confirm = ""; sx.forgot = false;
+  host._html = "";
+}
+
+// sxBind: Settings' handlers on a host: #sx-view once, and each #sp-sx the side panel makes.
+function sxBind(host) {
+  host.addEventListener("click", settingsClick);
+  host.addEventListener("keydown", sxColKey);
+  host.addEventListener("submit", settingsSubmit);
+}
+
+// sxPanel: the side panel made its Settings host (#sp-sx). Bind it, start fresh and read the passkeys, as opening the
+// full screen does. Esc in the rename field cancels the rename and stops there, so the panel stays open; the focus goes
+// back to the passkey's Rename button, inside the panel, so the next Esc closes the panel.
+function sxPanel(host) {
+  sxBind(host);
+  host.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || !sx.rename || !(ev.target.closest && ev.target.closest("#sx-rename"))) return;
+    ev.stopPropagation();
+    sxRenameCancel();
+  });
+  sxFresh(host);
+  renderSettings();
+  sxLoad();
+}
+window.sxPanel = sxPanel;
+window.renderSettings = renderSettings;
+
+// sxRenameCancel: leave the rename field; the focus goes back to that passkey's Rename button.
+function sxRenameCancel() {
+  const id = sx.rename;
+  sx.rename = "";
+  renderSettings();
+  const host = sxHost(), card = host && [...host.querySelectorAll(".sx-card[data-id]")].find((c) => c.dataset.id === id);
+  const b = card && card.querySelector('[data-sx="rename"]');
+  if (b) b.focus({ preventScroll: true });
 }
 
 function closeSettings() {
@@ -12662,14 +12710,12 @@ function initSettings() {
   $("sx-back").addEventListener("click", closeSettings);
   $("settings").addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && !(ev.target.closest && ev.target.closest("input"))) { ev.stopPropagation(); closeSettings(); }
-    else if (ev.key === "Escape") { ev.stopPropagation(); if (sx.rename) { sx.rename = ""; renderSettings(); } }
+    else if (ev.key === "Escape") { ev.stopPropagation(); if (sx.rename) sxRenameCancel(); }
   });
-  $("sx-view").addEventListener("click", settingsClick);
-  $("sx-view").addEventListener("keydown", sxColKey);
-  // The strip is drawn for this window, and another tab can change the width: redraw the open screen.
-  window.addEventListener("resize", () => { if (sx.route) renderSettings(); });
-  window.addEventListener("storage", (e) => { if (sx.route && (e.key === CT.KEY_COL || e.key === CT.KEY_RS || e.key === CT.KEY_SP || e.key === CT.KEY_WRAP || e.key === CT.KEY_OPEN || e.key === CT.KEY_DEPTH || e.key === CT.KEY_FONT)) renderSettings(); });
-  $("sx-view").addEventListener("submit", settingsSubmit);
+  sxBind($("sx-view"));
+  // The strip is drawn for this window, and another tab can change the width: redraw the open screen (or panel tab).
+  window.addEventListener("resize", () => { if (sx.on()) renderSettings(); });
+  window.addEventListener("storage", (e) => { if (sx.on() && (e.key === CT.KEY_COL || e.key === CT.KEY_RS || e.key === CT.KEY_SP || e.key === CT.KEY_WRAP || e.key === CT.KEY_OPEN || e.key === CT.KEY_DEPTH || e.key === CT.KEY_FONT)) renderSettings(); });
 }
 
 /* ---------- approval items in To do ---------- */
