@@ -2934,6 +2934,12 @@
     .bd-park { margin-left: var(--sp-4); }
     /* Settings: the passkeys list. A screen of its own, like Usage. */
     #sx-back { margin: -10px 0 -10px -10px; color: var(--text); }
+    /* Beside <agent>'s chat: back to the agent Settings was opened from, with Settings in its side panel. A long
+       name is cut, never the word "chat"; on a phone it keeps the 44px target and the bar's height. */
+    #sx-beside { flex: 0 1 auto; margin: -10px 0 -10px auto; min-height: var(--hit-44); padding: 0 var(--sp-12); display: inline-flex; align-items: center; white-space: pre; }
+    #sx-beside > span { flex: none; }
+    #sx-beside > #sx-beside-name { flex: 0 1 auto; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; }
+    #sx-beside[hidden] { display: none; }
     #sx-body:focus { outline: 0; }
     #sx-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--sp-12) max(var(--sp-12), env(safe-area-inset-right, 0px)) calc(var(--sp-24) + var(--safe-bottom)) max(var(--sp-12), env(safe-area-inset-left, 0px)); }
     .sx-wrap { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: var(--sp-12); min-width: 0; }
@@ -3545,6 +3551,7 @@
     <header>
       <button type="button" class="bell" id="sx-back" aria-label="Back"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <h1>Settings</h1>
+      <button type="button" class="btn sm" id="sx-beside" hidden><span>Beside </span><span id="sx-beside-name"></span><span>'s chat</span></button>
     </header>
     <div id="sx-body" tabindex="-1"><div class="sx-wrap" id="sx-view" aria-live="polite"></div></div>
   </div>

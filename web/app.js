@@ -12274,7 +12274,7 @@ function closeUsage() {
 // PRF output of the check is dropped at once and nothing is stored.
 
 const SX_NO_PRF = "This passkey does not support PRF, which comebye needs. Use a passkey that does: Apple Passwords passkeys do (in iOS, turn on Passwords under Settings, General, AutoFill & Passwords, AutoFill From).";
-const sx = { route: false, on: () => !!sxHost(), status: "loading", err: "", list: [], rp: "", csrf: "", max: 16, busy: "", msg: "", msgErr: false, confirm: "", rename: "", name: "", forgot: false };
+const sx = { route: false, from: null, on: () => !!sxHost(), status: "loading", err: "", list: [], rp: "", csrf: "", max: 16, busy: "", msg: "", msgErr: false, confirm: "", rename: "", name: "", forgot: false };
 
 // sxHost: where Settings is drawn now. The full-screen #/settings (#sx-view), or the side panel's Settings tab beside an
 // agent's chat (sidepanel.js, #sp-sx); never both, so the sx-* ids stay unique: the full screen covers the agent view and
@@ -12655,6 +12655,9 @@ function syncSettings() {
   el.hidden = !on;
   if (!on) { if (was) { const v = $("sx-view"); v.innerHTML = ""; v._html = ""; } return; } // its ids are free for the panel
   if (!was) {
+    // The agent Settings was opened from (route() closes it after this runs): Beside <agent>'s chat goes back to it.
+    sx.from = state.selected || null;
+    sxBesideSync();
     sxFresh($("sx-view"));
     sxLoad();
     ($("sx-back").offsetParent ? $("sx-back") : $("sx-body")).focus({ preventScroll: true });
@@ -12706,8 +12709,31 @@ function closeSettings() {
   vtLeave(location.pathname + location.search);
 }
 
+// sxBesideSync: the Settings screen's "Beside <agent>'s chat" shows only when Settings was opened from an agent that is
+// still there (from the list, Status or a reload there is no chat to go beside).
+function sxBesideSync() {
+  const a = sx.from && agentById(sx.from);
+  $("sx-beside").hidden = !a;
+  if (!a) return;
+  const nm = a.name || a.terminal_title_stripped || a.display_agent || a.agent || a.pane_id;
+  $("sx-beside-name").textContent = nm; // only the name is cut when the bar is narrow; the label says it whole
+  $("sx-beside").setAttribute("aria-label", `Beside ${nm}'s chat`);
+  $("sx-beside").title = `Back to ${nm}, with Settings beside the chat`;
+}
+
+// sxBeside: back to that agent with the side panel on Settings. The agent's route replaces #/settings (as Back on the
+// screen does), so the URL is the agent's and Back goes where it went before Settings; the panel opens on Settings when
+// the agent does (SP.besideNext), and its Settings tab takes the focus.
+function sxBeside() {
+  const a = sx.from && agentById(sx.from);
+  if (!a || !window.SP) { sxBesideSync(); return; }
+  window.SP.besideNext(agentId(a), "settings");
+  vtLeave(agentHash(a));
+}
+
 function initSettings() {
   $("sx-back").addEventListener("click", closeSettings);
+  $("sx-beside").addEventListener("click", sxBeside);
   $("settings").addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && !(ev.target.closest && ev.target.closest("input"))) { ev.stopPropagation(); closeSettings(); }
     else if (ev.key === "Escape") { ev.stopPropagation(); if (sx.rename) sxRenameCancel(); }

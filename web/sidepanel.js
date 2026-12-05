@@ -12,7 +12,9 @@
  * Settings is the Settings screen (app.js's renderSettings) drawn into #sp-sx:
  * only one place holds its markup at a time (the full-screen #/settings covers
  * the agent view and closes it), so its sx-* ids stay unique. Like Status it is
- * not about one agent, so it stays open on the next agent's panel.
+ * not about one agent, so it stays open on the next agent's panel. Its bar's Full
+ * screen goes to #/settings, and that screen's "Beside <agent>'s chat" comes back
+ * to the agent it was opened from with this tab open (besideNext).
  * Desktop: a split beside the chat (drag the divider; D toggles it);
  * phone: a bottom sheet with Doc, Diff, Status, Pages and Settings tabs; the
  * tab strip scrolls sideways inside itself, the × stays outside it.
@@ -39,6 +41,7 @@
     id: null,          // the selected agent's id
     open: false,
     tab: "doc",
+    want: null,        // {id, tab}: open on this tab when this agent comes up next (Settings' "Beside <agent>'s chat")
     timer: null,
     es: null,          // EventSource of live pushes (panel/events)
     esKey: "",
@@ -189,6 +192,12 @@
     remember({ tab: t });
     toggle(true);
   }
+  // besideNext: the next time agent id is shown, open the panel on tab t and focus that tab. The Settings screen's
+  // "Beside <agent>'s chat" calls it just before it goes to the agent's route (the agent opens when route() runs, which a
+  // view transition may defer). Showing any other agent first drops it.
+  function besideNext(id, t) {
+    st.want = id && TABS.includes(t) ? { id, tab: t } : null;
+  }
   function setTab(t) {
     if (t === st.tab) return;
     st.tab = t;
@@ -233,7 +242,9 @@
     // Status and Settings are not about one agent: open beside one agent's chat, they stay open on the next agent's (an
     // "open" link in Status, j and k), and that agent remembers it. Doc, Diff and Pages are each agent's own and follow
     // that agent's memory.
-    const carry = !!id && !!st.id && st.open && (st.tab === "status" || st.tab === "settings") ? st.tab : "";
+    const want = id && st.want && st.want.id === id ? st.want.tab : "";
+    if (id) st.want = null;
+    const carry = want || (!!id && !!st.id && st.open && (st.tab === "status" || st.tab === "settings") ? st.tab : "");
     st.id = id;
     Object.assign(st, { pick: null, doc: null, pin: null, pinSeen: "", list: null, docErr: "", diff: null, diffErr: "", closed: new Set(), opened: new Set(), known: new Set(), loaded: new Map(), loading: new Set(), loadErr: new Map() });
     newSources();
@@ -249,6 +260,7 @@
     $("sp-grip").setAttribute("aria-valuenow", String(Math.round(m.w || 44)));
     sync();
     if (st.open) tick(true);
+    if (want) { const t = $("sp-tab-" + want); if (t) t.focus({ preventScroll: true }); } // say where you are (a screen reader hears the tab)
   }
 
   // Has the hub answered for this agent's Doc and Diff yet (app.js's srcNew)? Until then the tab shows a skeleton,
@@ -505,7 +517,7 @@
         html = `<span class="sp-tot">${n ? `<b>${n} page${n === 1 ? "" : "s"}</b> <span class="muted">this agent published</span>` : `<span class="muted">Pages this agent publishes</span>`}</span>${liveTag(pagesSrc, pgs.err || pgs.pollErr, "live")}`;
       }
     } else if (st.tab === "settings") {
-      html = `<span class="sp-tot muted">Settings · saved on this device, passkeys on the hub</span>`;
+      html = `<span class="sp-tot muted">Settings · saved on this device, passkeys on the hub</span><button type="button" id="sp-sxfull" title="Open Settings on its own screen">Full screen</button>`;
     } else if (st.tab === "status") {
       // Full screen is the desktop's Status page; on a phone the sheet is nearly that already.
       const lost = hubLost() || srcStale(ledgerSrc);
@@ -582,6 +594,7 @@
     });
     bar.addEventListener("click", (e) => {
       if (e.target.closest("#sp-full")) { if (window.openPage) window.openPage("status"); return; }
+      if (e.target.closest("#sp-sxfull")) { location.hash = "#/settings"; return; } // covers the agent view; the panel gives its host up
       if (e.target.closest("#sp-pgback")) { closePg(); return; }
       if (e.target.closest("#sp-pgnew")) { st.pgVer = 0; renderBar(); renderBody(); return; }
       if (e.target.closest("#sp-pgfull") && st.pg) { const p = pgs.items.find((x) => x.id === st.pg); location.hash = window.pageHash(st.pg, p && st.pgVer && st.pgVer < p.version ? st.pgVer : 0); return; }
@@ -993,7 +1006,7 @@
 
   // hubChanged: the live connection came or went (app.js's strip): the bar's "live" follows it.
   const hubChanged = () => { if (st.open && st.id) renderBar(); };
-  window.SP = { toggle, show, onAgent, isOpen: () => st.open, statusShown: () => st.open && !!st.id && st.tab === "status" && !!$("sp-st"),
+  window.SP = { toggle, show, besideNext, onAgent, isOpen: () => st.open, statusShown: () => st.open && !!st.id && st.tab === "status" && !!$("sp-st"),
     settingsShown: () => st.open && !!st.id && st.tab === "settings" && !!$("sp-sx"), pagesChanged, pageRefocus, hubChanged };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", inject); else inject();
 })();
