@@ -84,7 +84,10 @@ func TestGPGWatchFilesAndWithdrawsOnAgentEvents(t *testing.T) {
 		t.Fatalf("an idle host got %d item(s)", n)
 	}
 	r.agents(herdr.StatusWorking)
-	waitFor(t, func() bool { return len(r.lockedItems()) == 1 })
+	waitFor(t, func() bool {
+		_, ok := r.host.LastFiled()
+		return len(r.lockedItems()) == 1 && ok
+	})
 	last, ok := r.host.LastFiled()
 	if !ok || last.Setup {
 		t.Fatalf("record = %+v %v", last, ok)
@@ -120,7 +123,11 @@ func TestGPGWatchStopsAtTheAnswer(t *testing.T) {
 	r, _ := newWatchRig(t)
 	r.startWatch(t)
 	r.agents(herdr.StatusWorking)
-	waitFor(t, func() bool { return len(r.lockedItems()) == 1 })
+	// The item shows before the watcher records what it filed: wait for both.
+	waitFor(t, func() bool {
+		_, ok := r.host.LastFiled()
+		return len(r.lockedItems()) == 1 && ok
+	})
 	last, _ := r.host.LastFiled()
 	ap := r.s.approvals.find(last.Approval)
 	if ap == nil {
