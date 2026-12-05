@@ -18,7 +18,7 @@ The shape: **one shared lifecycle** (states, report format, evidence
 grading, marking and removal), **workflows** that say which parts of it a
 handoff uses, **typed waits** that say when something may start, and a
 **backlog** on the hub that holds the work before it starts. Items marked **(planned)** are
-decided but not built yet; see [What is not built yet](#what-is-not-built-yet).
+decided but not built yet; see [What is not built yet](#build-order).
 
 ## Who acts
 

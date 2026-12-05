@@ -904,7 +904,7 @@ and the one-time steps around them.
 
 A second comebye **peer**, in its own pod next to the hub, that holds the KubeVirt
 rights and runs the worker tool (`-provision-config`). The hub asks it exactly as it
-asks any provisioner peer (see [Browsing prices from the app](#browsing-prices-from-the-app-a-provisioner)),
+asks any provisioner peer (see [Browsing prices from the app](#adding-a-host-from-the-app-a-provisioner)),
 so a cluster-side wake, stop, create and destroy no longer need a laptop to be on. It keeps `-ledger=false`
 and `-hub`: the hub still holds no cloud or cluster credential, and the route refusal on a ledger
 host is unchanged. AWS and GCP stay on the host that has those logins; this pod is KubeVirt only.
