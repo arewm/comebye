@@ -341,7 +341,7 @@ func TestNotifyPlan(t *testing.T) {
 func TestNotifyApprovalOpensTheTodoItem(t *testing.T) {
 	fp := &fakePusher{}
 	d := &Dispatcher{Push: fp}
-	d.NotifyApproval("t0123456789", "Unlock GPG?", "Open the app to unlock it with Face ID.")
+	d.NotifyApproval("t0123456789", "Unlock GPG?", "Open the app to unlock it with your passkey.")
 	if len(fp.msgs) != 1 || fp.msgs[0].URL != "/#/todo/t0123456789" {
 		t.Fatalf("push = %+v", fp.msgs)
 	}

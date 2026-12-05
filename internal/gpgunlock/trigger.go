@@ -9,7 +9,7 @@ import (
 )
 
 // The trigger side of the unlock (slice 4): who notices a locked key and asks
-// for Face ID, with one item per host. Two things ask: the server's watcher
+// for the passkey, with one item per host. Two things ask: the server's watcher
 // (-gpg-watch, Watcher.Run), when an agent is active on the host and the key
 // is locked, and a worker's
 // `comebye gpg unlock` after a signed commit failed. Both go through the
@@ -100,7 +100,7 @@ func (h *Host) clearFiled() { _ = os.Remove(h.path(fileFiled)) }
 // the one "GPG is locked" item honest.
 type Watcher struct {
 	Host *Host
-	// File asks the hub for Face ID (a request in the usual way) and returns
+	// File asks the hub for the passkey (a request in the usual way) and returns
 	// the approval's id and the request's; the watcher records them.
 	File func() (approval, request string, err error)
 	// Withdraw takes a filed approval back (the key was unlocked).

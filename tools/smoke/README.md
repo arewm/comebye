@@ -23,7 +23,7 @@ also writes `state-FAIL-N.txt`: the agents, the ledger, the to-dos and every pro
 | 3 | the coordinator files "Land?", the user answers in the app, the coordinator runs `comebye land`; the worker is told, labelled as an agent's, and pushes to a **bare throwaway origin**; the hub sees it and the board and the app show it landed | same |
 | 4 | the worker publishes a Page (the template, with a recorder); the user opens it in the viewer and every visible frame is in the app's theme (no flash); "Chat about this" starts a read-only `claude` helper and opens its conversation | the helper is a stand-in agent |
 | 5 | park the idle second worker (pane closes, worktree, branch and session stay), resume it (new pane, same session, catch-up note), restart it (same pane, same flags) | stand-in agents |
-| 6 | GPG unlock with Face ID: Chrome's virtual authenticator (PRF), real gpg in a throwaway `GNUPGHOME`, the real set-up item and card; the key then signs with no prompt | real gpg and CLI; reuses `tools/uitest/gpghelp.mjs` |
+| 6 | GPG unlock with a passkey: Chrome's virtual authenticator (PRF), real gpg in a throwaway `GNUPGHOME`, the real set-up item and card; the key then signs with no prompt | real gpg and CLI; reuses `tools/uitest/gpghelp.mjs` |
 | 7 | as the coordinator: `comebye board`, `comebye log` and `comebye coordinator digest` show what happened | real CLI |
 
 ## Real and stand-in, and why

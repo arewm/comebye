@@ -366,7 +366,7 @@ await check("5. the user restarts the idle worker: same pane, same name, same se
   must(fs.existsSync(WT("feat-two")), "the worktree is gone");
 });
 
-// ---- 6. GPG unlock with Face ID ---------------------------------------------------------------------------------------------
+// ---- 6. GPG unlock with a passkey -------------------------------------------------------------------------------------------
 if (!gpgInstalled()) {
   // A machine without gpg skips step 6 and says so; CI sets SMOKE_REQUIRE_GPG, so a runner image that loses gpg is a failure, not a quiet skip.
   await check("6. gpg and its preset tool are installed (SMOKE_REQUIRE_GPG)", async () => {
@@ -391,7 +391,7 @@ if (!gpgInstalled()) {
     must(r.code === 0 && /Filed "Set up GPG unlock on smoke"/.test(r.out), "setup: " + r.out);
     item = await until(async () => (await todoList("open")).find((t) => t.kind === "approval" && /^Set up GPG unlock on smoke/.test(t.question)), "the set-up item");
   });
-  await check("6. Face ID and the passphrase set it up and unlock for 8 hours; the key signs with no prompt; the item closes", async () => {
+  await check("6. The passkey and the passphrase set it up and unlock for 8 hours; the key signs with no prompt; the item closes", async () => {
     const sel = await openItem(item.id);
     await page.waitForSelector(`${sel}.open .gu-card`, { state: "visible", timeout: 8000 });
     await until(() => page.evaluate((s) => !/Reading the request/.test(document.querySelector(s)?.innerText || "Reading the request"), sel), "the card to read the request");

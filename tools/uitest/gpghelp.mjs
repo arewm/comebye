@@ -33,7 +33,7 @@ export function throwawayKey(env) {
   return list().find((f) => f[0] === "fpr")[9];
 }
 
-// A virtual authenticator on the page's CDP session (the passkey, Face ID stand-in), with the PRF extension when hasPrf.
+// A virtual authenticator on the page's CDP session (the passkey: a phone or a security key stand-in), with the PRF extension when hasPrf.
 // transport "usb" makes a second one beside it (Chrome allows one "internal" per page): a security key.
 export const addAuth = (cdp, hasPrf, transport = "internal") => cdp.send("WebAuthn.addVirtualAuthenticator", { options: {
   protocol: "ctap2", ctap2Version: "ctap2_1", transport, hasResidentKey: true, hasUserVerification: true, isUserVerified: true,
