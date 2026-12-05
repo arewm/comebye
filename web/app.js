@@ -4240,7 +4240,7 @@ function todoFollowRefresh() {
       if (todos.openId) todos.lastId = todos.openId;
       todos.follow = todoHasFocus();
       moved = true;
-      const mine = guItems.has(id); // closed by this page's own Face ID: no "elsewhere" notice
+      const mine = guItems.has(id); // closed by this page's own passkey prompt: no "elsewhere" notice
       if (!mine && (todos.follow || (isDesktop() && state.view === "todo"))) {
         toast((t ? "That item was answered elsewhere." : "That item was closed elsewhere.") + (kept ? " Your unsent answer is kept." : ""));
       }
@@ -12263,16 +12263,17 @@ function closeUsage() {
 /* ---------- Settings: passkeys ---------- */
 //
 // A screen of its own (#/settings), like Usage. For now it holds the passkeys
-// that approve actions with Face ID: the hub's list (GET /api/passkeys), and
-// register, rename and remove (CSRF token from that list). Apple Passwords
-// passkeys only, and PRF is required: the browser makes the passkey, then does
-// one assertion asking for PRF; with no result it stops and says how to turn
-// Passwords on (the hub refuses such a registration as well). A second and
+// that approve actions: the hub's list (GET /api/passkeys), and register,
+// rename and remove (CSRF token from that list). Any passkey works if it
+// supports PRF (Apple Passwords is named as one that does), and PRF is
+// required: the browser makes the passkey, then does one assertion asking for
+// PRF; with no result it stops and says so (the hub refuses such a
+// registration as well). A second and
 // later passkey is approved by an existing one first (an approval of action
-// passkey-add, answered with Face ID). Nothing secret reaches this page: the
+// passkey-add, answered with a passkey). Nothing secret reaches this page: the
 // PRF output of the check is dropped at once and nothing is stored.
 
-const SX_NO_PRF = "This passkey cannot do PRF. In iOS, turn on Passwords under Settings, General, AutoFill & Passwords, AutoFill From.";
+const SX_NO_PRF = "This passkey does not support PRF, which comebye needs. Use a passkey that does: Apple Passwords passkeys do (in iOS, turn on Passwords under Settings, General, AutoFill & Passwords, AutoFill From).";
 const sx = { route: false, status: "loading", err: "", list: [], rp: "", csrf: "", max: 16, busy: "", msg: "", msgErr: false, confirm: "", rename: "", name: "", forgot: false };
 
 const sxB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -12315,7 +12316,7 @@ function sxCard(p) {
   const id = escAttr(p.id);
   if (sx.confirm === p.id) {
     return `<div class="card sx-card" data-id="${id}"><span class="sx-name">${esc(p.name)}</span>
-      <div class="sx-confirm" role="group" aria-label="Confirm removing ${escAttr(p.name)}"><div>Remove <b>${esc(p.name)}</b>? It can no longer approve anything here. Also delete it in the iOS Passwords app. Hosts that pinned it keep trusting it until they are told to drop it.</div>
+      <div class="sx-confirm" role="group" aria-label="Confirm removing ${escAttr(p.name)}"><div>Remove <b>${esc(p.name)}</b>? It can no longer approve anything here. Also delete it where it is stored (such as the Passwords app). Hosts that pinned it keep trusting it until they are told to drop it.</div>
       <div class="sx-acts"><button type="button" class="btn danger" data-sx="remove-go"${sx.busy ? " disabled" : ""}>Remove ${esc(p.name)}</button><button type="button" class="btn" data-sx="cancel">Cancel</button></div></div></div>`;
   }
   if (sx.rename === p.id) {
@@ -12326,7 +12327,7 @@ function sxCard(p) {
     `<span>Fingerprint <span class="sx-fp">${esc(p.fingerprint)}</span></span>`,
     p.created_at ? `<span>Added ${esc(sxAgo(p.created_at))}</span>` : "",
     `<span>${p.last_used_at ? "Last used " + esc(sxAgo(p.last_used_at)) : "Not used yet"}</span>`,
-    p.backed_up ? `<span>Synced with iCloud</span>` : p.backup_eligible ? `<span>Can sync</span>` : `<span>This device only</span>`,
+    p.backed_up ? `<span>Synced</span>` : p.backup_eligible ? `<span>Can sync</span>` : `<span>This device only</span>`,
   ].filter(Boolean).join("");
   return `<div class="card sx-card" data-id="${id}" data-fp="${escAttr(p.fingerprint)}"><span class="sx-name">${esc(p.name)}</span><div class="sx-meta">${meta}</div>
     <div class="sx-acts"><button type="button" class="btn sm" data-sx="rename"${sx.busy ? " disabled" : ""}>Rename</button><button type="button" class="btn sm danger" data-sx="remove"${sx.busy ? " disabled" : ""}>Remove</button></div></div>`;
@@ -12487,19 +12488,19 @@ function sxColKey(ev) {
 function renderSettings() {
   const el = $("sx-view");
   if (!el || !sx.route) return;
-  let h = sxAppearance() + sxSaved() + `<h2>Passkeys</h2><p class="sx-note">A passkey approves a sensitive action with Face ID. Only Apple Passwords passkeys work, and they must support PRF: in iOS, turn on Passwords under Settings, General, AutoFill &amp; Passwords, AutoFill From.</p>`;
+  let h = sxAppearance() + sxSaved() + `<h2>Passkeys</h2><p class="sx-note">A passkey approves a sensitive action. Any passkey works if it supports PRF: Apple Passwords passkeys do (in iOS, turn on Passwords under Settings, General, AutoFill &amp; Passwords, AutoFill From).</p>`;
   if (sx.status === "loading") h += `<div class="empty">Loading…</div>`;
   else if (sx.status === "off") h += `<div class="empty"><b>Passkeys live on the hub</b><span>Open the hub's app to manage them.</span></div>`;
   else if (sx.status === "err") h += `<p class="sx-msg err" role="alert">${esc(sx.err)}</p>`;
   else {
     if (sx.rp && sx.rp !== location.hostname) h += `<p class="sx-note warn" role="alert">These passkeys belong to <b>${esc(sx.rp)}</b>. Open the app at that address to add or use one.</p>`;
-    h += sx.list.length ? sx.list.map(sxCard).join("") : `<div class="empty"><b>No passkeys yet</b><span>Add one to approve actions with Face ID.</span></div>`;
+    h += sx.list.length ? sx.list.map(sxCard).join("") : `<div class="empty"><b>No passkeys yet</b><span>Add one to approve actions with a passkey.</span></div>`;
     if (!sxSupported()) h += `<p class="sx-note warn">This browser cannot make passkeys here: they need a secure (https) address.</p>`;
     else if (sx.list.length >= sx.max) h += `<p class="sx-note">The list is full: remove a passkey to add another.</p>`;
     else h += `<form class="sx-add" data-sx-form="add"><label class="sx-note" for="sx-name">Name for the new passkey</label>
       <div class="sx-acts"><input type="text" id="sx-name" value="${escAttr(sx.name)}" maxlength="60" placeholder="${escAttr("Passkey " + (sx.list.length + 1))}" autocomplete="off" enterkeyhint="done">
-      <button type="submit" class="btn primary" id="sx-add"${sx.busy ? " disabled" : ""}>${sx.busy === "add" ? "Waiting for Face ID…" : "Add a passkey"}</button></div>
-      ${sx.list.length ? `<p class="sx-note">An existing passkey approves the new one first (Face ID, twice).</p>` : ""}</form>`;
+      <button type="submit" class="btn primary" id="sx-add"${sx.busy ? " disabled" : ""}>${sx.busy === "add" ? "Waiting for your passkey…" : "Add a passkey"}</button></div>
+      ${sx.list.length ? `<p class="sx-note">An existing passkey approves the new one first.</p>` : ""}</form>`;
   }
   if (sx.msg) h += `<p class="sx-msg${sx.msgErr ? " err" : ""}" role="${sx.msgErr ? "alert" : "status"}">${esc(sx.msg)}</p>`;
   if (el._html === h) return;
@@ -12512,7 +12513,7 @@ function renderSettings() {
   if (f && f !== document.activeElement && (sx.rename || focus === "sx-name")) { f.focus({ preventScroll: true }); if (sx.rename) f.select(); }
 }
 
-// sxAssert asks for Face ID for an approval and posts the assertion. Resolves
+// sxAssert asks the passkey for an approval and posts the assertion. Resolves
 // with the approval's answer; throws a message fit for the user.
 async function sxAssert(approvalId, extra) {
   const d = await api(`/api/approvals/${encodeURIComponent(approvalId)}`);
@@ -12532,7 +12533,7 @@ async function sxAssert(approvalId, extra) {
 }
 
 function sxWebAuthnMsg(e) {
-  if (e && (e.name === "NotAllowedError" || e.name === "AbortError")) return "Face ID was cancelled or timed out.";
+  if (e && (e.name === "NotAllowedError" || e.name === "AbortError")) return "The passkey was cancelled or timed out.";
   if (e && e.name === "InvalidStateError") return "That passkey is already registered here.";
   return (e && e.message) || "The passkey could not be used.";
 }
@@ -12576,7 +12577,7 @@ async function sxAdd() {
     }
     if (!enabled || !result) {
       // Nothing is sent: the hub never hears of a passkey that cannot do PRF.
-      throw new Error(SX_NO_PRF + " Then delete the passkey that was just made in the iOS Passwords app.");
+      throw new Error(SX_NO_PRF + " Then delete the passkey that was just made, where it is stored (such as the Passwords app).");
     }
     const fin = await sxCall("POST", "/api/passkeys/register/finish", {
       challenge: o.challenge, id: sxB64(cred.rawId), client_data_json: sxB64(cred.response.clientDataJSON), attestation_object: sxB64(cred.response.attestationObject),
@@ -12611,7 +12612,7 @@ async function sxRemoveGo() {
     await sxCall("DELETE", `/api/passkeys/${encodeURIComponent(sx.confirm)}`);
     sx.confirm = ""; sx.busy = "";
     await sxLoad();
-    sxSay("Removed. Delete it in the iOS Passwords app too.", false);
+    sxSay("Removed. Delete it where it is stored too (such as the Passwords app).", false);
   } catch (e) { sx.busy = ""; sxSay(e.message, true); }
 }
 
@@ -12674,7 +12675,7 @@ function initSettings() {
 /* ---------- approval items in To do ---------- */
 //
 // A to-do of kind "approval" waits for the user's passkey. Slice 1 shows what
-// is asked and the Approve with Face ID button, which answers the hub's
+// is asked and the Approve with passkey button, which answers the hub's
 // challenge. (What an unlock does with it comes later: the item closes when the
 // hub accepts the assertion.)
 
@@ -12684,10 +12685,10 @@ function approvalBarHtml(t) {
   const a = t.approval;
   if (guIs(a)) return guBarHtml(t);
   const left = Date.parse(a.expires_at) - Date.now();
-  const line = a.state !== "pending" ? `This request is ${esc(a.state)}.` : left > 0 ? `Waiting for your passkey (Face ID). The request lasts until ${esc(new Date(a.expires_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }))}.` : "This request expired. Ask again from the host.";
+  const line = a.state !== "pending" ? `This request is ${esc(a.state)}.` : left > 0 ? `Waiting for your passkey. The request lasts until ${esc(new Date(a.expires_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }))}.` : "This request expired. Ask again from the host.";
   const can = a.state === "pending" && left > 0 && !apBusy.has(a.id);
   return `<div class="td-form ap-card" data-ap="${escAttr(a.id)}"><div class="sx-note" role="status">${line}</div>
-    <div class="td-acts"><button type="button" class="ap-go td-answer-btn"${can ? "" : " disabled"}>${apBusy.has(a.id) ? "Waiting for Face ID…" : "Approve with Face ID"}</button><button type="button" class="ap-no">Not now</button></div></div>`;
+    <div class="td-acts"><button type="button" class="ap-go td-answer-btn"${can ? "" : " disabled"}>${apBusy.has(a.id) ? "Waiting for your passkey…" : "Approve with passkey"}</button><button type="button" class="ap-no">Not now</button></div></div>`;
 }
 
 async function approvalGo(id, item) {
@@ -12714,22 +12715,22 @@ async function approvalGo(id, item) {
 //
 // The items "GPG is locked on HOST" (action gpg-unlock) and "Set up GPG unlock
 // on HOST" (gpg-setup). The host made a signed request; this page checks what
-// it can of it (unlockcrypto.js), asks the passkey for Face ID with a PRF salt
+// it can of it (unlockcrypto.js), asks the passkey for an assertion with a PRF salt
 // that names the host and its keys, derives K from the PRF output, seals K to
 // the request's one-use key and posts the assertion and the sealed K. At setup
 // it also encrypts the typed passphrase under K (the blob) and posts that. The
 // hub relays everything to the host, which checks it again itself and unlocks.
 //
-// Secrets: the passphrase sits in its input until Face ID has answered, then
+// Secrets: the passphrase sits in its input until the passkey has answered, then
 // is read once and the input is emptied; the PRF output and K are typed arrays
 // that are zeroed as soon as they are used. Nothing is put in storage, in a
 // draft or in the DOM, and the hub is never sent any of them in the clear.
-// Apple Passwords only, PRF required: with no PRF result nothing is sent.
+// Any passkey with PRF; PRF required: with no PRF result nothing is sent.
 
 const GU_ACTIONS = new Set(["gpg-unlock", "gpg-setup"]);
 const GU_LIFE = "8 hours"; // fixed on the host; the card says so and has no picker
 const guIs = (a) => !!a && GU_ACTIONS.has(a.action);
-const guItems = new Set(); // to-do ids whose Face ID this page is answering now
+const guItems = new Set(); // to-do ids whose passkey prompt this page is answering now
 const gu = new Map(); // approval id -> { st: idle|loading|ready|err, d, info, err, ok, msg }
 
 function guState(id) {
@@ -12807,9 +12808,9 @@ function guBarHtml(t) {
       <input type="password" class="ap-pass" id="gu-pass-${escAttr(a.id)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="1024" aria-describedby="gu-pn-${escAttr(a.id)}">
       <p class="sx-note" id="gu-pn-${escAttr(a.id)}">Typed once. It is encrypted here under a key only your passkey can make; neither this app nor the hub keeps it.</p>`;
   }
-  h += `<div class="sx-note" role="status">${g.st === "loading" || g.st === "idle" ? "Reading the request…" : `Waiting for your passkey (Face ID). The request lasts until ${at(a.expires_at)}.`}</div>`;
+  h += `<div class="sx-note" role="status">${g.st === "loading" || g.st === "idle" ? "Reading the request…" : `Waiting for your passkey. The request lasts until ${at(a.expires_at)}.`}</div>`;
   if (g.msg) h += `<p class="sx-msg err" role="alert">${guRich(g.msg)}</p>`;
-  h += `<div class="td-acts"><button type="button" class="ap-go td-answer-btn"${g.st === "ready" && !busy ? "" : " disabled"}>${busy ? "Waiting for Face ID…" : setup ? "Set up with Face ID" : "Unlock with Face ID"}</button><button type="button" class="ap-no">Not now</button></div></div>`;
+  h += `<div class="td-acts"><button type="button" class="ap-go td-answer-btn"${g.st === "ready" && !busy ? "" : " disabled"}>${busy ? "Waiting for your passkey…" : setup ? "Set up with passkey" : "Unlock with passkey"}</button><button type="button" class="ap-no">Not now</button></div></div>`;
   return h;
 }
 
@@ -12839,7 +12840,7 @@ async function guGo(apid, item, a) {
   apBusy.add(apid);
   guItems.add(item.dataset.id);
   g.msg = "";
-  if (btn) { btn.disabled = true; btn.textContent = "Waiting for Face ID…"; } // in place: a redraw would lose the typed passphrase
+  if (btn) { btn.disabled = true; btn.textContent = "Waiting for your passkey…"; } // in place: a redraw would lose the typed passphrase
   let prf = null, k = null, pass = null;
   try {
     const { d, info } = g;
@@ -12879,7 +12880,7 @@ async function guGo(apid, item, a) {
     g.msg = guErrMsg(e, a.host);
   } finally {
     CBUnlock.wipe(prf); CBUnlock.wipe(k); CBUnlock.wipe(pass);
-    prf = k = pass = null; // the typed passphrase was emptied from its input when read; a cancelled Face ID keeps what was typed
+    prf = k = pass = null; // the typed passphrase was emptied from its input when read; a cancelled passkey prompt keeps what was typed
     await loadTodos(); // still busy: the item this answer just closed is not "closed elsewhere"
     guItems.delete(item.dataset.id);
     apBusy.delete(apid);

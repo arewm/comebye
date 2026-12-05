@@ -95,7 +95,7 @@
   }
 
   // checkRequest checks what the browser can of a host's request before it
-  // asks for Face ID: the hub's challenge is the hash of this very request,
+  // asks for the passkey: the hub's challenge is the hash of this very request,
   // the request is for this host and this origin, and the host key's signature
   // holds (where this browser has Ed25519; the host checks it all again).
   // It returns {challenge, host, keygrips, curve, pub, setup, hostKey,
@@ -110,7 +110,7 @@
     if (typeof req.exp === "number" && nowSec && req.exp < nowSec) throw new Error("This request expired: ask again.");
     const { sig, ...unsigned } = req;
     const challenge = await approvalChallenge(enc.encode(canonical(req)));
-    if (b64(challenge) !== hubChallenge) throw new Error("The request does not match what the hub asked Face ID to approve. Nothing was sent.");
+    if (b64(challenge) !== hubChallenge) throw new Error("The request does not match what the hub asked your passkey to approve. Nothing was sent.");
     let signed = false;
     try {
       const key = await subtle().importKey("spki", unb64(req.host_key), { name: "Ed25519" }, false, ["verify"]);

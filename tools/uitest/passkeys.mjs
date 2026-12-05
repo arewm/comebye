@@ -78,18 +78,18 @@ for (const width of [390, 1280]) {
     for (const k of (await listKeys()).passkeys) await fetch(base + "/api/passkeys/" + k.id, { method: "DELETE", headers: { "X-Comebye-Csrf": (await listKeys()).csrf } });
     await open();
     const t = await body();
-    if (!/Passkeys/.test(t) || !/No passkeys yet/.test(t) || !/AutoFill From/.test(t)) throw new Error("body: " + t);
+    if (!/Passkeys/.test(t) || !/No passkeys yet/.test(t) || !/AutoFill From/.test(t) || !/Any passkey works if it supports PRF/.test(t) || /Face ID|Only Apple/.test(t)) throw new Error("body: " + t);
     await noScroll("empty");
     await page.screenshot({ path: `${out}/passkeys-empty-${width}.png` });
   });
 
-  await check(`${width}px: a passkey without PRF is refused with the iOS Settings message, and nothing is stored`, async () => {
+  await check(`${width}px: a passkey without PRF is refused with the PRF message (any passkey, Apple Passwords hint), and nothing is stored`, async () => {
     const a = await addAuth(cdp, false);
     await page.fill("#sx-name", "No PRF phone");
     await page.click("#sx-add");
     await page.waitForSelector(".sx-msg.err", { timeout: 10000 });
     const t = await body();
-    if (!/turn on Passwords under Settings, General, AutoFill & Passwords, AutoFill From/.test(t)) throw new Error("message: " + t);
+    if (!/does not support PRF/.test(t) || !/turn on Passwords under Settings, General, AutoFill & Passwords, AutoFill From/.test(t) || /Face ID|Only Apple/.test(t)) throw new Error("message: " + t);
     if ((await listKeys()).passkeys.length) throw new Error("a passkey without PRF was stored");
     await noScroll("no prf");
     await page.screenshot({ path: `${out}/passkeys-noprf-${width}.png` });
@@ -110,7 +110,7 @@ for (const width of [390, 1280]) {
     await page.screenshot({ path: `${out}/passkeys-one-${width}.png` });
   });
 
-  await check(`${width}px: a second passkey needs the first one's Face ID first, then both are listed`, async () => {
+  await check(`${width}px: a second passkey needs the first one's approval first, then both are listed`, async () => {
     await page.fill("#sx-name", "Second");
     const before = await cdp.send("WebAuthn.getCredentials", { authenticatorId: auth.authenticatorId });
     await page.click("#sx-add");
@@ -133,7 +133,7 @@ for (const width of [390, 1280]) {
     if ((await listKeys()).passkeys.map((k) => k.name).join() !== "Jesse's iPhone,Travel key") throw new Error("renamed list: " + JSON.stringify((await listKeys()).passkeys.map((k) => k.name)));
     await page.locator('.sx-card:has-text("Travel key") [data-sx="remove"]').click();
     const t = await body();
-    if (!/Remove Travel key\?|Remove .*Travel key/.test(t) || !/iOS Passwords app/.test(t)) throw new Error("confirm text: " + t);
+    if (!/Remove Travel key\?|Remove .*Travel key/.test(t) || !/where it is stored/.test(t)) throw new Error("confirm text: " + t);
     await noScroll("confirm");
     await page.screenshot({ path: `${out}/passkeys-confirm-${width}.png` });
     await page.locator('[data-sx="cancel"]').click();
@@ -144,11 +144,11 @@ for (const width of [390, 1280]) {
     if ((await listKeys()).passkeys.length !== 1) throw new Error("not removed on the hub");
   });
 
-  await check(`${width}px: an approval item in To do is approved with Face ID and closes`, async () => {
+  await check(`${width}px: an approval item in To do is approved with a passkey and closes`, async () => {
     const { todo: it } = await fileApproval("signing key 62B4 " + width);
     await openTodo(it.id);
     const t = await page.locator(`${scope} .td-item[data-id="${it.id}"]`).innerText();
-    if (!/Approve a test on uitest/.test(t) || !/Approve with Face ID/.test(t) || !/Not now/.test(t)) throw new Error("card text: " + t);
+    if (!/Approve a test on uitest/.test(t) || !/Approve with passkey/.test(t) || !/Not now/.test(t)) throw new Error("card text: " + t);
     if (await page.locator(`${scope} .td-item[data-id="${it.id}"] .td-text`).count()) throw new Error("an approval has no answer box");
     await noScroll("approval card");
     await page.screenshot({ path: `${out}/passkeys-approval-${width}.png` });

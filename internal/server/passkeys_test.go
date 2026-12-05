@@ -104,11 +104,23 @@ func TestPasskeyRegistration(t *testing.T) {
 	if w := do(s, "POST", "/api/passkeys/register/begin", userHdr, `{}`); w.Code != 403 || !strings.Contains(w.Body.String(), `"csrf"`) {
 		t.Fatalf("no csrf = %d %s", w.Code, w.Body)
 	}
-	// No PRF: refused with the message about the iOS setting.
+	// No PRF: refused with no_prf and NoPRFMessage, which says "passkey" and
+	// PRF, keeps the Apple Passwords hint and no longer says Apple-only or Face ID.
 	a := passkeytest.New(testRPID)
 	w := register(t, s, h, a, "iPhone", "", false)
-	if w.Code != 400 || !strings.Contains(w.Body.String(), "turn on Passwords under Settings, General, AutoFill \\u0026 Passwords, AutoFill From") {
+	var e struct{ Code, Message string }
+	if w.Code != 400 || json.Unmarshal(w.Body.Bytes(), &e) != nil || e.Code != "no_prf" || e.Message != NoPRFMessage {
 		t.Fatalf("no prf = %d %s", w.Code, w.Body)
+	}
+	for _, want := range []string{"passkey", "support PRF", "Apple Passwords", "AutoFill From"} {
+		if !strings.Contains(e.Message, want) {
+			t.Errorf("no_prf message lacks %q: %s", want, e.Message)
+		}
+	}
+	for _, not := range []string{"Face ID", "Only Apple", "only Apple"} {
+		if strings.Contains(e.Message, not) {
+			t.Errorf("no_prf message still says %q: %s", not, e.Message)
+		}
 	}
 	if n := len(s.passkeys.List()); n != 0 {
 		t.Fatalf("a passkey without PRF was stored (%d)", n)
@@ -176,7 +188,7 @@ func TestPasskeyWrongHostAndAttestation(t *testing.T) {
 	b := passkeytest.New(testRPID)
 	b.Flags = passkey.FlagUP
 	s.passkeys.Remove(a.ID())
-	if w := register(t, s, h, b, "x", "", true); w.Code != 400 || !strings.Contains(w.Body.String(), "Face ID") {
+	if w := register(t, s, h, b, "x", "", true); w.Code != 400 || !strings.Contains(w.Body.String(), "user verification") {
 		t.Fatalf("no uv = %d %s", w.Code, w.Body)
 	}
 }

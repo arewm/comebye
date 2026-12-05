@@ -14,7 +14,7 @@ import (
 	"github.com/jhjaggars/comebye/internal/passkey"
 )
 
-// Passkeys: the user's passkeys for approving actions with Face ID.
+// Passkeys: the user's passkeys for approving actions.
 //
 //	GET    /api/passkeys                     the public keys (agents and hosts too: a host pins them)
 //	POST   /api/passkeys/register/begin      the user, CSRF: options for navigator.credentials.create
@@ -37,8 +37,9 @@ const (
 	regChalTTL = 5 * time.Minute
 	regChalMax = 8
 
-	// NoPRFMessage is what the user sees when a passkey cannot do PRF.
-	NoPRFMessage = "This passkey cannot do PRF. In iOS, turn on Passwords under Settings, General, AutoFill & Passwords, AutoFill From."
+	// NoPRFMessage is what the user sees when a passkey cannot do PRF. Any
+	// passkey with PRF works; Apple Passwords is named as one that does.
+	NoPRFMessage = "This passkey does not support PRF, which comebye needs. Use a passkey that does: Apple Passwords passkeys do (in iOS, turn on Passwords under Settings, General, AutoFill & Passwords, AutoFill From)."
 )
 
 type regChal struct {

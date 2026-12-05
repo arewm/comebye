@@ -591,7 +591,7 @@ func (s *Server) handleApprovalCreate(w http.ResponseWriter, r *http.Request) {
 		if !dup {
 			if spec.keepOpen && s.approvalPush != nil {
 				// One push per item: a renewal reuses the item and sends none.
-				s.approvalPush(out.ID, out.Question, "Open the app to unlock it with Face ID.")
+				s.approvalPush(out.ID, out.Question, "Open the app to unlock it with your passkey.")
 			}
 			item = &out
 			st.mu.Lock()
@@ -630,11 +630,11 @@ func approvalContext(a *approval, agent bool) string {
 	var sb strings.Builder
 	switch a.Action {
 	case "gpg-unlock":
-		fmt.Fprintf(&sb, "Unlocking the GPG key on %s needs your passkey (Face ID).", a.Host)
+		fmt.Fprintf(&sb, "Unlocking the GPG key on %s needs your passkey.", a.Host)
 	case "gpg-setup":
-		fmt.Fprintf(&sb, "Setting up GPG unlock on %s needs the key's passphrase, typed once, and your passkey (Face ID).", a.Host)
+		fmt.Fprintf(&sb, "Setting up GPG unlock on %s needs the key's passphrase, typed once, and your passkey.", a.Host)
 	default:
-		fmt.Fprintf(&sb, "%s on %s needs your passkey (Face ID).", a.Action, a.Host)
+		fmt.Fprintf(&sb, "%s on %s needs your passkey.", a.Action, a.Host)
 	}
 	if a.Subject != "" {
 		fmt.Fprintf(&sb, "\n\nAsked for: %s", a.Subject)

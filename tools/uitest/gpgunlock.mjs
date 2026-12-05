@@ -112,7 +112,7 @@ for (const width of [390, 1280]) {
   await check(`${width}px: the setup card: fixed 8 hours, the fingerprint, a passphrase box, no picker`, async () => {
     await openTodo(setupItem.id);
     const t = await card(setupItem.id);
-    if (!/The unlock lasts 8 hours/.test(t) || !t.includes(cli.hostFp) || !/Passphrase of the GPG key/.test(t) || !/Set up with Face ID/.test(t)) throw new Error("card: " + t);
+    if (!/The unlock lasts 8 hours/.test(t) || !t.includes(cli.hostFp) || !/Passphrase of the GPG key/.test(t) || !/Set up with passkey/.test(t) || /Face ID/.test(t)) throw new Error("card: " + t);
     const q = async (sel) => page.locator(`${itemSel(setupItem.id)} ${sel}`).count();
     if (await q(":is(select, input[type=radio], input[type=range], input[type=number])")) throw new Error("the card has a lifetime picker");
     if ((await page.locator(`${itemSel(setupItem.id)} .ap-pass`).getAttribute("type")) !== "password") throw new Error("the passphrase box is not a password field");
@@ -121,7 +121,7 @@ for (const width of [390, 1280]) {
     await page.screenshot({ path: `${out}/gpgunlock-setup-${width}.png` });
   });
 
-  await check(`${width}px: failures say why: fingerprint not confirmed, no passphrase, Face ID cancelled`, async () => {
+  await check(`${width}px: failures say why: fingerprint not confirmed, no passphrase, passkey cancelled`, async () => {
     const sel = itemSel(setupItem.id);
     await page.locator(`${sel} .ap-go`).click();
     await page.waitForFunction((s) => /Compare the fingerprint/.test(document.querySelector(s)?.innerText || ""), sel, { timeout: 4000 });
@@ -129,19 +129,19 @@ for (const width of [390, 1280]) {
     await page.locator(`${sel} .ap-go`).click();
     await page.waitForFunction((s) => /Type the passphrase/.test(document.querySelector(s)?.innerText || ""), sel, { timeout: 4000 });
     if (!(await page.locator(`${sel} .ap-confirm`).isChecked())) throw new Error("the confirmation was lost on a redraw");
-    // Face ID cancelled (the person taps Cancel on the sheet): the browser rejects the call with NotAllowedError. What was
+    // The passkey prompt cancelled (the person taps Cancel on the sheet): the browser rejects the call with NotAllowedError. What was
     // typed stays for another try, and the request is not spent.
     await page.evaluate(() => {
       navigator.credentials.get = () => { delete navigator.credentials.get; return Promise.reject(new DOMException("cancelled", "NotAllowedError")); }; // once
     });
     await page.locator(`${sel} .ap-pass`).fill(PASS);
     await page.locator(`${sel} .ap-go`).click();
-    await page.waitForFunction((s) => /Face ID was cancelled or timed out/.test(document.querySelector(s)?.innerText || ""), sel, { timeout: 15000 });
-    if ((await page.locator(`${sel} .ap-pass`).inputValue()) !== PASS) throw new Error("a cancelled Face ID lost the typed passphrase");
+    await page.waitForFunction((s) => /The passkey was cancelled or timed out/.test(document.querySelector(s)?.innerText || ""), sel, { timeout: 15000 });
+    if ((await page.locator(`${sel} .ap-pass`).inputValue()) !== PASS) throw new Error("a cancelled passkey prompt lost the typed passphrase");
     await noScroll("failure");
     await page.screenshot({ path: `${out}/gpgunlock-cancelled-${width}.png` });
     const a = await fetch(base + "/api/approvals/" + setupItem.approval.id).then((r) => r.json());
-    if (a.approval.state !== "pending") throw new Error("a cancelled Face ID settled the request: " + a.approval.state);
+    if (a.approval.state !== "pending") throw new Error("a cancelled passkey prompt settled the request: " + a.approval.state);
   });
 
   await check(`${width}px: a wrong passphrase is refused by the host, stores nothing, and the item says so`, async () => {
@@ -164,7 +164,7 @@ for (const width of [390, 1280]) {
     await openTodo(setupItem.id);
     const sel = itemSel(setupItem.id);
     const t = await card(setupItem.id);
-    if (/Not unlocked/.test(t) || !/Set up with Face ID/.test(t)) throw new Error("card after a new request: " + t);
+    if (/Not unlocked/.test(t) || !/Set up with passkey/.test(t)) throw new Error("card after a new request: " + t);
     await page.locator(`${sel} .ap-confirm`).check();
     await page.locator(`${sel} .ap-pass`).fill(PASS);
     await page.locator(`${sel} .ap-go`).click();
@@ -242,14 +242,14 @@ for (const width of [390, 1280]) {
     unlockItem = await itemOf(/^GPG is locked on uitest/);
     await openTodo(unlockItem.id);
     const t = await card(unlockItem.id);
-    if (!/Unlocks the GPG key on uitest/.test(t) || !/The unlock lasts 8 hours/.test(t) || !/Unlock with Face ID/.test(t) || !/Not now/.test(t)) throw new Error("card: " + t);
+    if (!/Unlocks the GPG key on uitest/.test(t) || !/The unlock lasts 8 hours/.test(t) || !/Unlock with passkey/.test(t) || /Face ID/.test(t) || !/Not now/.test(t)) throw new Error("card: " + t);
     const q = async (sel) => page.locator(`${itemSel(unlockItem.id)} ${sel}`).count();
     if (await q(":is(.ap-pass, .ap-confirm, select, input, textarea)")) throw new Error("the unlock card has inputs");
     await noScroll("unlock card");
     await page.screenshot({ path: `${out}/gpgunlock-unlock-${width}.png` });
   });
 
-  await check(`${width}px: Unlock with Face ID unlocks the key and closes the item`, async () => {
+  await check(`${width}px: Unlock with passkey unlocks the key and closes the item`, async () => {
     await page.locator(`${itemSel(unlockItem.id)} .ap-go`).click();
     for (const end = Date.now() + 25000; Date.now() < end; await sleep(200)) { if ((await todo(unlockItem.id)).state === "done") break; }
     if ((await todo(unlockItem.id)).state !== "done") throw new Error("item: " + JSON.stringify(await todo(unlockItem.id)));

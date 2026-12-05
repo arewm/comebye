@@ -31,7 +31,7 @@ var (
 	ErrOrigin    = errors.New("the passkey was used on another address than this hub's")
 	ErrRPID      = errors.New("the passkey belongs to another site name")
 	ErrType      = errors.New("the browser answered a different kind of request")
-	ErrFlags     = errors.New("the passkey did not report presence and Face ID (user verification)")
+	ErrFlags     = errors.New("the passkey did not report presence and user verification (Face ID, a fingerprint or a PIN)")
 	ErrSignature = errors.New("the signature does not verify")
 	ErrCounter   = errors.New("the passkey's counter went backwards")
 	ErrAttest    = errors.New("only attestation none is accepted")
