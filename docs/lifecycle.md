@@ -660,7 +660,7 @@ running the full tests, not a subset.
 **Signed commits.** The worker signs as the repository's git config says
 (`commit.gpgsign`). If signing fails because the host's GPG key is locked,
 it runs `comebye gpg unlock` (one "GPG is locked on HOST" item for the user's
-Face ID, never a duplicate; see [security.md](security.md)), waits until
+passkey, never a duplicate; see [security.md](security.md)), waits until
 `comebye gpg status` says unlocked and retries. If signing still fails, it
 stops and reports rather than pushing unsigned commits or adding merge commits
 to carry a signature.

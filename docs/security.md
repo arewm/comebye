@@ -193,7 +193,7 @@ Treat access to it like SSH access to that machine.
   (`POST /api/peers`, `DELETE /api/peers/{name}`), tag releases and upgrade
   hosts. It can also give the app's confirmations itself, because a tap in the
   app is just another request carrying that same header. Passkeys guard only
-  two actions so far. The GPG unlock works only when a host checks a Face ID
+  two actions so far. The GPG unlock works only when a host checks a passkey's
   assertion from a passkey it pinned at setup
   ([below](#gpg-unlock-in-the-app-slice-3-of-issue-3)), and adding a second
   passkey needs an approval from an existing one. A local process cannot make
@@ -446,14 +446,21 @@ vulnerability.
 
 The hub keeps the user's passkeys (`passkeys.json` in its state directory:
 credential id, public key, RP ID hash, a name, the time; **no secret**). A
-passkey approves an action with Face ID; what an approval unlocks on a host is
-a later slice. What this slice fixes:
+passkey approves an action with its own user verification (Face ID, Touch
+ID, a security key's PIN); what an approval unlocks on a host is a later slice.
+What this slice fixes:
 
-- **Apple Passwords passkeys only, and PRF is required.** A registration
-  without `prf.enabled` and a result is refused, with the message that sends
-  the user to iOS Settings, General, AutoFill & Passwords, AutoFill From. The
-  hub cannot see the PRF output, so this is a check on an honest client; the
-  real enforcement is that a host's setup cannot make its blob without PRF.
+- **Any passkey, but PRF is required.** A registration without `prf.enabled`
+  and a result is refused (`no_prf`). The message names Apple Passwords
+  passkeys as ones that do PRF and where to turn them on in iOS; security keys
+  with `hmac-secret` do too, and the hub checks nothing about the maker (the
+  AAGUID is stored, never checked). Bitwarden's stored passkeys do not answer
+  PRF yet, so they are refused. The hub cannot see the PRF output, so this is
+  a check on an honest client; the real enforcement is that a host's setup
+  cannot make its blob without PRF, and there is no design without it: a
+  secret that a passkey's signature merely released would sit on the hub or
+  the host, and a copy of their disks would then give up the passphrase with
+  no passkey at all.
 - **The RP ID is the hub's host name** (its `*.ts.net` name, the one the app
   is opened on), recorded with the first passkey. The hub refuses to register
   on any other name; an address is refused, and `localhost` is allowed only
@@ -487,11 +494,37 @@ The Set up and Unlock cards (To do, kind `approval`) are the browser's half of
 `comebye gpg` (`web/unlockcrypto.js`; the formats are in `internal/gpgunlock`).
 The page checks what it can of the host's signed request (the hub's challenge is
 the hash of that very request, the host key's signature where the browser has
-Ed25519), asks the passkey for Face ID with a PRF salt that names the host and
+Ed25519), asks the passkey (with user verification) for a PRF output with a salt that names the host and
 its keys, derives K from the PRF output, seals K to the request's one-use key
 and posts the assertion and the sealed K. At setup it also encrypts the typed
 passphrase under K and posts that blob.
 
+- **One blob per passkey.** Each passkey has its own PRF secret, so its own K,
+  and a blob made under one K opens with that passkey only. The host keeps one
+  blob per pinned passkey (`gpg-blobs.json`, by credential id; the format, its
+  AAD of host and keygrips, and the crypto are the same for each) and opens the
+  one the answer's credential id names. A pinned passkey with no blob here is
+  refused with "passkey NAME has no passphrase stored on HOST". A host set up
+  before this has a single `gpg-blob.json` that does not say whose it is: the
+  first unlock whose K opens it (and whose passphrase signs) files it under
+  that passkey and removes the old file. `comebye gpg status` lists which
+  pinned passkeys unlock.
+- **The request names its passkeys (`creds`).** The host's signed request
+  lists the credential ids that may answer it: for an unlock, the pinned
+  passkeys with a blob (every pinned one while only the old single blob is
+  there); for a first setup, every pinned passkey; for an add, only the
+  passkey being added. `creds` is under the host key's signature and inside
+  the challenge, so the hub cannot widen it: the page builds
+  `allowCredentials` from the request it checked (the card says which
+  passkeys can answer), and the host refuses a passkey its request did not
+  name. A request from before `creds` still allows any pinned passkey.
+- **Adding a passkey types the passphrase once more.** `comebye gpg setup`
+  on a host that already has a blob pins the hub's list again (the same
+  fingerprint check) and files "Add a passkey to GPG unlock on HOST"
+  (`gpg-add-passkey`): the set-up exchange, answered only by the new passkey,
+  whose blob is stored under it alone after the test signature passes. It
+  does not need the old passkey at hand. A passkey can be dropped from one
+  host with `comebye gpg remove-passkey` (its blob and its pin).
 - **The hub relays and keeps nothing secret.** The passphrase, K and the PRF
   output never leave the page in the clear; the hub sees the assertion, the
   sealed K (it holds no key to open it) and, once at setup, the ciphertext blob,
@@ -500,21 +533,46 @@ passphrase under K and posts that blob.
   limit above); this slice does not close that.
 - **The host decides.** It checks the request, the passkey it pinned, the
   assertion and the sealed K again, and a request is spent on its first try. A
-  wrong passphrase at setup stores nothing.
+  wrong passphrase at setup or at an add stores nothing.
 - **Nothing is left in the page.** The passphrase is read from its box once
-  Face ID has answered and the box is emptied; the PRF output and K are zeroed
+  the passkey has answered and the box is emptied; the PRF output and K are zeroed
   after use. Nothing goes to storage, a draft or the DOM (checked by
   `tools/uitest/gpgunlock.mjs`).
 - **The unlock lasts a fixed 8 hours.** The card says so and has no picker.
 - **The host key's fingerprint is compared once**, at setup: the card shows the
-  one computed from the request; the terminal printed the one it made.
+  one computed from the request; the terminal printed the one it made. (An
+  add shows it again, for the same check.)
+
+What a second passkey changes:
+
+- **Each added passkey is one more key to each host it is added on.** Anyone
+  who can use it with user verification can unlock GPG there for 8 hours. It
+  is opt-in, per host and per passkey.
+- **The host's pins are what count.** Removing a passkey in the app
+  (Settings, Passkeys) does not stop it unlocking a host that pinned it: run
+  `comebye gpg remove-passkey` there too, or `comebye gpg setup` again, which
+  re-pins the hub's current list and deletes the blob of any passkey no longer
+  on it.
+- **A security key** (with `hmac-secret`) keeps its secret on the key: a touch
+  and its PIN each time. It is stronger than a synced passkey, but it is one
+  key: lose it and remove it from each host.
+- **A synced passkey** (Apple Passwords in iCloud Keychain) keeps its secret
+  end-to-end encrypted, and each use asks for Face ID or Touch ID on the
+  device that has it.
+- **Bitwarden, once it answers PRF for stored passkeys** (not as of this
+  writing, so the hub refuses them): the passkey's secret, and its PRF secret,
+  live in the vault under the master password. Its "user verification" can be
+  just an unlocked vault, so an unlocked extension may approve without a fresh
+  biometric, and a vault export or someone with the master password and the
+  second factor has the passkey too. Turn on the master-password reprompt for
+  that passkey item and keep the vault timeout short.
 
 ## When GPG is locked: the triggers (slice 4 of issue #3)
 
-Two things ask for Face ID, and they share one item per host.
+Two things ask for a passkey, and they share one item per host.
 
 - **The host's watcher, inside the comebye server** (`-gpg-watch`; see
-  [setup.md](setup.md#gpg-unlock-with-face-id); it replaced the
+  [setup.md](setup.md#gpg-unlock-with-a-passkey); it replaced the
   `comebye gpg watch` daemon). It sweeps at start and at each expiry, so an
   unlock ends at its fixed 8 hours and a restart cannot extend it; under it,
   gpg-agent's `max-cache-ttl 28800` (written by setup, checked by the server
@@ -532,7 +590,7 @@ One item per host, three ways: the host remembers the request it filed
 watcher nor `gpg unlock` files another while it waits (the request lasts
 120 s); the hub replaces a pending request of the same action and host rather
 than adding one; and after an unanswered request the watcher waits 10 minutes
-before asking again. When the key becomes unlocked, by Face ID (the hub closes
+before asking again. When the key becomes unlocked, by a passkey (the hub closes
 the item) or by any other means such as pinentry, the watcher calls
 `POST /api/approvals/{id}/withdraw` and the item closes itself. The host's agent
 may withdraw only its own host's request, and a request being answered is not

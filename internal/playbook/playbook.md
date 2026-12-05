@@ -227,7 +227,7 @@ by `comebye land`: ask the user, and send the worker steps with
 `comebye prompt` (for a PR: push, open it, watch it until it merges).
 
 A worker whose signed commit fails runs `comebye gpg unlock` (one item for
-the user's Face ID) and retries; file no action to-do for it.
+the user's passkey) and retries; file no action to-do for it.
 
 ## Marking sessions ready to remove
 

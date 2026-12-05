@@ -212,19 +212,30 @@ for hours; `-ntfy-excerpt 200` opts in, ideally only with a self-hosted
 ntfy (`COMEBYE_NTFY_URL`). On iOS a tap on an ntfy notification opens
 Safari rather than the installed app, another reason to prefer Web Push.
 
-## GPG unlock with Face ID
+## GPG unlock with a passkey
 
 Agents that sign commits need the host's GPG key unlocked. Instead of typing
-the passphrase into a pinentry on a headless host, you approve with Face ID in
-the app, and the host unlocks the key for a fixed **8 hours**. The passphrase
-is stored on the host only encrypted under a key that exists only after your
-passkey answers; the design and its limits are in
+the passphrase into a pinentry on a headless host, you approve with a passkey
+in the app (Face ID, Touch ID, or a security key), and the host unlocks the
+key for a fixed **8 hours**. The passphrase is stored on the host only
+encrypted under a key that exists only after your passkey answers; the design and its limits are in
 [security.md](security.md#gpg-unlock-in-the-app-slice-3-of-issue-3). Each host
 that signs does this once, on its own.
 
 **You need:** `gpg`, `gpg-connect-agent`, `gpgconf` and `gpg-preset-passphrase`
 (a helper of gpg-agent: comebye looks in `/usr/lib/gnupg/`, `/usr/lib/gnupg2/` and
 `/usr/libexec/`), and one passkey in the app (Settings, Passkeys).
+
+**Which passkeys work.** The passkey must support PRF; the app refuses one that
+doesn't when you add it ("This passkey does not support PRF"), and nothing is
+sent. Passkeys that do: Apple Passwords (iOS 18, macOS 15; in iOS, turn on
+Passwords under Settings, General, AutoFill & Passwords, AutoFill From) and
+security keys with `hmac-secret` (a YubiKey 5, for one). Bitwarden's stored
+passkeys don't answer PRF yet; once they do, turn on the master-password
+reprompt for that item and keep the vault timeout short (see
+[security.md](security.md#gpg-unlock-in-the-app-slice-3-of-issue-3)). A host
+can trust several passkeys, each with its own copy of the passphrase:
+[add one](#add-or-remove-a-passkey) after setup.
 
 1. **Set up, once per host.** On the host, as the user whose key signs:
 
@@ -241,14 +252,14 @@ that signs does this once, on its own.
 2. **Answer the item in the app.** Check that the host key fingerprint on the
    card matches the one the terminal printed, type the key's passphrase
    (once; it is encrypted in the page and never stored there) and approve with
-   Face ID. A wrong passphrase stores nothing.
+   your passkey. A wrong passphrase stores nothing.
 3. **Turn on the server's watcher.** Add `COMEBYE_GPG_WATCH=1` to
    `~/.config/comebye/env` (or pass `-gpg-watch`) and restart comebye
    (`systemctl --user restart comebye`). The server then forgets the key when
    the 8 hours end (at start too, so a restart cannot extend an unlock), and
    while an agent of this host is working or blocked and the key is locked it
    files **one** "GPG is locked on HOST" item. When the key is unlocked by any
-   means (Face ID, or you typed the passphrase in a pinentry), it takes the
+   means (a passkey, or you typed the passphrase in a pinentry), it takes the
    item back. It files nothing for an idle host. It follows the server's own
    agent events, so nothing polls; hosts without GPG unlock leave it off (the
    default) and nothing runs.
@@ -281,13 +292,70 @@ that signs does this once, on its own.
 **Every day.** A worker whose signed commit fails because the key is locked
 runs `comebye gpg unlock` (the one documented path; it never files a second
 item while one waits, and says so). You get **GPG is locked on HOST** in To
-do; tap **Unlock with Face ID**; the worker retries and the commit signs. The
-item stays while an agent is active: the watcher renews its request before
-the 2 minutes run out, on the same item. `comebye gpg status` says
-`locked` or `unlocked until HH:MM`; `comebye gpg lock` forgets the key now;
-`comebye gpg reset` deletes the stored passphrase, the pinned passkeys and the
-host key (lost passkey recovery: you still know the passphrase; run setup
-again).
+do; tap **Unlock with passkey** (the card names the passkeys that can answer:
+those with a passphrase stored on that host); the worker retries and the
+commit signs. The item stays while an agent is active: the watcher renews its
+request before the 2 minutes run out, on the same item. `comebye gpg status`
+says `locked` or `unlocked until HH:MM` and, for each pinned passkey, whether
+it unlocks; `comebye gpg lock` forgets the key now; `comebye gpg reset`
+deletes every stored passphrase, the pinned passkeys and the host key (lost
+passkey recovery: you still know the passphrase; run setup again).
+
+### Add or remove a passkey
+
+A second passkey (a security key, say) lets you unlock without the phone. Each
+host that should accept it needs it added once, by typing the passphrase once
+more with that passkey.
+
+**Update the hub before the hosts.** An older hub doesn't know the
+`gpg-add-passkey` request (it answers `bad_action`), and its page offers every
+passkey rather than only the ones the host's request names.
+
+1. **Add the passkey in the app** (Settings, Passkeys, Add; a passkey you
+   already have approves it).
+2. **On each host, run setup again:**
+
+   ```sh
+   comebye gpg setup --key FPR                      # the one new passkey
+   comebye gpg setup --key FPR --passkey "Security key"   # NAME or ID, when several are new
+   ```
+
+   It pins the hub's passkeys again (compare the fingerprints as at the first
+   setup; the passkeys already pinned keep their counters) and, since a
+   passphrase is stored, files **Add a passkey to GPG unlock on HOST** in To
+   do instead of a setup item (it waits 10 minutes; run setup again to refile
+   it). Without `--passkey` it adds the one pinned passkey that has no
+   passphrase stored; with several it stops and lists them. It refuses a
+   passkey that already unlocks here and a different key (`gpg reset` first).
+3. **Answer the item** with the new passkey (only it is offered): check the
+   host key fingerprint, type the passphrase, tap **Add passkey**. The host
+   checks it with a test signature and stores it under the new passkey only;
+   the key is then unlocked for 8 hours, as after a setup. **A wrong
+   passphrase stores nothing but locks the key**, even if it was unlocked: the
+   attempt replaces gpg-agent's cached passphrase, so an agent may need
+   another unlock.
+
+**A host set up by an earlier version** keeps a single stored passphrase that
+doesn't say which passkey made it. Unlock once with that passkey (`comebye gpg
+unlock`) before adding another; setup says so. `comebye gpg status` shows
+"passphrase stored by an earlier version" until then.
+
+**Remove a passkey from one host:**
+
+```sh
+comebye gpg remove-passkey "Security key" --yes   # NAME or ID
+```
+
+It deletes that passkey's stored passphrase and unpins it on this host only.
+It refuses the last passkey that unlocks and the last one pinned: use
+`comebye gpg reset` for that. The hub's list is not changed, and **the host's
+pins are what count**: deleting a passkey in the app does not stop it
+unlocking a host that pinned it. Run `remove-passkey` on each host, or run
+`comebye gpg setup` again after deleting it in the app: setup re-pins the
+hub's current list and deletes the stored passphrase of any passkey no longer
+on it. The other way round, setup pins a passkey you removed from a host
+again if it is still on the hub's list (with no passphrase, so it can't
+unlock until you add it).
 
 ## Multiple hosts
 
