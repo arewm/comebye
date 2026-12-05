@@ -131,6 +131,9 @@ for (const width of (process.env.WIDTHS || "1280,390").split(",").map(Number)) {
       if (!rows.length) throw new Error("no other agent row on screen");
       await page.click(`#agents .agent[data-id="${rows[0]}"]`);
       await until(page, (h) => decodeURIComponent(location.hash) !== h && decodeURIComponent(location.hash).startsWith("#/agent/"), route(A));
+      // The hash moves first; the agent view follows it (state.selected, the panel's onAgent): wait for the agent itself,
+      // or the checks below can read the first agent's panel.
+      await until(page, (id) => state.selected === id, rows[0], { what: "the second agent never opened: " });
       if (phone) {
         // On a phone the list comes between the two agents: the sheet does not follow (it would cover every chat opened);
         // the second agent's own memory says (closed here). The first agent still remembers its Status sheet.
@@ -138,6 +141,7 @@ for (const width of (process.env.WIDTHS || "1280,390").split(",").map(Number)) {
         same((await panel()).open, false, "the sheet followed through the list");
         await page.click("#back");
         await page.click(`#agents .agent[data-id="${A.id}"]`);
+        await until(page, (id) => state.selected === id, A.id, { what: "the first agent never opened again: " });
         await page.waitForSelector("#sp-st .st", { state: "visible" });
         same((await panel()).tab, "status", "the first agent's sheet");
         return;
@@ -148,6 +152,7 @@ for (const width of (process.env.WIDTHS || "1280,390").split(",").map(Number)) {
       {
         await page.goBack();
         await until(page, (h) => decodeURIComponent(location.hash) === h, route(A));
+        await until(page, (id) => state.selected === id, A.id, { what: "Back never returned to the first agent: " });
         await page.waitForSelector("#sp-st .st", { state: "visible" });
         same((await panel()).tab, "status", "Back to the first agent");
       }

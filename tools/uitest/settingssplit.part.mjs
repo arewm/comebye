@@ -5,6 +5,9 @@
 // from the panel with Chrome's virtual authenticator (as passkeys.mjs does), so the real navigator.credentials and the
 // hub's checks run. Esc in the rename field cancels the rename and the panel stays; a second Esc closes it. At 390 the
 // tab strip scrolls sideways inside itself with the Diff and Pages badges showing, and the × stays clear of it.
+// Slice 2, the way in: the Settings screen's "Beside <agent>'s chat" (opened from an agent; absent with none) goes back to
+// that agent with the panel on Settings, replacing #/settings (history.length unchanged); the palette's "Settings beside
+// the chat" opens the tab, and the panel bar's Full screen goes to #/settings.
 //
 //   (a part of paneljourney.mjs) settingssplit BASE OUT_DIR    (env: PANEL_HOME, COMEBYE_BIN, COMEBYE_STATE_DIR, SCHEME, WIDTHS)
 //
@@ -238,6 +241,104 @@ try {
         await until(page, (id) => state.selected === id, A.id, { what: "Back never returned to the agent: " });
         await loaded();
         same([await page.locator("#sx-view #sx-name").count(), await page.locator("#sx-name").count()], [0, 1], "after the full screen: full-screen sx-name, all sx-name");
+      });
+
+      // Slice 2, the way in: "Beside <agent>'s chat" on the full-screen Settings, the palette's "Settings beside the chat",
+      // and Full screen in the panel's bar.
+      const nameA = A.name || A.terminal_title_stripped || A.display_agent || A.agent || A.pane_id;
+      // parkPanel: the agent's panel on Doc and closed, so the way in has to put Settings up itself.
+      const parkPanel = async () => {
+        if (!(await panel()).open) await page.click("#sp-btn");
+        await page.click("#sp-tab-doc");
+        await page.click("#sp-btn");
+        same((await panel()).open, false, "the panel closed before the way in");
+        same(await page.locator("#sp-sx").count(), 0, "Settings markup left in the closed panel");
+      };
+
+      await check(`${tag}: Beside ${nameA}'s chat on the Settings screen goes back to the agent with Settings beside the chat, replacing #/settings`, async () => {
+        await parkPanel();
+        await page.evaluate(() => { location.hash = "#/settings"; });
+        await page.waitForSelector("#settings:not([hidden])");
+        await page.waitForSelector("#sx-beside", { state: "visible" });
+        same([await page.locator("#sx-beside").textContent(), await page.locator("#sx-beside").getAttribute("aria-label")], [`Beside ${nameA}'s chat`, `Beside ${nameA}'s chat`], "the button's text and label");
+        // Only the name is cut when the bar is narrow: "Beside" and "'s chat" show whole.
+        same(await page.evaluate(() => [...document.querySelectorAll("#sx-beside > span:not(#sx-beside-name)")].every((e) => e.scrollWidth <= e.clientWidth + 0.5 && e.getBoundingClientRect().right <= document.querySelector("#sx-beside").getBoundingClientRect().right + 0.5)), true, "the words around the name whole");
+        const hb = await page.evaluate(() => { const b = document.querySelector("#sx-beside").getBoundingClientRect(), h = document.querySelector("#settings > header").getBoundingClientRect(); return { h: Math.round(b.height), r: b.right, top: b.top, bot: b.bottom, hTop: h.top, hBot: h.bottom, vw: innerWidth }; });
+        if (hb.h < 44) throw new Error("the button is under 44 px: " + JSON.stringify(hb));
+        if (hb.r > hb.vw + 0.5 || hb.top < hb.hTop - 0.5 || hb.bot > hb.hBot + 0.5) throw new Error("the button leaves the header: " + JSON.stringify(hb));
+        same(await dupIds(), [], "ids in the document more than once (the screen)");
+        await shot("beside-button");
+        const len0 = await page.evaluate(() => history.length);
+        await page.click("#sx-beside");
+        await until(page, (id) => state.selected === id, A.id, { what: "the agent never opened: " });
+        await loaded();
+        const p = await panel();
+        same([p.open, p.tab, p.names, p.hash], [true, "settings", 1, route(A)], "back beside the agent's chat");
+        same(await page.evaluate(() => history.length), len0, "history entries after Beside the chat");
+        same(await page.evaluate(() => document.querySelector("#settings").hidden), true, "the Settings screen hidden");
+        same(await page.evaluate(() => document.activeElement?.id), "sp-tab-settings", "focus on the Settings tab");
+        same(await page.evaluate(() => document.querySelector("#sx-view").childElementCount), 0, "markup left in the full screen");
+        same(await dupIds(), [], "ids in the document more than once (the panel)");
+        await until(page, () => !document.getAnimations().some((a) => a.playState === "running" && String(a.effect?.pseudoElement || "").startsWith("::view-transition")), null, { what: "the view transition never ended: " });
+        await shot("beside");
+        // #/settings was replaced: Back never comes back to the full screen.
+        await page.evaluate(() => history.back());
+        await page.waitForTimeout(400);
+        same(await page.evaluate(() => [location.hash === "#/settings", document.querySelector("#settings").hidden]), [false, true], "#/settings, the screen hidden, after Back");
+        if (decodeURIComponent(await page.evaluate(() => location.hash)) !== route(A)) {
+          await page.evaluate((h) => { location.hash = h; }, route(A));
+          await until(page, (id) => state.selected === id, A.id, { what: "the agent never opened again: " });
+        }
+      });
+
+      await check(`${tag}: with no agent (Settings opened by itself) the Beside button is absent`, async () => {
+        await page.goto("about:blank"); // a goto that only changes the hash would keep the app (and the agent it came from)
+        await page.goto(base + "/#/settings", { waitUntil: "load" });
+        await page.waitForSelector("#settings:not([hidden])");
+        await until(page, () => /Passkeys/.test(document.querySelector("#sx-view")?.innerText || ""), null, { what: "the full screen never drew: " });
+        same(await page.locator("#sx-beside").isVisible(), false, "the Beside button on a reload of #/settings");
+        if (phone) {
+          // From the list, in the app: still no agent to go beside.
+          await page.click("#sx-back");
+          await page.waitForSelector(`#agents .agent[data-id="${B.id}"]`, { state: "visible" });
+          await page.evaluate(() => { location.hash = "#/settings"; });
+          await page.waitForSelector("#settings:not([hidden])");
+          same(await page.locator("#sx-beside").isVisible(), false, "the Beside button opened from the list");
+        }
+        await shot("nobeside");
+      });
+
+      await check(`${tag}: the palette's "Settings beside the chat" opens it, and the panel's Full screen goes to #/settings and back`, async () => {
+        await openAgent(A);
+        await loaded().catch(() => {}); // A remembers Settings from the Beside step
+        await parkPanel();
+        await page.evaluate(() => window.CMDK.open());
+        await page.keyboard.type("settings beside");
+        const item = page.locator('#palette .pal-it[data-key="k:a-panel-settings"]');
+        await item.waitFor({ state: "visible" });
+        same((await item.locator(".pal-main").innerText()).trim(), "Settings beside the chat", "the palette entry");
+        await item.click();
+        await loaded();
+        let p = await panel();
+        same([p.open, p.tab, p.names, p.hash], [true, "settings", 1, route(A)], "after the palette entry");
+        const len0 = await page.evaluate(() => history.length);
+        await page.waitForSelector("#sp-sxfull", { state: "visible" });
+        await shot("panelbar");
+        await page.click("#sp-sxfull");
+        await page.waitForSelector("#settings:not([hidden])");
+        await until(page, () => /Passkeys/.test(document.querySelector("#sx-view")?.innerText || ""), null, { what: "the full screen never drew: " });
+        same([await page.locator("#sp-sx").count(), await page.locator("#sx-name").count()], [0, 1], "panel hosts, sx-name after Full screen");
+        same(await dupIds(), [], "ids in the document more than once");
+        same(await page.evaluate(() => history.length), len0 + 1, "history entries after Full screen");
+        // Opened from the agent, the screen offers the way back beside it.
+        await page.waitForSelector("#sx-beside", { state: "visible" });
+        await page.click("#sx-beside");
+        await until(page, (id) => state.selected === id, A.id, { what: "the agent never opened: " });
+        await loaded();
+        p = await panel();
+        same([p.open, p.tab, p.names, p.hash], [true, "settings", 1, route(A)], "Full screen and back beside the chat");
+        same(await page.evaluate(() => history.length), len0 + 1, "history entries after the round trip");
+        same(await dupIds(), [], "ids in the document more than once (back in the panel)");
       });
 
       await check(`${tag}: no page errors`, async () => { same(errs, [], "page errors"); });
