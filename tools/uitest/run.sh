@@ -23,8 +23,11 @@ if [ -z "${SCHEME:-}" ]; then
   # The dark pass serves pages from a second listener on its own origin
   # (-pages-listen); the light pass serves them from the app's origin (the
   # default), so both set-ups are driven in a browser.
-  SCHEME=dark PAGES_LISTENER=1 "$me" "${1:-}" "$o" || rc=1
-  SCHEME=light PAGES_LISTENER=0 PORT=$(( ${PORT:-18741} + 1 )) "$me" "${1:-}" "$o/light" || rc=1
+  # Each pass says how it ended on the last lines, so a pass that never ran its checks (its port taken, say) is not
+  # lost above the other pass's output.
+  SCHEME=dark PAGES_LISTENER=1 "$me" "${1:-}" "$o" && dark=ok || { dark="FAILED (exit $?)"; rc=1; }
+  SCHEME=light PAGES_LISTENER=0 PORT=$(( ${PORT:-18741} + 1 )) "$me" "${1:-}" "$o/light" && light=ok || { light="FAILED (exit $?)"; rc=1; }
+  echo "run.sh: dark pass $dark, light pass $light" >&2
   exit $rc
 fi
 
@@ -105,7 +108,23 @@ if [ "${PAGES_LISTENER:-0}" = 1 ]; then
 fi
 "$tmp/comebye" serve -sock "$tmp/h.sock" -addr "127.0.0.1:$port" -insecure-no-auth -test-mode -push=false "${pages_args[@]}" \
   -state-dir "$tmp/state" -host-name uitest -recall-index "$tmp/recall.db" -release-simulate >"$out/comebye.log" 2>&1 &
-for _ in $(seq 300); do curl -sf "http://127.0.0.1:$port/api/agents" >/dev/null && break; sleep 0.1; done
+serve_pid=$!
+# Ready means this run's hub answers. Another run that took the port after the check above would answer the curl
+# too while this hub fails to listen and exits: so the hub must still be running, and (where ss can say) be the one
+# listening on the port. Otherwise stop here, loudly, rather than run the checks against someone else's hub.
+ours() { command -v ss >/dev/null || return 0; ss -Hltnp "sport = :$port" 2>/dev/null | grep "pid=$serve_pid," >/dev/null; }
+ready=""
+for _ in $(seq 300); do
+  kill -0 "$serve_pid" 2>/dev/null || break
+  curl -sf "http://127.0.0.1:$port/api/agents" >/dev/null && ours && { ready=1; break; }
+  sleep 0.1
+done
+sleep 0.2
+if [ -z "$ready" ] || ! kill -0 "$serve_pid" 2>/dev/null; then
+  echo "run.sh: the hub on port $port did not start or is not this run's (is the port taken? set PORT=<free port>; the light pass uses PORT+1). Its log:" >&2
+  tail -n 20 "$out/comebye.log" >&2
+  exit 1
+fi
 
 echo "app: $app ($(git -C "$app" log -1 --format='%h %s'))"
 # The first script's time starts here, not at the top: the builds and the hub's start are no script's (they made the
