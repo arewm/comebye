@@ -47,7 +47,7 @@ func (o *gpgOpts) bind(fs *flag.FlagSet) {
 
 var gpgSpec = &cmdSpec{
 	name:         "gpg",
-	summary:      "unlock this host's GPG key with a passkey (Face ID): the passphrase is stored only encrypted under a key that exists after the passkey; the host checks the passkey itself against the ones pinned at setup; an unlock lasts a fixed 8 hours; this host only. A worker whose signed commit fails runs unlock",
+	summary:      "unlock this host's GPG key with a passkey (one that supports PRF): the passphrase is stored only encrypted under a key that exists after the passkey; the host checks the passkey itself against the ones pinned at setup; an unlock lasts a fixed 8 hours; this host only. A worker whose signed commit fails runs unlock",
 	flags:        func(fs *flag.FlagSet) { new(gpgOpts).bind(fs) },
 	placeholders: map[string]string{"key": "FPR", "host": "NAME", "answer": "FILE|-", "every": "DURATION"},
 	examples: []string{
@@ -60,7 +60,7 @@ var gpgSpec = &cmdSpec{
 			examples: []string{`comebye gpg setup --key 0123456789ABCDEF0123456789ABCDEF01234567`}},
 		{name: "status", summary: "locked or unlocked (and until when), the key and the pinned passkeys", flags: []string{"json"},
 			examples: []string{`comebye gpg status`, `comebye gpg status --json`}},
-		{name: "unlock", summary: "file one Face ID request with the hub (one per host: a request still waiting is reused); approve it in the app, then retry the commit", flags: []string{"force", "json"},
+		{name: "unlock", summary: "file one passkey request with the hub (one per host: a request still waiting is reused); approve it in the app, then retry the commit", flags: []string{"force", "json"},
 			examples: []string{`comebye gpg unlock`}},
 		{name: "lock", summary: "forget the passphrase now",
 			examples: []string{`comebye gpg lock`}},
@@ -174,13 +174,13 @@ func gpgSetup(e *Env, o *gpgOpts, pos []string) error {
 		return nil
 	}
 	// The "Set up GPG unlock" to-do: the app shows this fingerprint (computed
-	// from the request's host key), takes the passphrase and asks for Face ID.
+	// from the request's host key), takes the passphrase and asks for the passkey.
 	id, aid, err := gpgFile(e, h, c, name, *key, false)
 	if err != nil {
 		fmt.Fprintf(e.Stdout, "The set-up item could not be filed (%v). Run `comebye gpg unlock` to file it again.\n", err)
 		return nil
 	}
-	fmt.Fprintf(e.Stdout, "Filed \"Set up GPG unlock on %s\" in To do (approval %s, request %s). Open it in the app, check that the host key fingerprint above matches, type the passphrase and approve with Face ID. It waits %d minutes; `comebye gpg unlock` files it again.\n", name, aid, id, int(gpgunlock.SetupTTL.Minutes()))
+	fmt.Fprintf(e.Stdout, "Filed \"Set up GPG unlock on %s\" in To do (approval %s, request %s). Open it in the app, check that the host key fingerprint above matches, type the passphrase and approve with your passkey. It waits %d minutes; `comebye gpg unlock` files it again.\n", name, aid, id, int(gpgunlock.SetupTTL.Minutes()))
 	return nil
 }
 
@@ -305,7 +305,7 @@ func gpgUnlock(e *Env, o *gpgOpts, pos []string) error {
 		if *asJSON {
 			return jsonOut(e, map[string]any{"request": w.Request, "approval": w.Approval, "already_asked": true})
 		}
-		fmt.Fprintf(e.Stdout, "Already asked for Face ID on %s: approval %s (request %s), %d s left. Approve it in the app (To do); no second item was filed. Then retry the commit.\n", cfg.Host, w.Approval, w.Request, left)
+		fmt.Fprintf(e.Stdout, "Already asked for a passkey on %s: approval %s (request %s), %d s left. Approve it in the app (To do); no second item was filed. Then retry the commit.\n", cfg.Host, w.Approval, w.Request, left)
 		return nil
 	}
 	c, err := newClient(e)
@@ -323,7 +323,7 @@ func gpgUnlock(e *Env, o *gpgOpts, pos []string) error {
 	if !h.HasBlob() {
 		wait = gpgunlock.SetupTTL
 	}
-	fmt.Fprintf(e.Stdout, "Asked for Face ID on %s: approval %s (request %s). It is valid for %d s. Approve it in the app (To do), then retry the commit.\n", cfg.Host, aid, id, int(wait.Seconds()))
+	fmt.Fprintf(e.Stdout, "Asked for a passkey on %s: approval %s (request %s). It is valid for %d s. Approve it in the app (To do), then retry the commit.\n", cfg.Host, aid, id, int(wait.Seconds()))
 	return nil
 }
 
