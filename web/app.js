@@ -12808,10 +12808,23 @@ function guBarHtml(t) {
       <input type="password" class="ap-pass" id="gu-pass-${escAttr(a.id)}" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="1024" aria-describedby="gu-pn-${escAttr(a.id)}">
       <p class="sx-note" id="gu-pn-${escAttr(a.id)}">Typed once. It is encrypted here under a key only your passkey can make; neither this app nor the hub keeps it.</p>`;
   }
+  if (g.st === "ready") {
+    const names = guCreds(g.d, g.info).map((c) => c.name).filter(Boolean);
+    if (names.length) h += `<p class="sx-note gu-keys">${names.length > 1 ? "Passkeys" : "Passkey"} that can answer: ${names.map((n) => `<b>${esc(n)}</b>`).join(", ")}</p>`;
+  }
   h += `<div class="sx-note" role="status">${g.st === "loading" || g.st === "idle" ? "Reading the request…" : `Waiting for your passkey. The request lasts until ${at(a.expires_at)}.`}</div>`;
   if (g.msg) h += `<p class="sx-msg err" role="alert">${guRich(g.msg)}</p>`;
   h += `<div class="td-acts"><button type="button" class="ap-go td-answer-btn"${g.st === "ready" && !busy ? "" : " disabled"}>${busy ? "Waiting for your passkey…" : setup ? "Set up with passkey" : "Unlock with passkey"}</button><button type="button" class="ap-no">Not now</button></div></div>`;
   return h;
+}
+
+// guCreds is the passkeys this request may be answered with: the ones the
+// host's signed request names (creds), with the hub's names for them; a host
+// from before creds gets every registered passkey, as before.
+function guCreds(d, info) {
+  const known = d.credentials || [];
+  if (!info || !info.creds) return known;
+  return info.creds.map((id) => ({ id, name: (known.find((c) => c.id === id) || {}).name || "" }));
 }
 
 // guRepaint redraws the list and puts back what is typed in the passphrase
@@ -12850,7 +12863,7 @@ async function guGo(apid, item, a) {
     try {
       cred = await navigator.credentials.get({ publicKey: {
         challenge: CBUnlock.unb64(d.challenge), rpId: d.rp_id, userVerification: "required", timeout: 60000,
-        allowCredentials: (d.credentials || []).map((c) => ({ type: "public-key", id: CBUnlock.unb64(c.id) })),
+        allowCredentials: guCreds(d, info).map((c) => ({ type: "public-key", id: CBUnlock.unb64(c.id) })),
         extensions: { prf: { eval: { first: salt } } },
       } });
     } catch (e) { throw new Error(sxWebAuthnMsg(e)); }

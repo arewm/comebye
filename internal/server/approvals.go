@@ -649,11 +649,24 @@ func approvalContext(a *approval, agent bool) string {
 	return sb.String()
 }
 
-// approvalDetail is what the app needs to ask for the passkey.
+// approvalDetail is what the app needs to ask for the passkey. credentials
+// is the browser's allowCredentials: every registered passkey, or, when the
+// host's request names its passkeys (creds, signed by the host key and hashed
+// into the challenge), those only, in the host's order. The hub cannot widen
+// that list: the page builds allowCredentials from the request itself, and
+// the host refuses a passkey its request did not name.
 func (s *Server) approvalDetail(a *approval) map[string]any {
 	creds := []map[string]string{}
+	names := map[string]string{}
 	for _, p := range s.passkeys.List() {
+		names[p.ID] = p.Name
 		creds = append(creds, map[string]string{"id": p.ID, "name": p.Name})
+	}
+	if ids, ok := requestCreds(a.Request); ok {
+		creds = creds[:0]
+		for _, id := range ids {
+			creds = append(creds, map[string]string{"id": id, "name": names[id]})
+		}
 	}
 	return map[string]any{"approval": a.view(), "challenge": a.Challenge, "rp_id": s.passkeys.RPID(), "credentials": creds}
 }

@@ -47,6 +47,14 @@ func (h *Host) Complete(id string, a Answer) (State, error) {
 	if key == nil {
 		return State{}, errors.New("that passkey is not one this host trusts: run `comebye gpg setup` to pin it")
 	}
+	if !requestAllows(p.Request, key.ID) {
+		// The page offers only the request's creds; a passkey outside them
+		// got here some other way. Say what it lacks when we know.
+		if !p.Setup && !h.HasBlobFor(key.ID) {
+			return State{}, fmt.Errorf("passkey %s has no passphrase stored on %s: run `comebye gpg setup` to add it", keyName(*key), cfg.Host)
+		}
+		return State{}, fmt.Errorf("passkey %s is not one this request asked for", keyName(*key))
+	}
 	cd, e1 := passkey.UnB64(a.ClientDataJSON)
 	ad, e2 := passkey.UnB64(a.AuthenticatorData)
 	sig, e3 := passkey.UnB64(a.Signature)

@@ -486,7 +486,7 @@ func TestRequestShape(t *testing.T) {
 	if err := json.Unmarshal(req, &o); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"v", "action", "id", "host", "rp", "keygrips", "nonce", "exp", "pub", "curve", "host_key", "sig"} {
+	for _, f := range []string{"v", "action", "id", "host", "rp", "keygrips", "nonce", "exp", "pub", "curve", "host_key", "sig", "creds"} {
 		if o[f] == nil {
 			t.Errorf("request lacks %s", f)
 		}
@@ -688,5 +688,132 @@ func TestGPGLegacyBlobMigrates(t *testing.T) {
 	_ = r.h.Lock()
 	if err := r.unlockWith(t, second, newK(t)); err == nil || !strings.Contains(err.Error(), "has no passphrase stored") {
 		t.Fatalf("second passkey after migration: %v", err)
+	}
+}
+
+// requestCredsOf reads a request's signed creds.
+func requestCredsOf(t *testing.T, req []byte) []string {
+	t.Helper()
+	var o struct {
+		Creds []string `json:"creds"`
+	}
+	if err := json.Unmarshal(req, &o); err != nil {
+		t.Fatal(err)
+	}
+	return o.Creds
+}
+
+func sameSet(a []string, b ...string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, x := range a {
+		seen[x] = true
+	}
+	for _, x := range b {
+		if !seen[x] {
+			return false
+		}
+	}
+	return true
+}
+
+// The request names the passkeys that can answer it (creds): for an unlock
+// those with a blob here, for a setup those without one, every pinned one
+// for a host with only the old single blob. The list is signed and hashed
+// into the challenge, so a hub that widens it breaks both; and the host
+// refuses a passkey its request did not name, whatever the hub offered.
+func TestRequestCreds(t *testing.T) {
+	r := newRig(t, time.Hour)
+	second, third := passkeytest.New(testRP), passkeytest.New(testRP)
+	r.setup(t, second, third)
+	all := []string{r.auth.ID(), second.ID(), third.ID()}
+
+	_, req, _ := r.h.NewRequest(testRP, true)
+	if got := requestCredsOf(t, req); !sameSet(got, all...) {
+		t.Fatalf("first setup offers %v, want every pinned passkey", got)
+	}
+	k1 := newK(t)
+	if _, err := r.doSetup(t, k1, r.pass); err != nil {
+		t.Fatal(err)
+	}
+	_, req, _ = r.h.NewRequest(testRP, false)
+	if got := requestCredsOf(t, req); !sameSet(got, r.auth.ID()) {
+		t.Fatalf("unlock offers %v, want the passkey with a blob only", got)
+	}
+	_, req, _ = r.h.NewRequest(testRP, true)
+	if got := requestCredsOf(t, req); !sameSet(got, second.ID(), third.ID()) {
+		t.Fatalf("setup offers %v, want the passkeys without a blob", got)
+	}
+
+	// A hub that widens an unlock request's creds.
+	_ = r.h.Lock()
+	id, req, _ := r.h.NewRequest(testRP, false)
+	var o map[string]any
+	_ = json.Unmarshal(req, &o)
+	o["creds"] = all
+	widened, _ := json.Marshal(o)
+	// The host key's signature no longer holds (the page checks it).
+	sig, _ := passkey.UnB64(o["sig"].(string))
+	delete(o, "sig")
+	unsigned, _ := json.Marshal(o)
+	hk, _ := r.h.hostKey()
+	if verifyEd(hk.Public(), unsigned, sig) {
+		t.Fatal("the host signature holds over widened creds")
+	}
+	// The challenge is another (the page refuses the hub's; the host its assertion).
+	if string(passkey.ApprovalChallenge(widened)) == string(passkey.ApprovalChallenge(req)) {
+		t.Fatal("widened creds give the same challenge")
+	}
+	// Even the named passkey's assertion over them is refused.
+	if _, err := r.h.Complete(id, r.answerWith(t, r.auth, widened, "", k1, false)); err != passkey.ErrChallenge {
+		t.Fatalf("assertion over widened creds: %v", err)
+	}
+	// A pinned passkey outside creds, over the real challenge: refused,
+	// with the reason (no blob here) when that is it.
+	id, req, _ = r.h.NewRequest(testRP, false)
+	if _, err := r.h.Complete(id, r.answerWith(t, third, req, "", newK(t), false)); err == nil || !strings.Contains(err.Error(), `passkey "key3" has no passphrase stored on w1`) {
+		t.Fatalf("passkey without a blob, outside creds: %v", err)
+	}
+	// A setup answered by a passkey it did not name (one that has its blob).
+	id, req, _ = r.h.NewRequest(testRP, true)
+	if _, err := r.h.Complete(id, r.answerWith(t, r.auth, req, r.pass, k1, true)); err == nil || !strings.Contains(err.Error(), "not one this request asked for") {
+		t.Fatalf("setup answered outside creds: %v", err)
+	}
+	if !r.locked(t) {
+		t.Fatal("a refused answer unlocked")
+	}
+	// The named passkey still unlocks.
+	if err := r.unlockWith(t, r.auth, k1); err != nil {
+		t.Fatalf("unlock with the named passkey: %v", err)
+	}
+
+	// A host with only the old single blob cannot name its passkey: every
+	// pinned one is offered until the first unlock records it.
+	r2 := newRig(t, time.Hour)
+	b2 := passkeytest.New(testRP)
+	r2.setup(t, b2)
+	cfg, _ := r2.h.Config()
+	k := newK(t)
+	old, _ := EncryptBlob(k, cfg.Host, cfg.Keygrips, []byte(r2.pass))
+	if err := r2.h.writeJSON(fileBlob, old); err != nil {
+		t.Fatal(err)
+	}
+	_, req, _ = r2.h.NewRequest(testRP, false)
+	if got := requestCredsOf(t, req); !sameSet(got, r2.auth.ID(), b2.ID()) {
+		t.Fatalf("legacy host offers %v, want every pinned passkey", got)
+	}
+	if err := r2.unlockWith(t, r2.auth, k); err != nil {
+		t.Fatalf("legacy unlock: %v", err)
+	}
+	_, req, _ = r2.h.NewRequest(testRP, false)
+	if got := requestCredsOf(t, req); !sameSet(got, r2.auth.ID()) {
+		t.Fatalf("after migration offers %v", got)
+	}
+
+	// A request from before creds (none in it) still allows any pinned passkey.
+	if !requestAllows([]byte(`{"id":"gu_1"}`), "x") || requestAllows([]byte(`{"creds":[]}`), "x") || !requestAllows([]byte(`{"creds":["x"]}`), "x") {
+		t.Fatal("requestAllows")
 	}
 }

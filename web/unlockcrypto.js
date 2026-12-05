@@ -99,11 +99,18 @@
   // the request is for this host and this origin, and the host key's signature
   // holds (where this browser has Ed25519; the host checks it all again).
   // It returns {challenge, host, keygrips, curve, pub, setup, hostKey,
-  // fingerprint, signed} or throws a message for the user.
+  // fingerprint, signed, creds} or throws a message for the user. creds is
+  // the request's own list of passkeys (null for a host from before it had
+  // one): the page offers those only, so a hub cannot add one, as changing it
+  // changes the challenge and breaks the host's signature.
   async function checkRequest(req, hubChallenge, approvalHost, rpID, nowSec) {
     if (!req || typeof req !== "object" || req.action !== "gpg-unlock" || req.v !== 1) throw new Error("This is not a GPG unlock request.");
     if (typeof req.host !== "string" || !Array.isArray(req.keygrips) || !req.keygrips.length || typeof req.pub !== "string" || typeof req.host_key !== "string" || typeof req.sig !== "string") {
       throw new Error("The unlock request is incomplete.");
+    }
+    // creds: the passkeys the host can open a blob with (a setup: those that may store one). Optional, for a host from before.
+    if (req.creds !== undefined && (!Array.isArray(req.creds) || !req.creds.length || !req.creds.every((c) => typeof c === "string" && c))) {
+      throw new Error("The unlock request names its passkeys wrongly.");
     }
     if (approvalHost && req.host.toLowerCase() !== String(approvalHost).toLowerCase()) throw new Error("The request is for another host than the item says.");
     if (req.rp !== rpID) throw new Error("The request is for another address than this one.");
@@ -123,7 +130,7 @@
     }
     return {
       challenge, host: req.host, keygrips: req.keygrips, curve: req.curve || "P-256", pub: unb64(req.pub), setup: !!req.setup,
-      hostKey: req.host_key, fingerprint: await fingerprint(req.host_key), signed,
+      hostKey: req.host_key, fingerprint: await fingerprint(req.host_key), signed, creds: req.creds ? req.creds.slice() : null,
     };
   }
 

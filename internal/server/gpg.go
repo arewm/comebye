@@ -45,6 +45,18 @@ func gpgRequestID(request []byte) string {
 	return r.ID
 }
 
+// requestCreds is the passkeys a host's request names (creds), if it names
+// any: a request made before creds, or not a GPG one, says nothing.
+func requestCreds(request []byte) ([]string, bool) {
+	var r struct {
+		Creds *[]string `json:"creds"`
+	}
+	if len(request) == 0 || json.Unmarshal(request, &r) != nil || r.Creds == nil {
+		return nil, false
+	}
+	return *r.Creds, true
+}
+
 type gpgCompleteBody struct {
 	RequestID string           `json:"request_id"`
 	Answer    gpgunlock.Answer `json:"answer"`

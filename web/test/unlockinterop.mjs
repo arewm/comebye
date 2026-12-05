@@ -11,10 +11,16 @@ const c = await U.checkRequest(req, inp.challenge, inp.host, inp.rp, Math.floor(
 const salt = await U.prfSalt(c.host, c.keygrips);
 const k = await U.deriveK(U.unb64(inp.prf));
 const sealed = await U.seal(c.curve, c.pub, c.challenge, k);
-const out = { sealed, salt: U.b64(salt), fingerprint: c.fingerprint, signed: c.signed, setup: c.setup, challenge: U.b64(c.challenge) };
+const out = { sealed, salt: U.b64(salt), fingerprint: c.fingerprint, signed: c.signed, setup: c.setup, challenge: U.b64(c.challenge), creds: c.creds };
 if (inp.pass !== undefined) out.blob = await U.encryptBlob(k, c.host, c.keygrips, new TextEncoder().encode(inp.pass));
 // A request changed after the challenge was made is refused here, not signed for.
 let refused = "";
 try { await U.checkRequest({ ...req, nonce: "AAAA" }, inp.challenge, inp.host, inp.rp, 0); } catch (e) { refused = e.message; }
 out.refusedTampered = refused;
+// A hub that adds a passkey to creds: with the host's challenge the hashes differ; with a challenge it made for the
+// widened request, the host key's signature fails (where this Node has Ed25519).
+const widened = { ...req, creds: [...(req.creds || []), "d2lkZW5lZA"] };
+const widen = async (ch) => { try { await U.checkRequest(widened, ch, inp.host, inp.rp, 0); return ""; } catch (e) { return e.message; } };
+out.refusedWidened = await widen(inp.challenge);
+out.refusedWidenedRehashed = await widen(U.b64(await U.approvalChallenge(new TextEncoder().encode(U.canonical(widened)))));
 console.log(JSON.stringify(out));

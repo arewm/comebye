@@ -221,6 +221,9 @@ type pending struct {
 // post to the hub (POST /api/approvals {action:"gpg-unlock", request}). The
 // browser's challenge is passkey.ApprovalChallenge of these bytes. For the
 // browser's sake the pub is the one-use public key and curve names it.
+//
+// creds names the passkeys that may answer (requestCreds), signed with the
+// rest: the hub and the page offer only those, and Complete refuses any other.
 func (h *Host) NewRequest(rpID string, setup bool) (id string, request []byte, err error) {
 	c, err := h.Config()
 	if err != nil {
@@ -245,6 +248,7 @@ func (h *Host) NewRequest(rpID string, setup bool) (id string, request []byte, e
 	obj := map[string]any{
 		"v": 1, "action": "gpg-unlock", "id": id, "host": c.Host, "rp": rpID, "keygrips": c.Keygrips,
 		"nonce": passkey.B64(nonce), "exp": exp.Unix(), "curve": CurveP256, "pub": passkey.B64(priv.PublicKey().Bytes()),
+		"creds": h.requestCreds(setup),
 	}
 	if setup {
 		obj["setup"] = true
@@ -267,6 +271,54 @@ func (h *Host) NewRequest(rpID string, setup bool) (id string, request []byte, e
 		return "", nil, err
 	}
 	return id, request, nil
+}
+
+// requestCreds is the request's creds: the pinned passkeys that can answer it.
+//
+// An unlock: those with a blob here, the only ones whose K opens anything. A
+// host set up before one blob per passkey has no per-passkey blob yet (its
+// single gpg-blob.json belongs to a passkey it cannot name), so every pinned
+// passkey is offered until the first unlock records whose it is.
+//
+// A setup: the pinned passkeys that may store a blob, those without one yet
+// (every pinned passkey at a first setup; all of them if each has one).
+func (h *Host) requestCreds(setup bool) []string {
+	has := map[string]bool{}
+	for _, id := range h.BlobCreds() {
+		has[id] = true
+	}
+	all, pick := []string{}, []string{}
+	for _, k := range h.Pinned().Passkeys {
+		all = append(all, k.ID)
+		if has[k.ID] != setup { // an unlock: with a blob; a setup: without
+			pick = append(pick, k.ID)
+		}
+	}
+	if len(pick) == 0 {
+		return all
+	}
+	return pick
+}
+
+// requestAllows reports whether a request's signed creds name this passkey.
+// A request without creds (made before they were added) allows any pinned
+// passkey, as it did.
+func requestAllows(request []byte, credID string) bool {
+	var r struct {
+		Creds *[]string `json:"creds"`
+	}
+	if json.Unmarshal(request, &r) != nil {
+		return false
+	}
+	if r.Creds == nil {
+		return true
+	}
+	for _, id := range *r.Creds {
+		if id == credID {
+			return true
+		}
+	}
+	return false
 }
 
 // DropPending forgets a request that was never filed (the hub snoozed it).

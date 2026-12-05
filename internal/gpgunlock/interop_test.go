@@ -12,14 +12,19 @@ import (
 )
 
 type nodeOut struct {
-	Sealed          string `json:"sealed"`
-	Salt            string `json:"salt"`
-	Fingerprint     string `json:"fingerprint"`
-	Signed          bool   `json:"signed"`
-	Setup           bool   `json:"setup"`
-	Challenge       string `json:"challenge"`
-	Blob            *Blob  `json:"blob"`
-	RefusedTampered string `json:"refusedTampered"`
+	Sealed          string   `json:"sealed"`
+	Salt            string   `json:"salt"`
+	Fingerprint     string   `json:"fingerprint"`
+	Signed          bool     `json:"signed"`
+	Setup           bool     `json:"setup"`
+	Challenge       string   `json:"challenge"`
+	Blob            *Blob    `json:"blob"`
+	RefusedTampered string   `json:"refusedTampered"`
+	Creds           []string `json:"creds"`
+	// A hub that widened creds: with the host's challenge, and with one
+	// it made for the widened request.
+	RefusedWidened         string `json:"refusedWidened"`
+	RefusedWidenedRehashed string `json:"refusedWidenedRehashed"`
 }
 
 // browser runs web/unlockcrypto.js (the app's own file) in Node on a request.
@@ -78,6 +83,15 @@ func TestBrowserCryptoInterop(t *testing.T) {
 	}
 	if o.RefusedTampered == "" {
 		t.Fatal("a tampered request was not refused")
+	}
+	if !sameSet(o.Creds, r.auth.ID()) {
+		t.Fatalf("browser read creds %v, want %s", o.Creds, r.auth.ID())
+	}
+	if !strings.Contains(o.RefusedWidened, "does not match") {
+		t.Fatalf("widened creds with the host's challenge: %q", o.RefusedWidened)
+	}
+	if o.Signed && !strings.Contains(o.RefusedWidenedRehashed, "not signed by the host key") {
+		t.Fatalf("widened creds with a challenge made for them: %q", o.RefusedWidenedRehashed)
 	}
 	if salt, _ := passkey.UnB64(o.Salt); !bytes.Equal(salt, PRFSalt(cfg.Host, cfg.Keygrips)) {
 		t.Fatal("PRF salt differs")

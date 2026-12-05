@@ -317,3 +317,91 @@ func TestGPGWithdraw(t *testing.T) {
 		t.Fatalf("unknown: %d", w.Code)
 	}
 }
+
+// The app offers only the passkeys the host's request names (creds): those
+// with a passphrase blob there. The hub's detail lists them with their
+// names; a request widened on the way (an extra passkey in creds) changes
+// the challenge, so the host refuses its assertion, and a passkey outside
+// creds is refused by the host whatever the hub offered.
+func TestGPGRequestCredsLimitTheOffer(t *testing.T) {
+	r := newGPGRig(t)
+	first := r.a
+	second := passkeytest.New(testRPID)
+	if w := register(t, r.s, r.h, second, "second", approvedAdd(t, r), true); w.Code != 201 {
+		t.Fatalf("second passkey = %d %s", w.Code, w.Body)
+	}
+	var pins []gpgunlock.PinnedKey
+	for _, p := range r.s.passkeys.List() {
+		pins = append(pins, gpgunlock.PinnedKey{ID: p.ID, Name: p.Name, PublicKey: p.PublicKey})
+	}
+	cfg, _ := r.host.Config()
+	if err := r.host.Setup(cfg, gpgunlock.Pinned{RPID: testRPID, Passkeys: pins}); err != nil {
+		t.Fatal(err)
+	}
+	detail := func(apID string) []map[string]string {
+		t.Helper()
+		w := do(r.s, "GET", "/api/approvals/"+apID, r.h, "")
+		var d struct {
+			Credentials []map[string]string `json:"credentials"`
+		}
+		decodeJSON(t, w, &d)
+		return d.Credentials
+	}
+
+	// Setup: neither has a blob, so both are offered.
+	_, sp, sreq := r.file(t, true)
+	if got := detail(sp.Approval.ID); len(got) != 2 {
+		t.Fatalf("setup offers %v", got)
+	}
+	if code, body := r.answer(t, sp.Approval.ID, sreq, r.prf, r.key.Pass, true); code != 200 {
+		t.Fatalf("setup = %d %s", code, body)
+	}
+
+	// Unlock: only the first has a blob, so only it is offered, by name.
+	_ = r.host.Lock()
+	_, un, ureq := r.file(t, false)
+	got := detail(un.Approval.ID)
+	if len(got) != 1 || got[0]["id"] != first.ID() || got[0]["name"] == "" {
+		t.Fatalf("unlock offers %v, want the first passkey only", got)
+	}
+
+	// The second passkey answers anyway (the hub offered it some other way): the host refuses.
+	r.a = second
+	if code, body := r.answer(t, un.Approval.ID, ureq, r.prf, "", false); code != 409 || !strings.Contains(body, "has no passphrase stored on desk") {
+		t.Fatalf("passkey outside creds = %d %s", code, body)
+	}
+
+	// A request widened on its way to the hub: the hub offers both, but the
+	// challenge is the hash of the widened bytes, which the host never made.
+	id, wreq, err := r.host.NewRequest(testRPID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o map[string]any
+	_ = json.Unmarshal(wreq, &o)
+	o["creds"] = []string{first.ID(), second.ID()}
+	widened, _ := json.Marshal(o)
+	w := do(r.s, "POST", "/api/approvals", agentHdr("w2:p1"), jb(map[string]any{"action": "gpg-unlock", "subject": "key", "request": json.RawMessage(widened)}))
+	if w.Code != 201 {
+		t.Fatalf("file widened = %d %s", w.Code, w.Body)
+	}
+	var wap struct {
+		Approval approvalView `json:"approval"`
+	}
+	decodeJSON(t, w, &wap)
+	if gpgRequestID(widened) != id || len(detail(wap.Approval.ID)) != 2 {
+		t.Fatal("the widened request was not filed as such")
+	}
+	r.a = first // even the passkey with a blob, over the widened challenge
+	if code, body := r.answer(t, wap.Approval.ID, widened, r.prf, "", false); code != 409 || !strings.Contains(body, "host_refused") {
+		t.Fatalf("assertion over widened creds = %d %s", code, body)
+	}
+	if st, _ := r.host.Status(); !st.Locked {
+		t.Fatal("unlocked through a widened request")
+	}
+
+	// A request from before creds: every registered passkey, as before.
+	if ids, ok := requestCreds([]byte(`{"id":"gu_1"}`)); ok || ids != nil {
+		t.Fatal("a request without creds names some")
+	}
+}

@@ -7,6 +7,10 @@
 //
 // Checked: the card says the unlock is fixed at 8 hours and has no picker; setup shows the host fingerprint the CLI printed;
 // the failure messages; and after use no secret is left in the DOM, in storage, or sent to the hub in the clear.
+//
+// Two passkeys (#147 slice 4), each on its own virtual authenticator with PRF, both pinned by the host: setup offers both
+// (neither has a blob) and the first makes the blob; the unlock then offers only that one (the request's signed creds),
+// the card names it, and it is the one that answers.
 import { launch } from "./lib.mjs";
 import { PASS, requireThrowawayGnupg, gpgInstalled, throwawayKey, addAuth } from "./gpghelp.mjs";
 import { spawnSync } from "node:child_process";
@@ -60,6 +64,19 @@ for (const width of [390, 1280]) {
   const cdp = await ctx.newCDPSession(page);
   await cdp.send("WebAuthn.enable");
   const auth = await addAuth(cdp, true);
+  const auth2 = await addAuth(cdp, true, "usb"); // the second passkey, a security key: present only when told
+  const presence = (a, enabled) => cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: a.authenticatorId, enabled });
+  await presence(auth2, false);
+  // Which passkeys each navigator.credentials.get offered (allowCredentials, base64url), and a hook before create.
+  await page.exposeFunction("__guBeforeCreate", async () => { if (page.__guCreateWith) await page.__guCreateWith(); });
+  await page.addInitScript(() => {
+    window.__guAllow = [];
+    const b64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b instanceof ArrayBuffer ? b : b.buffer))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const P = CredentialsContainer.prototype, get = P.get, create = P.create;
+    P.get = function (o) { if (o && o.publicKey) window.__guAllow.push((o.publicKey.allowCredentials || []).map((c) => b64u(c.id))); return get.call(this, o); };
+    P.create = async function (o) { await window.__guBeforeCreate(); return create.call(this, o); };
+  });
+  const signCount = async (a) => (await cdp.send("WebAuthn.getCredentials", { authenticatorId: a.authenticatorId })).credentials.reduce((n, c) => n + c.signCount, 0);
   const scope = width > 500 ? "#p-todo" : "#todo";
   const noScroll = async (what) => {
     const g = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth }));
@@ -100,6 +117,21 @@ for (const width of [390, 1280]) {
     await page.waitForSelector(".sx-card[data-fp]", { timeout: 10000 });
   });
 
+  const ids = {};
+  await check(`${width}px: register a second PRF passkey on its own authenticator`, async () => {
+    // The first passkey approves the add; the second authenticator alone makes the new one.
+    page.__guCreateWith = async () => { await presence(auth, false); await presence(auth2, true); };
+    await page.fill("#sx-name", "Second key");
+    await page.click("#sx-add");
+    await page.waitForFunction(() => document.querySelectorAll(".sx-card[data-fp]").length === 2, null, { timeout: 15000 });
+    page.__guCreateWith = null;
+    await presence(auth, true);
+    await presence(auth2, false); // the first passkey makes the blob at setup
+    for (const k of (await listKeys()).passkeys) ids[k.name] = k.id;
+    if (!ids["Test phone"] || !ids["Second key"]) throw new Error("passkeys: " + JSON.stringify(ids));
+    if ((await cdp.send("WebAuthn.getCredentials", { authenticatorId: auth2.authenticatorId })).credentials.length !== 1) throw new Error("the second authenticator holds no passkey");
+  });
+
   let setupItem;
   await check(`${width}px: comebye gpg setup files the "Set up GPG unlock" item with the host key fingerprint`, async () => {
     const r = cli(["gpg", "setup", "--key", FPR, "--host", HOST, "--yes"]);
@@ -113,6 +145,7 @@ for (const width of [390, 1280]) {
     await openTodo(setupItem.id);
     const t = await card(setupItem.id);
     if (!/The unlock lasts 8 hours/.test(t) || !t.includes(cli.hostFp) || !/Passphrase of the GPG key/.test(t) || !/Set up with passkey/.test(t) || /Face ID/.test(t)) throw new Error("card: " + t);
+    if (!/Passkeys that can answer: Test phone, Second key/.test(t)) throw new Error("setup card does not name both passkeys: " + t);
     const q = async (sel) => page.locator(`${itemSel(setupItem.id)} ${sel}`).count();
     if (await q(":is(select, input[type=radio], input[type=range], input[type=number])")) throw new Error("the card has a lifetime picker");
     if ((await page.locator(`${itemSel(setupItem.id)} .ap-pass`).getAttribute("type")) !== "password") throw new Error("the passphrase box is not a password field");
@@ -167,8 +200,11 @@ for (const width of [390, 1280]) {
     if (/Not unlocked/.test(t) || !/Set up with passkey/.test(t)) throw new Error("card after a new request: " + t);
     await page.locator(`${sel} .ap-confirm`).check();
     await page.locator(`${sel} .ap-pass`).fill(PASS);
+    await page.evaluate(() => { window.__guAllow = []; });
     await page.locator(`${sel} .ap-go`).click();
     for (const end = Date.now() + 25000; Date.now() < end; await sleep(200)) { if ((await todo(setupItem.id)).state === "done") break; }
+    const offered = await page.evaluate(() => window.__guAllow);
+    if (offered.length !== 1 || offered[0].slice().sort().join() !== [ids["Test phone"], ids["Second key"]].sort().join()) throw new Error("setup offered " + JSON.stringify(offered));
     if ((await todo(setupItem.id)).state !== "done") throw new Error("item: " + JSON.stringify(await todo(setupItem.id)));
     const st = status();
     if (st.locked || !st.has_blob || !st.unlocked_until) throw new Error("status: " + JSON.stringify(st));
@@ -243,17 +279,38 @@ for (const width of [390, 1280]) {
     await openTodo(unlockItem.id);
     const t = await card(unlockItem.id);
     if (!/Unlocks the GPG key on uitest/.test(t) || !/The unlock lasts 8 hours/.test(t) || !/Unlock with passkey/.test(t) || /Face ID/.test(t) || !/Not now/.test(t)) throw new Error("card: " + t);
+    if (!/Passkey that can answer: Test phone/.test(t) || /Second key/.test(t)) throw new Error("unlock card names: " + t);
     const q = async (sel) => page.locator(`${itemSel(unlockItem.id)} ${sel}`).count();
     if (await q(":is(.ap-pass, .ap-confirm, select, input, textarea)")) throw new Error("the unlock card has inputs");
     await noScroll("unlock card");
     await page.screenshot({ path: `${out}/gpgunlock-unlock-${width}.png` });
   });
 
-  await check(`${width}px: Unlock with passkey unlocks the key and closes the item`, async () => {
+  await check(`${width}px: Unlock with passkey offers only the passkey with a blob: the second cannot answer, the first unlocks`, async () => {
+    // Only the second passkey at hand: it is not offered, so it cannot answer (the browser refuses; nothing reaches the
+    // host and the request is not spent).
+    await presence(auth, false);
+    await presence(auth2, true);
+    const before = [await signCount(auth), await signCount(auth2)];
+    await page.evaluate(() => { window.__guAllow = []; });
+    await page.locator(`${itemSel(unlockItem.id)} .ap-go`).click();
+    await page.waitForFunction((s) => /The passkey was cancelled or timed out/.test(document.querySelector(s)?.innerText || ""), itemSel(unlockItem.id), { timeout: 20000 });
+    if ((await todo(unlockItem.id)).state !== "open" || !status().locked) throw new Error("the second passkey's try settled the item or unlocked");
+    await page.screenshot({ path: `${out}/gpgunlock-second-passkey-${width}.png` });
+    // The first passkey at hand: it answers.
+    await presence(auth2, false);
+    await presence(auth, true);
     await page.locator(`${itemSel(unlockItem.id)} .ap-go`).click();
     for (const end = Date.now() + 25000; Date.now() < end; await sleep(200)) { if ((await todo(unlockItem.id)).state === "done") break; }
     if ((await todo(unlockItem.id)).state !== "done") throw new Error("item: " + JSON.stringify(await todo(unlockItem.id)));
     if (status().locked) throw new Error("still locked");
+    const offered = await page.evaluate(() => window.__guAllow);
+    if (offered.length !== 2 || offered.some((o) => o.join() !== ids["Test phone"])) throw new Error("unlock offered " + JSON.stringify(offered) + ", want only " + ids["Test phone"]);
+    const after = [await signCount(auth), await signCount(auth2)];
+    if (!(after[0] > before[0]) || after[1] !== before[1]) throw new Error("sign counts " + before + " -> " + after + ": the second passkey answered");
+    const st = status();
+    const blobs = (st.passkey_blobs || []).filter((p) => p.has_blob).map((p) => p.id);
+    if (blobs.join() !== ids["Test phone"]) throw new Error("blobs: " + JSON.stringify(st.passkey_blobs));
     await page.waitForFunction(() => /Unlocked until \d/.test(document.getElementById("toast")?.innerText || ""), null, { timeout: 6000 })
       .catch(async () => { throw new Error("toast: " + (await page.locator("#toast").innerText().catch(() => ""))); });
   });
