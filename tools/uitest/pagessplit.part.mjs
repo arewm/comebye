@@ -90,7 +90,7 @@ try {
       await page.waitForSelector("#sp-btn", { state: "visible", timeout: 15000 });
 
       await check(`${tag}: Pages is the fourth tab; with no Pages it says so quietly`, async () => {
-        same((await page.locator("#sp .sp-tab").allInnerTexts()).map((t) => t.trim()), ["Doc", "Diff", "Status", "Pages"], "tabs");
+        same((await page.locator("#sp .sp-tab").allInnerTexts()).map((t) => t.trim()), ["Doc", "Diff", "Status", "Pages", "Settings"], "tabs");
         await page.click("#sp-btn");
         await page.click("#sp-tab-pages");
         await page.waitForSelector("#sp-body .sp-pg0", { state: "visible" });
@@ -214,12 +214,16 @@ try {
         await page.click("#sp-pgback");
       });
 
-      await check(`${tag}: Doc, Diff and Status are unchanged; the arrow keys step through all four`, async () => {
+      await check(`${tag}: Doc, Diff and Status are unchanged; the arrow keys step through all five`, async () => {
         await page.focus("#sp-tab-pages");
         await page.keyboard.press("ArrowRight");
-        same((await panel()).tab, "doc", "ArrowRight from Pages wraps to Doc");
+        same((await panel()).tab, "settings", "ArrowRight from Pages is Settings");
+        await page.keyboard.press("ArrowRight");
+        same((await panel()).tab, "doc", "ArrowRight from Settings wraps to Doc");
         await page.keyboard.press("ArrowLeft");
-        same((await panel()).tab, "pages", "ArrowLeft from Doc wraps to Pages");
+        same((await panel()).tab, "settings", "ArrowLeft from Doc wraps to Settings");
+        await page.keyboard.press("ArrowLeft");
+        same((await panel()).tab, "pages", "ArrowLeft from Settings is Pages");
         await page.waitForSelector("#sp-pgl");
         await page.keyboard.press("ArrowLeft");
         same((await panel()).tab, "status", "ArrowLeft from Pages is Status");
