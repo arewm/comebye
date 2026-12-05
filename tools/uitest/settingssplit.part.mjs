@@ -156,7 +156,12 @@ try {
         const n = Math.floor((+w0 - 25) / 3); // each key is 3%, down to 25%; as many back restores it exactly
         await page.focus("#sp-grip");
         for (let i = 0; i < n; i++) await page.keyboard.press("ArrowRight");
-        await until(page, (c) => !(document.querySelector("#sp-sx #sx-colstrip")?.textContent || "").includes(c), r0.cap, { what: "the strip never followed the divider: " });
+        // Each key resizes the chat once: wait for the caption to match the chat's final width, not a step on the way.
+        await until(page, (m0) => {
+          const main = Math.round(document.querySelector("#detail > main").getBoundingClientRect().width);
+          const m = /column is (?:always )?(\d+) px(?: of the (\d+) px)?/.exec(document.querySelector("#sp-sx #sx-colstrip")?.textContent || "");
+          return main > m0 && !!m && (m[2] ? +m[2] === main : +m[1] === main - 20);
+        }, r0.main, { what: "the strip never followed the divider: " });
         const r1 = await read();
         fits(r1, "after the divider");
         if (r1.main <= r0.main) throw new Error(`the chat did not widen with the divider: ${r0.main} → ${r1.main}`);
