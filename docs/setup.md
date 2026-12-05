@@ -240,7 +240,7 @@ can trust several passkeys, each with its own copy of the passphrase:
 1. **Set up, once per host.** On the host, as the user whose key signs:
 
    ```sh
-   comebye gpg setup --key FPR      # FPR: gpg --list-secret-keys --with-colons
+   comebye gpg setup --key FINGERPRINT      # FINGERPRINT: the 40-character fpr line of gpg --list-secret-keys --with-colons
    ```
 
    It shows the hub's passkeys with fingerprints it computed itself; compare
@@ -316,8 +316,8 @@ passkey rather than only the ones the host's request names.
 2. **On each host, run setup again:**
 
    ```sh
-   comebye gpg setup --key FPR                      # the one new passkey
-   comebye gpg setup --key FPR --passkey "Security key"   # NAME or ID, when several are new
+   comebye gpg setup --key FINGERPRINT                      # the one new passkey
+   comebye gpg setup --key FINGERPRINT --passkey "Security key"   # NAME or ID, when several are new
    ```
 
    It pins the hub's passkeys again (compare the fingerprints as at the first

@@ -50,14 +50,14 @@ var gpgSpec = &cmdSpec{
 	name:         "gpg",
 	summary:      "unlock this host's GPG key with a passkey (one that supports PRF): the passphrase is stored only encrypted under a key that exists after the passkey; the host checks the passkey itself against the ones pinned at setup; an unlock lasts a fixed 8 hours; this host only. A worker whose signed commit fails runs unlock",
 	flags:        func(fs *flag.FlagSet) { new(gpgOpts).bind(fs) },
-	placeholders: map[string]string{"key": "FPR", "host": "NAME", "answer": "FILE|-", "every": "DURATION", "passkey": "NAME|ID"},
+	placeholders: map[string]string{"key": "FINGERPRINT", "host": "NAME", "answer": "FILE|-", "every": "DURATION", "passkey": "NAME|ID"},
 	examples: []string{
 		`comebye gpg unlock`,
 		`comebye gpg status --json`,
 		`comebye gpg setup --key 0123456789ABCDEF0123456789ABCDEF01234567`,
 	},
 	verbs: []verbSpec{
-		{name: "setup", args: "--key FPR", summary: "configure gpg-agent, show the hub's passkeys with fingerprints computed here and pin them once you say they match the app; on a host already set up, file an \"Add passkey\" item instead: type the passphrase once more and approve with the new passkey", flags: []string{"key", "host", "passkey", "yes"},
+		{name: "setup", args: "--key FINGERPRINT", summary: "configure gpg-agent, show the hub's passkeys with fingerprints computed here and pin them once you say they match the app; on a host already set up, file an \"Add passkey\" item instead: type the passphrase once more and approve with the new passkey", flags: []string{"key", "host", "passkey", "yes"},
 			examples: []string{`comebye gpg setup --key 0123456789ABCDEF0123456789ABCDEF01234567`, `comebye gpg setup --key 0123456789ABCDEF0123456789ABCDEF01234567 --passkey "Security key"`}},
 		{name: "status", summary: "locked or unlocked (and until when), the key and the pinned passkeys", flags: []string{"json"},
 			examples: []string{`comebye gpg status`, `comebye gpg status --json`}},
@@ -116,7 +116,7 @@ func gpgSetup(e *Env, o *gpgOpts, pos []string) error {
 	key, host, yes := &o.key, &o.host, &o.yes
 	var err error
 	if len(pos) > 0 || *key == "" {
-		return usageErr("usage: comebye gpg setup --key FPR [--host NAME] [--passkey NAME|ID] [--yes]")
+		return usageErr("usage: comebye gpg setup --key FINGERPRINT [--host NAME] [--passkey NAME|ID] [--yes]")
 	}
 	h := gpgHost(e)
 	if err := needGPG(h); err != nil {
@@ -290,7 +290,7 @@ func gpgStatus(e *Env, o *gpgOpts, pos []string) error {
 		if *asJSON {
 			return jsonOut(e, st)
 		}
-		fmt.Fprintln(e.Stdout, "GPG unlock is not set up on this host (comebye gpg setup --key FPR).")
+		fmt.Fprintln(e.Stdout, "GPG unlock is not set up on this host (comebye gpg setup --key FINGERPRINT).")
 		return nil
 	}
 	if err != nil {
