@@ -95,8 +95,12 @@ var approvalActions = map[string]approvalSpec{
 	"gpg-unlock": {agent: true, todo: true, title: "GPG is locked on %s", gpg: true, keepOpen: true},
 	// The first unlock of a host: the user compares the host key's
 	// fingerprint and types the passphrase, so the request waits longer.
-	"gpg-setup":   {agent: true, todo: true, title: "Set up GPG unlock on %s", ttl: gpgunlock.SetupTTL, gpg: true},
-	"passkey-add": {user: true},
+	"gpg-setup": {agent: true, todo: true, title: "Set up GPG unlock on %s", ttl: gpgunlock.SetupTTL, gpg: true},
+	// A passkey added to a host already set up (`comebye gpg setup` again):
+	// the set-up exchange, the passphrase typed once more, answered only by
+	// the passkey the host's request names.
+	"gpg-add-passkey": {agent: true, todo: true, title: "Add a passkey to GPG unlock on %s", ttl: gpgunlock.SetupTTL, gpg: true},
+	"passkey-add":     {user: true},
 }
 
 // testApprove is an action that exists under -test-mode only: a plain
@@ -633,6 +637,8 @@ func approvalContext(a *approval, agent bool) string {
 		fmt.Fprintf(&sb, "Unlocking the GPG key on %s needs your passkey.", a.Host)
 	case "gpg-setup":
 		fmt.Fprintf(&sb, "Setting up GPG unlock on %s needs the key's passphrase, typed once, and your passkey.", a.Host)
+	case "gpg-add-passkey":
+		fmt.Fprintf(&sb, "Adding a passkey to GPG unlock on %s needs the key's passphrase, typed once more, and the passkey being added.", a.Host)
 	default:
 		fmt.Fprintf(&sb, "%s on %s needs your passkey.", a.Action, a.Host)
 	}

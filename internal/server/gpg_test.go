@@ -405,3 +405,87 @@ func TestGPGRequestCredsLimitTheOffer(t *testing.T) {
 		t.Fatal("a request without creds names some")
 	}
 }
+
+// #147 slice 5: a passkey added to a host already set up. The host files
+// gpg-add-passkey with a setup request naming only the new passkey: the item
+// says it adds a passkey, the hub offers that passkey alone, and its answer
+// (the passphrase typed once more) is relayed and stores its blob. After it
+// the host still files unlocks, offered to both.
+func TestGPGAddPasskeyRelay(t *testing.T) {
+	r := newGPGRig(t)
+	first := r.a
+	second := passkeytest.New(testRPID)
+	if w := register(t, r.s, r.h, second, "Security key", approvedAdd(t, r), true); w.Code != 201 {
+		t.Fatalf("second passkey = %d %s", w.Code, w.Body)
+	}
+	var pins []gpgunlock.PinnedKey
+	for _, p := range r.s.passkeys.List() {
+		pins = append(pins, gpgunlock.PinnedKey{ID: p.ID, Name: p.Name, PublicKey: p.PublicKey})
+	}
+	cfg, _ := r.host.Config()
+	if err := r.host.Setup(cfg, gpgunlock.Pinned{RPID: testRPID, Passkeys: pins}); err != nil {
+		t.Fatal(err)
+	}
+	// The first passkey sets up.
+	_, sp, sreq := r.file(t, true)
+	if code, body := r.answer(t, sp.Approval.ID, sreq, r.prf, r.key.Pass, true); code != 200 {
+		t.Fatalf("setup = %d %s", code, body)
+	}
+	k, err := r.host.AddCandidate("")
+	if err != nil || k.ID != second.ID() {
+		t.Fatalf("add candidate = %+v %v", k, err)
+	}
+	_, req, err := r.host.NewAddRequest(testRPID, k.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(r.s, "POST", "/api/approvals", agentHdr("w2:p1"), jb(map[string]any{"action": "gpg-add-passkey", "subject": "Add a passkey to GPG unlock for key " + r.key.FPR, "request": json.RawMessage(req)}))
+	if w.Code != 201 {
+		t.Fatalf("file add = %d %s", w.Code, w.Body)
+	}
+	var ap struct {
+		Approval approvalView `json:"approval"`
+		Todo     *Todo        `json:"todo"`
+	}
+	decodeJSON(t, w, &ap)
+	if ap.Todo == nil || ap.Todo.Question != "Add a passkey to GPG unlock on desk" || !strings.Contains(ap.Todo.Context, "typed once more") ||
+		ap.Approval.Subject != "Add a passkey to GPG unlock for key "+r.key.FPR {
+		t.Fatalf("add item = %+v / %+v", ap.Todo, ap.Approval)
+	}
+	if !ap.Approval.ExpiresAt.After(time.Now().Add(5 * time.Minute)) {
+		t.Fatalf("an add request waits too briefly: %v", ap.Approval.ExpiresAt)
+	}
+	d := do(r.s, "GET", "/api/approvals/"+ap.Approval.ID, r.h, "")
+	var det struct {
+		Credentials []map[string]string `json:"credentials"`
+	}
+	decodeJSON(t, d, &det)
+	if len(det.Credentials) != 1 || det.Credentials[0]["id"] != second.ID() || det.Credentials[0]["name"] != "Security key" {
+		t.Fatalf("add offers %v, want the security key only", det.Credentials)
+	}
+	_ = r.host.Lock()
+	r.a = second
+	prf2 := make([]byte, 32)
+	_, _ = rand.Read(prf2)
+	if code, body := r.answer(t, ap.Approval.ID, req, prf2, r.key.Pass, true); code != 200 || !strings.Contains(body, "unlocked_until") {
+		t.Fatalf("add = %d %s", code, body)
+	}
+	if !r.host.HasBlobFor(first.ID()) || !r.host.HasBlobFor(second.ID()) {
+		t.Fatalf("blobs after the add: %v", r.host.BlobCreds())
+	}
+	// The watcher's filing is an unlock, offered to both.
+	_ = r.host.Lock()
+	apID, reqID, err := r.s.gpgFile(t.Context(), r.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := r.s.approvals
+	st.mu.Lock()
+	a := st.find(apID)
+	action, request := a.Action, append([]byte(nil), a.Request...)
+	st.mu.Unlock()
+	creds, _ := requestCreds(request)
+	if action != "gpg-unlock" || len(creds) != 2 || reqID == "" {
+		t.Fatalf("the watcher filed %s with creds %v after an add", action, creds)
+	}
+}

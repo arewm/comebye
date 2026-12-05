@@ -12713,8 +12713,9 @@ async function approvalGo(id, item) {
 
 /* ---------- GPG unlock (issue #3, slice 3) ---------- */
 //
-// The items "GPG is locked on HOST" (action gpg-unlock) and "Set up GPG unlock
-// on HOST" (gpg-setup). The host made a signed request; this page checks what
+// The items "GPG is locked on HOST" (action gpg-unlock), "Set up GPG unlock
+// on HOST" (gpg-setup) and "Add a passkey to GPG unlock on HOST"
+// (gpg-add-passkey: the set-up card again, for the passkey the request names). The host made a signed request; this page checks what
 // it can of it (unlockcrypto.js), asks the passkey for an assertion with a PRF salt
 // that names the host and its keys, derives K from the PRF output, seals K to
 // the request's one-use key and posts the assertion and the sealed K. At setup
@@ -12727,7 +12728,8 @@ async function approvalGo(id, item) {
 // draft or in the DOM, and the hub is never sent any of them in the clear.
 // Any passkey with PRF; PRF required: with no PRF result nothing is sent.
 
-const GU_ACTIONS = new Set(["gpg-unlock", "gpg-setup"]);
+const GU_ACTIONS = new Set(["gpg-unlock", "gpg-setup", "gpg-add-passkey"]);
+const guSetup = (a) => a.action === "gpg-setup" || a.action === "gpg-add-passkey"; // the passphrase is typed
 const GU_LIFE = "8 hours"; // fixed on the host; the card says so and has no picker
 const guIs = (a) => !!a && GU_ACTIONS.has(a.action);
 const guItems = new Set(); // to-do ids whose passkey prompt this page is answering now
@@ -12775,7 +12777,7 @@ function guErrMsg(e, host) {
 const guRich = (m) => esc(m).replace(/`([^`]+)`/g, "<code>$1</code>");
 
 function guBarHtml(t) {
-  const a = t.approval, g = guState(a.id), setup = a.action === "gpg-setup";
+  const a = t.approval, g = guState(a.id), setup = guSetup(a), add = a.action === "gpg-add-passkey";
   const left = Date.parse(a.expires_at) - Date.now();
   const pending = a.state === "pending" && left > 0;
   if (pending) guLoad(a.id);
@@ -12783,7 +12785,7 @@ function guBarHtml(t) {
   const at = (iso) => esc(new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
   const host = esc(a.host);
   let h = `<div class="td-form ap-card gu-card" data-ap="${escAttr(a.id)}" data-gu="${setup ? "setup" : "unlock"}">`;
-  h += `<p class="sx-note gu-life">${setup ? `Stores the passphrase of the GPG key on <b>${host}</b> sealed under your passkey, then unlocks it.` : `Unlocks the GPG key on <b>${host}</b>.`} The unlock lasts <b>${GU_LIFE}</b>, then it locks again.</p>`;
+  h += `<p class="sx-note gu-life">${add ? `Adds a passkey to GPG unlock on <b>${host}</b>: stores the passphrase of its GPG key sealed under that passkey, then unlocks it.` : setup ? `Stores the passphrase of the GPG key on <b>${host}</b> sealed under your passkey, then unlocks it.` : `Unlocks the GPG key on <b>${host}</b>.`} The unlock lasts <b>${GU_LIFE}</b>, then it locks again.</p>`;
   if (a.state === "denied" && a.note) {
     h += `<p class="sx-msg err" role="alert">Not unlocked. ${guRich(guHostMsg(a.note, a.host))}</p>
       <div class="td-acts"><button type="button" class="ap-no">Dismiss</button></div></div>`;
@@ -12814,7 +12816,7 @@ function guBarHtml(t) {
   }
   h += `<div class="sx-note" role="status">${g.st === "loading" || g.st === "idle" ? "Reading the request…" : `Waiting for your passkey. The request lasts until ${at(a.expires_at)}.`}</div>`;
   if (g.msg) h += `<p class="sx-msg err" role="alert">${guRich(g.msg)}</p>`;
-  h += `<div class="td-acts"><button type="button" class="ap-go td-answer-btn"${g.st === "ready" && !busy ? "" : " disabled"}>${busy ? "Waiting for your passkey…" : setup ? "Set up with passkey" : "Unlock with passkey"}</button><button type="button" class="ap-no">Not now</button></div></div>`;
+  h += `<div class="td-acts"><button type="button" class="ap-go td-answer-btn"${g.st === "ready" && !busy ? "" : " disabled"}>${busy ? "Waiting for your passkey…" : add ? "Add passkey" : setup ? "Set up with passkey" : "Unlock with passkey"}</button><button type="button" class="ap-no">Not now</button></div></div>`;
   return h;
 }
 
@@ -12840,7 +12842,7 @@ function guRepaint(apid) {
 async function guGo(apid, item, a) {
   const g = guState(apid);
   if (apBusy.has(apid)) return;
-  const setup = a.action === "gpg-setup";
+  const setup = guSetup(a);
   const say = (m) => { g.msg = m; guRepaint(apid); };
   if (g.st !== "ready") { say(g.st === "err" ? g.err : "Still reading the request: try again in a moment."); return; }
   const box = item.querySelector(".ap-pass");
@@ -12886,7 +12888,8 @@ async function guGo(apid, item, a) {
     }
     const res = await sxCall("POST", `/api/approvals/${encodeURIComponent(apid)}/respond`, body);
     const until = res.unlocked_until ? new Date(res.unlocked_until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-    toast(until ? `Unlocked until ${until}` : "Unlocked");
+    const added = a.action === "gpg-add-passkey" ? "Passkey added. " : "";
+    toast(added + (until ? `Unlocked until ${until}` : "Unlocked"));
     gu.delete(apid);
   } catch (e) {
     if (window.__guDebug) console.log("guGo failed:", e && e.name, e && e.message);

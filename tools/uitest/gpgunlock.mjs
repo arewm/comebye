@@ -11,6 +11,10 @@
 // Two passkeys (#147 slice 4), each on its own virtual authenticator with PRF, both pinned by the host: setup offers both
 // (neither has a blob) and the first makes the blob; the unlock then offers only that one (the request's signed creds),
 // the card names it, and it is the one that answers.
+//
+// Adding and removing a passkey (#147 slice 5): `comebye gpg setup` again files "Add a passkey" for the second one (the
+// set-up card, offering only it); a wrong passphrase stores nothing; then each passkey unlocks alone; `comebye gpg
+// remove-passkey` and the removed one is not offered and cannot unlock, while the first still does.
 import { launch } from "./lib.mjs";
 import { PASS, requireThrowawayGnupg, gpgInstalled, throwawayKey, addAuth } from "./gpghelp.mjs";
 import { spawnSync } from "node:child_process";
@@ -313,6 +317,104 @@ for (const width of [390, 1280]) {
     if (blobs.join() !== ids["Test phone"]) throw new Error("blobs: " + JSON.stringify(st.passkey_blobs));
     await page.waitForFunction(() => /Unlocked until \d/.test(document.getElementById("toast")?.innerText || ""), null, { timeout: 6000 })
       .catch(async () => { throw new Error("toast: " + (await page.locator("#toast").innerText().catch(() => ""))); });
+  });
+
+  // #147 slice 5: add the second passkey to the set-up host by typing the passphrase once more with it (the set-up card
+  // again, answerable by that passkey only); a wrong passphrase stores nothing; then each passkey unlocks; remove one and
+  // it can no longer unlock while the other still can.
+  let addItem;
+  await check(`${width}px: comebye gpg setup again files "Add a passkey" for the second passkey; the card names only it`, async () => {
+    const r = cli(["gpg", "setup", "--key", FPR, "--host", HOST, "--yes"]);
+    if (r.code !== 0 || !/Filed "Add a passkey to GPG unlock on uitest" in To do for passkey "Second key"/.test(r.out)) throw new Error("setup again: " + r.out);
+    addItem = await itemOf(/^Add a passkey to GPG unlock on uitest/);
+    await openTodo(addItem.id);
+    const t = await card(addItem.id);
+    if (!/Adds a passkey to GPG unlock on uitest/.test(t) || !t.includes(cli.hostFp) || !/Passphrase of the GPG key/.test(t) || !/Add passkey/.test(t) || /Face ID/.test(t)) throw new Error("add card: " + t);
+    if (!/Passkey that can answer: Second key/.test(t) || /Test phone/.test(t)) throw new Error("add card names: " + t);
+    await noScroll("add card");
+    await page.screenshot({ path: `${out}/gpgunlock-add-${width}.png` });
+  });
+
+  await check(`${width}px: a wrong passphrase at add stores nothing; it offered the second passkey only`, async () => {
+    const sel = itemSel(addItem.id);
+    await presence(auth, false);
+    await presence(auth2, true);
+    await page.evaluate(() => { window.__guAllow = []; });
+    await page.locator(`${sel} .ap-confirm`).check();
+    await page.locator(`${sel} .ap-pass`).fill("not the passphrase");
+    await page.locator(`${sel} .ap-go`).click();
+    await page.waitForFunction((s) => /Not unlocked\. That passphrase is not the key's/.test(document.querySelector(s)?.innerText || ""), sel, { timeout: 20000 });
+    const offered = await page.evaluate(() => window.__guAllow);
+    if (offered.length !== 1 || offered[0].join() !== ids["Second key"]) throw new Error("add offered " + JSON.stringify(offered));
+    const st = status();
+    const has = (st.passkey_blobs || []).filter((p) => p.has_blob).map((p) => p.id);
+    if (has.join() !== ids["Test phone"] || !st.locked) throw new Error("status after a wrong passphrase at add: " + JSON.stringify(st));
+    if ((await todo(addItem.id)).state !== "open") throw new Error("the add item closed");
+  });
+
+  await check(`${width}px: the right passphrase with the second passkey adds it; the item closes`, async () => {
+    const r = cli(["gpg", "setup", "--key", FPR, "--host", HOST, "--yes", "--passkey", "Second key"]);
+    if (r.code !== 0) throw new Error("setup again: " + r.out);
+    for (const end = Date.now() + 8000; Date.now() < end; await sleep(200)) { const it = await todo(addItem.id); if (it.approval && it.approval.state === "pending") break; }
+    await openTodo(addItem.id);
+    const sel = itemSel(addItem.id);
+    await page.locator(`${sel} .ap-confirm`).check();
+    await page.locator(`${sel} .ap-pass`).fill(PASS);
+    await page.locator(`${sel} .ap-go`).click();
+    for (const end = Date.now() + 25000; Date.now() < end; await sleep(200)) { if ((await todo(addItem.id)).state === "done") break; }
+    if ((await todo(addItem.id)).state !== "done") throw new Error("item: " + JSON.stringify(await todo(addItem.id)));
+    await page.waitForFunction(() => /Passkey added\. Unlocked until \d/.test(document.getElementById("toast")?.innerText || ""), null, { timeout: 6000 })
+      .catch(async () => { throw new Error("toast: " + (await page.locator("#toast").innerText().catch(() => ""))); });
+    const st = status();
+    const has = (st.passkey_blobs || []).filter((p) => p.has_blob).map((p) => p.id).sort();
+    if (has.join() !== [ids["Test phone"], ids["Second key"]].sort().join() || st.locked) throw new Error("status after the add: " + JSON.stringify(st));
+  });
+
+  // unlockWith: lock, file an unlock, answer it with only `a` at hand; want names the passkeys the card offers.
+  const unlockWith = async (a, other, want) => {
+    if (cli(["gpg", "lock"]).code !== 0) throw new Error("lock");
+    const r = cli(["gpg", "unlock"]);
+    if (r.code !== 0) throw new Error("unlock: " + r.out);
+    const it = await itemOf(/^GPG is locked on uitest/);
+    await openTodo(it.id);
+    const t = await card(it.id);
+    if (!t.includes(want)) throw new Error("unlock card: " + t);
+    await presence(other, false);
+    await presence(a, true);
+    const before = [await signCount(a), await signCount(other)];
+    await page.locator(`${itemSel(it.id)} .ap-go`).click();
+    return { it, before };
+  };
+  const waitDone = async (it) => {
+    for (const end = Date.now() + 25000; Date.now() < end; await sleep(200)) { if ((await todo(it.id)).state === "done") break; }
+    if ((await todo(it.id)).state !== "done") throw new Error("item: " + JSON.stringify(await todo(it.id)));
+    if (status().locked) throw new Error("still locked");
+  };
+  await check(`${width}px: after the add, each passkey unlocks on its own`, async () => {
+    for (const [a, other, name] of [[auth2, auth, "Second key"], [auth, auth2, "Test phone"]]) {
+      const { it, before } = await unlockWith(a, other, "Passkeys that can answer: Test phone, Second key");
+      await waitDone(it);
+      const after = [await signCount(a), await signCount(other)];
+      if (!(after[0] > before[0]) || after[1] !== before[1]) throw new Error(`${name}: sign counts ${before} -> ${after}`);
+    }
+  });
+
+  await check(`${width}px: comebye gpg remove-passkey: the removed passkey cannot unlock, the other still can`, async () => {
+    const r = cli(["gpg", "remove-passkey", "Second key", "--yes"]);
+    if (r.code !== 0 || !/"Second key" no longer unlocks GPG on uitest/.test(r.out)) throw new Error("remove-passkey: " + r.out);
+    const st = status();
+    if (st.passkeys !== 1 || (st.passkey_blobs || []).map((p) => p.id).join() !== ids["Test phone"]) throw new Error("status after remove: " + JSON.stringify(st));
+    // Only the removed passkey at hand: it is not offered, so it cannot answer; the key stays locked.
+    const { it } = await unlockWith(auth2, auth, "Passkey that can answer: Test phone");
+    if (/Second key/.test(await card(it.id))) throw new Error("the removed passkey is still named");
+    await page.waitForFunction((s) => /The passkey was cancelled or timed out/.test(document.querySelector(s)?.innerText || ""), itemSel(it.id), { timeout: 20000 });
+    if ((await todo(it.id)).state !== "open" || !status().locked) throw new Error("the removed passkey's try settled the item or unlocked");
+    await page.screenshot({ path: `${out}/gpgunlock-removed-${width}.png` });
+    await presence(auth2, false);
+    await presence(auth, true);
+    await page.locator(`${itemSel(it.id)} .ap-go`).click();
+    await waitDone(it);
+    if (cli(["gpg", "remove-passkey", "Test phone", "--yes"]).code === 0) throw new Error("the last passkey was removed");
   });
 
   // The old host timer is retired: the server runs the watcher itself (-gpg-watch; its rounds are internal/server/gpgwatch_test.go).

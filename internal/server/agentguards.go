@@ -96,11 +96,14 @@ func (s *Server) labelAgentPrompt(next http.HandlerFunc) http.HandlerFunc {
 var approvalSubjectRE = map[string]*regexp.Regexp{
 	"gpg-unlock": regexp.MustCompile(`^Unlock GPG key [0-9A-Fa-f]{8,64}$`),
 	"gpg-setup":  regexp.MustCompile(`^Set up GPG unlock for key [0-9A-Fa-f]{8,64}$`),
+	// #147 slice 5: a passkey added to a host already set up.
+	"gpg-add-passkey": regexp.MustCompile(`^Add a passkey to GPG unlock for key [0-9A-Fa-f]{8,64}$`),
 }
 
 var approvalSubjectDefault = map[string]string{
-	"gpg-unlock": "Unlock the GPG key",
-	"gpg-setup":  "Set up GPG unlock",
+	"gpg-unlock":      "Unlock the GPG key",
+	"gpg-setup":       "Set up GPG unlock",
+	"gpg-add-passkey": "Add a passkey to GPG unlock",
 }
 
 // serverSubject is the subject of an approval an agent or a host asked for:

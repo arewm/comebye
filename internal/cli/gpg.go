@@ -30,14 +30,15 @@ func gpgHost(e *Env) *gpgunlock.Host {
 
 // gpgOpts are gpg's flags (gpgSpec.flags binds them).
 type gpgOpts struct {
-	key, host, answer, every string
-	yes, json, force, once   bool
+	key, host, answer, every, passkey string
+	yes, json, force, once            bool
 }
 
 func (o *gpgOpts) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.key, "key", "", "setup: the GPG key's fingerprint (required)")
 	fs.StringVar(&o.host, "host", "", "setup: this host's name (default: the hostname)")
-	fs.BoolVar(&o.yes, "yes", false, "setup: pin the hub's passkeys without asking (you compared the fingerprints yourself); reset: do not ask")
+	fs.StringVar(&o.passkey, "passkey", "", "setup on a host already set up: the passkey to add, by name or id (default: the one pinned passkey with no passphrase stored)")
+	fs.BoolVar(&o.yes, "yes", false, "setup: pin the hub's passkeys without asking (you compared the fingerprints yourself); reset, remove-passkey: do not ask")
 	fs.BoolVar(&o.json, "json", false, "machine-readable output")
 	fs.BoolVar(&o.force, "force", false, "unlock: ask even when the key is already unlocked")
 	fs.StringVar(&o.answer, "answer", "-", "complete: the answer's JSON: a file, or - for standard input")
@@ -49,21 +50,23 @@ var gpgSpec = &cmdSpec{
 	name:         "gpg",
 	summary:      "unlock this host's GPG key with a passkey (one that supports PRF): the passphrase is stored only encrypted under a key that exists after the passkey; the host checks the passkey itself against the ones pinned at setup; an unlock lasts a fixed 8 hours; this host only. A worker whose signed commit fails runs unlock",
 	flags:        func(fs *flag.FlagSet) { new(gpgOpts).bind(fs) },
-	placeholders: map[string]string{"key": "FPR", "host": "NAME", "answer": "FILE|-", "every": "DURATION"},
+	placeholders: map[string]string{"key": "FPR", "host": "NAME", "answer": "FILE|-", "every": "DURATION", "passkey": "NAME|ID"},
 	examples: []string{
 		`comebye gpg unlock`,
 		`comebye gpg status --json`,
 		`comebye gpg setup --key 0123456789ABCDEF0123456789ABCDEF01234567`,
 	},
 	verbs: []verbSpec{
-		{name: "setup", args: "--key FPR", summary: "configure gpg-agent, show the hub's passkeys with fingerprints computed here and pin them once you say they match the app", flags: []string{"key", "host", "yes"},
-			examples: []string{`comebye gpg setup --key 0123456789ABCDEF0123456789ABCDEF01234567`}},
+		{name: "setup", args: "--key FPR", summary: "configure gpg-agent, show the hub's passkeys with fingerprints computed here and pin them once you say they match the app; on a host already set up, file an \"Add passkey\" item instead: type the passphrase once more and approve with the new passkey", flags: []string{"key", "host", "passkey", "yes"},
+			examples: []string{`comebye gpg setup --key 0123456789ABCDEF0123456789ABCDEF01234567`, `comebye gpg setup --key 0123456789ABCDEF0123456789ABCDEF01234567 --passkey "Security key"`}},
 		{name: "status", summary: "locked or unlocked (and until when), the key and the pinned passkeys", flags: []string{"json"},
 			examples: []string{`comebye gpg status`, `comebye gpg status --json`}},
 		{name: "unlock", summary: "file one passkey request with the hub (one per host: a request still waiting is reused); approve it in the app, then retry the commit", flags: []string{"force", "json"},
 			examples: []string{`comebye gpg unlock`}},
 		{name: "lock", summary: "forget the passphrase now",
 			examples: []string{`comebye gpg lock`}},
+		{name: "remove-passkey", args: "NAME|ID", summary: "stop this host trusting one passkey: delete its stored passphrase blob and unpin it (the hub's list is not changed; the last passkey that unlocks is refused, use reset)", flags: []string{"yes"},
+			examples: []string{`comebye gpg remove-passkey "Security key" --yes`}},
 		{name: "reset", summary: "delete the stored passphrase blob, the pinned passkeys and the host key, and lock GPG", flags: []string{"yes"},
 			examples: []string{`comebye gpg reset --yes`}},
 		{name: "complete", args: "REQUEST_ID", summary: "hand the host the app's answer to a request (the hub's relay runs it) and unlock if it checks out", flags: []string{"answer"},
@@ -73,7 +76,7 @@ var gpgSpec = &cmdSpec{
 	},
 }
 
-// cmdGPG is `comebye gpg setup|status|unlock|lock|reset|complete|watch`.
+// cmdGPG is `comebye gpg setup|status|unlock|lock|remove-passkey|reset|complete|watch`.
 func cmdGPG(e *Env, args []string) error {
 	var o gpgOpts
 	fs := flag.NewFlagSet("gpg", flag.ContinueOnError)
@@ -84,7 +87,7 @@ func cmdGPG(e *Env, args []string) error {
 	}
 	run := map[string]func(*Env, *gpgOpts, []string) error{
 		"setup": gpgSetup, "status": gpgStatus, "unlock": gpgUnlock, "complete": gpgComplete,
-		"lock": gpgLock, "reset": gpgReset, "watch": gpgWatch,
+		"lock": gpgLock, "remove-passkey": gpgRemovePasskey, "reset": gpgReset, "watch": gpgWatch,
 	}[v.name]
 	return run(e, &o, pos)
 }
@@ -113,7 +116,7 @@ func gpgSetup(e *Env, o *gpgOpts, pos []string) error {
 	key, host, yes := &o.key, &o.host, &o.yes
 	var err error
 	if len(pos) > 0 || *key == "" {
-		return usageErr("usage: comebye gpg setup --key FPR [--host NAME] [--yes]")
+		return usageErr("usage: comebye gpg setup --key FPR [--host NAME] [--passkey NAME|ID] [--yes]")
 	}
 	h := gpgHost(e)
 	if err := needGPG(h); err != nil {
@@ -170,8 +173,23 @@ func gpgSetup(e *Env, o *gpgOpts, pos []string) error {
 	hfp, _ := h.HostFingerprint()
 	fmt.Fprintf(e.Stdout, "Set up GPG unlock on %s for key %s (%d signing keygrip(s)).\nHost key fingerprint: %s\n", name, *key, len(grips), hfp)
 	if h.HasBlob() {
-		fmt.Fprintln(e.Stdout, "A passphrase is already stored here: run `comebye gpg reset` first to store a new one.")
+		// Set up already: add a passkey. The "Add a passkey" to-do is the
+		// set-up card again; only the passkey being added may answer it, and
+		// the passphrase typed with it is stored under it alone.
+		k, err := h.AddCandidate(o.passkey)
+		if err != nil {
+			return err
+		}
+		id, aid, err := gpgFileAdd(h, c, name, *key, k.ID)
+		if err != nil {
+			fmt.Fprintf(e.Stdout, "The add-passkey item could not be filed (%v). Run `comebye gpg setup` again to file it.\n", err)
+			return nil
+		}
+		fmt.Fprintf(e.Stdout, "Filed \"Add a passkey to GPG unlock on %s\" in To do for passkey %s (approval %s, request %s). Open it in the app, check that the host key fingerprint above matches, type the passphrase once more and approve with that passkey. It waits %d minutes; `comebye gpg setup` files it again.\n", name, gpgKeyName(k), aid, id, int(gpgunlock.SetupTTL.Minutes()))
 		return nil
+	}
+	if o.passkey != "" {
+		return usageErr("--passkey is for adding a passkey to a host already set up; the first setup offers every pinned passkey")
 	}
 	// The "Set up GPG unlock" to-do: the app shows this fingerprint (computed
 	// from the request's host key), takes the passphrase and asks for the passkey.
@@ -219,6 +237,36 @@ func gpgFile(e *Env, h *gpgunlock.Host, c *client, host, fpr string, auto bool) 
 		_ = h.RecordFiled(out.Approval.ID, id, setup)
 	}
 	return id, out.Approval.ID, err
+}
+
+// gpgFileAdd files an "Add a passkey" request: a setup request (the
+// passphrase is typed once more) that names only the passkey being added.
+// It is not recorded as the host's filed request: that record is the
+// standing unlock item's, which the watcher keeps.
+func gpgFileAdd(h *gpgunlock.Host, c *client, host, fpr, credID string) (reqID, approvalID string, err error) {
+	id, req, err := h.NewAddRequest(h.Pinned().RPID, credID)
+	if err != nil {
+		return "", "", err
+	}
+	var out struct {
+		Approval struct {
+			ID string `json:"id"`
+		} `json:"approval"`
+	}
+	body := map[string]any{"action": "gpg-add-passkey", "host": host, "subject": "Add a passkey to GPG unlock for key " + fpr, "request": json.RawMessage(req)}
+	if err := c.call("POST", "/api/approvals", nil, body, &out); err != nil {
+		h.DropPending(id)
+		return id, "", err
+	}
+	return id, out.Approval.ID, nil
+}
+
+// gpgKeyName is how the CLI names a pinned passkey: its name, else its id.
+func gpgKeyName(k gpgunlock.PinnedKey) string {
+	if k.Name != "" {
+		return fmt.Sprintf("%q", k.Name)
+	}
+	return k.ID
 }
 
 func gpgLifetime(h *gpgunlock.Host) time.Duration {
@@ -371,6 +419,35 @@ func gpgLock(e *Env, o *gpgOpts, pos []string) error {
 		return err
 	}
 	fmt.Fprintln(e.Stdout, "GPG is locked.")
+	return nil
+}
+
+// gpgRemovePasskey stops this host trusting one passkey: its blob is
+// deleted and it is unpinned. GPG stays as it is (an unlock in force lasts).
+func gpgRemovePasskey(e *Env, o *gpgOpts, pos []string) error {
+	if len(pos) != 1 || strings.TrimSpace(pos[0]) == "" {
+		return usageErr("usage: comebye gpg remove-passkey NAME|ID [--yes]")
+	}
+	h := gpgHost(e)
+	if err := needGPG(h); err != nil {
+		return err
+	}
+	cfg, err := h.Config()
+	if err != nil {
+		return err
+	}
+	if !o.yes {
+		fmt.Fprintf(e.Stdout, "Stop %s trusting passkey %q for GPG unlock (its stored passphrase blob is deleted)? The app keeps the passkey. [y/N] ", cfg.Host, pos[0])
+		line, _ := bufio.NewReader(e.Stdin).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+			return errors.New("not confirmed: nothing was changed")
+		}
+	}
+	k, err := h.RemovePasskey(pos[0])
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(e.Stdout, "Passkey %s no longer unlocks GPG on %s (its passphrase blob is deleted and it is unpinned). `comebye gpg setup` pins it again.\n", gpgKeyName(k), cfg.Host)
 	return nil
 }
 

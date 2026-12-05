@@ -23,7 +23,7 @@ const DefaultLifetime = 8 * time.Hour
 
 // RequestTTL is how long a request waits for the passkey. A setup request
 // waits longer (SetupTTL): the user compares the host fingerprint and types the
-// passphrase before Face ID.
+// passphrase before the passkey.
 const (
 	RequestTTL = 120 * time.Second
 	SetupTTL   = 10 * time.Minute
@@ -154,13 +154,42 @@ func (h *Host) Setup(c Config, p Pinned) error {
 	for i := range c.Keygrips {
 		c.Keygrips[i] = strings.ToUpper(c.Keygrips[i])
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if old, err := h.Config(); err == nil && h.HasBlob() && (!strings.EqualFold(old.FPR, c.FPR) || !sameGrips(old.Keygrips, c.Keygrips)) {
+		return fmt.Errorf("a passphrase for key %s is stored here: run `comebye gpg reset` first to use another key", old.FPR)
+	}
+	// Setup again (to add a passkey): a passkey pinned before keeps its
+	// counter, and a blob whose passkey is no longer pinned goes (it could
+	// not unlock, and the request must not offer it).
+	prev := map[string]uint32{}
+	for _, k := range h.Pinned().Passkeys {
+		prev[k.ID] = k.Counter
+	}
+	keep := map[string]bool{}
+	for i, k := range p.Passkeys {
+		if p.Passkeys[i].Counter < prev[k.ID] {
+			p.Passkeys[i].Counter = prev[k.ID]
+		}
+		keep[k.ID] = true
+	}
 	if _, err := h.hostKey(); err != nil {
 		return err
 	}
 	if err := h.writeJSON(fileConfig, c); err != nil {
 		return err
 	}
-	return h.writeJSON(filePinned, p)
+	if err := h.writeJSON(filePinned, p); err != nil {
+		return err
+	}
+	for _, id := range h.BlobCreds() {
+		if !keep[id] {
+			if err := h.deleteBlob(id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 type hostKeyFile struct {
@@ -225,6 +254,18 @@ type pending struct {
 // creds names the passkeys that may answer (requestCreds), signed with the
 // rest: the hub and the page offer only those, and Complete refuses any other.
 func (h *Host) NewRequest(rpID string, setup bool) (id string, request []byte, err error) {
+	return h.newRequest(rpID, setup, h.requestCreds(setup))
+}
+
+// NewAddRequest makes a setup request that only the passkey being added may
+// answer (creds is just it): `comebye gpg setup` on a host that already has
+// a passphrase stored for another passkey. The user types the passphrase once
+// more; Complete stores the blob under this passkey only. AddCandidate picks it.
+func (h *Host) NewAddRequest(rpID, credID string) (id string, request []byte, err error) {
+	return h.newRequest(rpID, true, []string{credID})
+}
+
+func (h *Host) newRequest(rpID string, setup bool, creds []string) (id string, request []byte, err error) {
 	c, err := h.Config()
 	if err != nil {
 		return "", nil, err
@@ -248,7 +289,7 @@ func (h *Host) NewRequest(rpID string, setup bool) (id string, request []byte, e
 	obj := map[string]any{
 		"v": 1, "action": "gpg-unlock", "id": id, "host": c.Host, "rp": rpID, "keygrips": c.Keygrips,
 		"nonce": passkey.B64(nonce), "exp": exp.Unix(), "curve": CurveP256, "pub": passkey.B64(priv.PublicKey().Bytes()),
-		"creds": h.requestCreds(setup),
+		"creds": creds,
 	}
 	if setup {
 		obj["setup"] = true
