@@ -102,10 +102,12 @@ func needGPG(h *gpgunlock.Host) error {
 type hubPasskeys struct {
 	RPID     string `json:"rp_id"`
 	Passkeys []struct {
-		ID          string `json:"id"`
-		Name        string `json:"name"`
-		PublicKey   string `json:"public_key"`
-		Fingerprint string `json:"fingerprint"`
+		ID          string     `json:"id"`
+		Name        string     `json:"name"`
+		PublicKey   string     `json:"public_key"`
+		Fingerprint string     `json:"fingerprint"`
+		CreatedAt   time.Time  `json:"created_at"`
+		LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
 	} `json:"passkeys"`
 }
 

@@ -629,6 +629,7 @@ id "x"; `comebye agents` lists them".
 | `comebye playbook [--harness pi\|claude\|generic]` | The coordinator playbook (`pi`: a Pi agent definition with frontmatter; `claude`: for a CLAUDE.md or first prompt). |
 | `comebye presets claude\|pi\|generic` | How to let that harness run `comebye` without asking each time. |
 | `comebye whoami` | Who the caller is to Comebye: agent id, host, role, hub. |
+| `comebye passkeys [--json]` | The hub's passkeys, read-only (`GET /api/passkeys`): one line each with the name, fingerprint, when added and last used, and id; on a host set up for GPG unlock, which passkeys it trusts and which have a passphrase stored there; `--json` prints the API's list. Add or remove passkeys in the app (Settings, Passkeys). |
 | `comebye version` (or `-v`, `-V`) | This binary's version, bare (`v0.5.70`). Bare `comebye` in an agent's pane prints a short home view (the binary, `whoami`, the board's counts, where help is) and starts nothing; an unknown first word exits 2 with the nearest command. The server is `comebye serve`. |
 | `comebye api run FILE\|- [ARGS...]` / `api types [NAME...]` / `api --help` | Run a Python script with a read-only `comebye` module over the hub (see *Scripting the hub* below) / the records and their fields / the guide. |
 

@@ -110,6 +110,7 @@ func init() {
 		{"archive", "", "", cmdArchive},         // archiveSpec
 		{"recall", "", "", cmdRecall},           // args and summary: recallSpec
 		{"gpg", "", "", cmdGPG},                 // gpgSpec
+		{"passkeys", "", "", cmdPasskeys},       // passkeysSpec
 		{"idle", "", "", cmdIdle},               // idleSpec
 		{"upgrade", "", "", cmdUpgrade},         // upgradeSpec
 		{"signin", "", "", cmdSignin},           // signinSpec
@@ -144,6 +145,7 @@ var specs = map[string]*cmdSpec{
 	"archive":     archiveSpec,
 	"coordinator": coordinatorSpec,
 	"gpg":         gpgSpec,
+	"passkeys":    passkeysSpec,
 	"loop":        loopSpec,
 	"hook":        hookSpec,
 	"stt":         sttSpec,

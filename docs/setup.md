@@ -311,6 +311,9 @@ more with that passkey.
 `gpg-add-passkey` request (it answers `bad_action`), and its page offers every
 passkey rather than only the ones the host's request names.
 
+Run `comebye passkeys` to see the names and ids of the hub's passkeys
+(read-only; add or remove them in the app).
+
 1. **Add the passkey in the app** (Settings, Passkeys, Add; a passkey you
    already have approves it).
 2. **On each host, run setup again:**
