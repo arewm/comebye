@@ -8,6 +8,8 @@
 // Slice 2, the way in: the Settings screen's "Beside <agent>'s chat" (opened from an agent; absent with none) goes back to
 // that agent with the panel on Settings, replacing #/settings (history.length unchanged); the palette's "Settings beside
 // the chat" opens the tab, and the panel bar's Full screen goes to #/settings.
+// Slice 3, Appearance: in the panel the Reading width strip measures the chat beside it (#detail > main), follows the
+// divider, and the preview card is left out (the real chat is right there).
 //
 //   (a part of paneljourney.mjs) settingssplit BASE OUT_DIR    (env: PANEL_HOME, COMEBYE_BIN, COMEBYE_STATE_DIR, SCHEME, WIDTHS)
 //
@@ -124,6 +126,46 @@ try {
         if (!g.flat) same([g.radius, g.border], ["12px", "solid"], "a field card's style in the panel");
         same([g.over, g.body], [0, 0], "sideways overflow (page, panel body)");
         await shot("open");
+      });
+
+      // Slice 3: the strip measures the real chat (#detail > main), not the Settings pane, and the preview card is left
+      // out because the chat is right there. On a desktop the strip also follows the divider.
+      await check(`${tag}: the Reading width strip measures the chat beside the panel, and no preview card shows there`, async () => {
+        const read = () => page.evaluate(() => {
+          const cap = [...document.querySelectorAll("#sp-sx #sx-colstrip .sx-note")].map((e) => e.textContent).join(" ");
+          const m = /column is (?:always )?(\d+) px(?: of the (\d+) px)?/.exec(cap) || [];
+          return {
+            cap, col: +m[1] || 0, pane: m[2] ? +m[2] : 0,
+            main: Math.round(document.querySelector("#detail > main").getBoundingClientRect().width),
+            prev: document.querySelectorAll("#sp-sx .sx-prev, #sp-sx .sx-prev-wrap").length,
+            shown: [...document.querySelectorAll(".sx-prev")].filter((e) => e.getClientRects().length).length,
+          };
+        });
+        const fits = (r, what) => {
+          if (!r.col) throw new Error(`${what}: no column in the caption ${JSON.stringify(r.cap)}`);
+          if (r.pane) same(r.pane, r.main, `${what}: the caption's pane against the chat's width`);
+          else same(r.col, r.main - 20, `${what}: the "always" column against the chat's width less its margin`);
+          same([r.prev, r.shown], [0, 0], `${what}: preview cards (in the panel, shown anywhere)`);
+        };
+        const r0 = await read();
+        fits(r0, "as opened");
+        if (phone) { await shot("strip"); return; }
+        // The divider widens the chat without a window resize: the strip follows in place (the panel is not redrawn,
+        // so a mark on a radio survives) and still matches the chat.
+        const w0 = await page.evaluate(() => { document.querySelector("#sx-col-default").dataset.mark = "1"; return document.querySelector("#sp-grip").getAttribute("aria-valuenow"); });
+        const n = Math.floor((+w0 - 25) / 3); // each key is 3%, down to 25%; as many back restores it exactly
+        await page.focus("#sp-grip");
+        for (let i = 0; i < n; i++) await page.keyboard.press("ArrowRight");
+        await until(page, (c) => !(document.querySelector("#sp-sx #sx-colstrip")?.textContent || "").includes(c), r0.cap, { what: "the strip never followed the divider: " });
+        const r1 = await read();
+        fits(r1, "after the divider");
+        if (r1.main <= r0.main) throw new Error(`the chat did not widen with the divider: ${r0.main} → ${r1.main}`);
+        same(await page.evaluate(() => document.querySelector("#sx-col-default")?.dataset.mark || ""), "1", "the panel redrawn (the strip alone should be)");
+        await shot("strip");
+        // Put the divider back where it was.
+        await page.focus("#sp-grip");
+        for (let i = 0; i < n; i++) await page.keyboard.press("ArrowLeft");
+        same(await page.evaluate(() => document.querySelector("#sp-grip").getAttribute("aria-valuenow")), w0, "the divider put back");
       });
 
       await check(`${tag}: a passkey added from the panel (virtual authenticator) reaches the hub, and a rename saves`, async () => {

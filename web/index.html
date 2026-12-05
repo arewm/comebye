@@ -2965,6 +2965,7 @@
     .sx-radio[aria-checked="true"] { border-color: var(--blue); background: var(--chip-blue); }
     .sx-prev-wrap { position: relative; overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-10); background: var(--bg); }
     .sx-prev { position: absolute; left: 0; top: 0; transform-origin: 0 0; display: flex; flex-direction: column; gap: var(--gap); padding: var(--sp-14) max(var(--sp-10), calc((100% - var(--col)) / 2)); box-sizing: border-box; pointer-events: none; }
+    #sx-colstrip { display: contents; } /* the strip and its caption, redrawn alone when the chat beside the panel resizes */
     .sx-strip { position: relative; height: 22px; border: 1px solid var(--border); border-radius: var(--r-6); background: var(--panel2); overflow: hidden; }
     .sx-strip-col { position: absolute; top: 3px; bottom: 3px; border-radius: var(--r-4); background: var(--blue); opacity: .7; }
     .sx-acts { display: flex; flex-wrap: wrap; gap: var(--sp-8); align-items: center; }

@@ -12380,48 +12380,61 @@ function sxTouch() {
 // A phone on its side: index.html's "phone landscape" rules use the same query.
 const PHONE_LANDSCAPE = "(pointer: coarse) and (max-height: 500px) and (min-width: 601px)";
 
-// The Appearance section: device-level choices kept in localStorage (web/themes.js), applied to <html> before
-// first paint. Reading width is four presets; the strip draws the column to scale on this window's conversation pane.
-function sxAppearance() {
-  const cur = CT.colChoice();
-  const pane = Math.max(1, Math.round($("settings").getBoundingClientRect().width || window.innerWidth)); // the screen is the conversation pane
-  // A phone on its side: the default column is 72% of the screen (index.html, "phone landscape"), not 820px.
-  const cols = matchMedia(PHONE_LANDSCAPE).matches ? CT.COLS.map((c) => (c.id ? c : { ...c, px: Math.round(0.72 * window.innerWidth), sub: "72%, the default" })) : CT.COLS;
+// Settings in the side panel (#sp-sx): the real chat is beside it, so the strip measures that chat and the preview
+// card is left out. Full screen, the Settings screen stands in for the conversation pane.
+const sxInPanel = () => { const h = sxHost(); return !!h && h.id === "sp-sx"; };
+function sxPaneW() {
+  const el = sxInPanel() ? document.querySelector("#detail > main") : $("settings");
+  return Math.max(1, Math.round((el && el.getBoundingClientRect().width) || window.innerWidth));
+}
+// A phone on its side: the default column is 72% of the screen (index.html, "phone landscape"), not 820px.
+const sxCols = () => matchMedia(PHONE_LANDSCAPE).matches ? CT.COLS.map((c) => (c.id ? c : { ...c, px: Math.round(0.72 * window.innerWidth), sub: "72%, the default" })) : CT.COLS;
+
+// The Reading width strip and its caption: the column to scale on the conversation pane (sxPaneW).
+function sxStrip() {
+  const pane = sxPaneW(), cols = sxCols();
   const colPx = (c) => (c.px ? Math.min(c.px, pane - 20) : pane - 20);
-  const sel = cols.find((c) => c.id === cur);
+  const sel = cols.find((c) => c.id === CT.colChoice());
   const w = colPx(sel);
   const pct = (n) => (Math.max(0, Math.min(1, n / pane)) * 100).toFixed(2);
   const same = cols.every((c) => Math.round(colPx(c)) === Math.round(colPx(cols[0])));
   const caption = same ? `On this window the column is always ${Math.round(w)} px: this setting has no effect here.`
     : `On this window the column is ${Math.round(w)} px of the ${pane} px conversation pane.` + (sel.id === "full" ? " Full means very long lines of prose." : "");
+  return `<div class="sx-strip" aria-hidden="true"><i class="sx-strip-col" style="left:${pct((pane - w) / 2)}%;width:${pct(w)}%"></i></div>
+      <p class="sx-note" role="status">${esc(caption)}</p>`;
+}
+
+// The Appearance section: device-level choices kept in localStorage (web/themes.js), applied to <html> before
+// first paint. Reading width is four presets; the strip draws the column to scale on this window's conversation pane.
+function sxAppearance() {
+  const panel = sxInPanel(), follows = panel ? "The chat follows." : "The preview above follows.";
   return `<h2>Appearance</h2>
     <p class="sx-note">Saved on this device only.</p>
     <div class="sx-field"><div class="sx-lbl" id="sx-col-lbl">Reading width</div>
-      ${sxRadios("col", "sx-col-lbl", cols, cur)}
-      <div class="sx-strip" aria-hidden="true"><i class="sx-strip-col" style="left:${pct((pane - w) / 2)}%;width:${pct(w)}%"></i></div>
-      <p class="sx-note" role="status">${esc(caption)}</p></div>
+      ${sxRadios("col", "sx-col-lbl", sxCols(), CT.colChoice())}
+      <div id="sx-colstrip">${sxStrip()}</div></div>
     <div class="sx-field"><div class="sx-lbl" id="sx-rs-lbl">Text size</div>
       ${sxRadios("rs", "sx-rs-lbl", CT.RSS, CT.rsChoice())}
       <p class="sx-note">Scales the conversation and the box you type in. The header, the list and the menus stay as they are. Wide and Wider pair well with a larger size.</p>
-      <div class="sx-prev-wrap" aria-hidden="true"><div class="sx-prev" inert>
+      ${panel ? "" : `<div class="sx-prev-wrap" aria-hidden="true"><div class="sx-prev" inert>
         <div class="msg user"><div class="bubble">Can you make the text easier to read?</div></div>
         <div class="msg assistant"><div class="bubble md"><p>This is how a reply reads on this window. A command such as <code>go test ./...</code> sits inside a sentence.</p><pre><code>func Scale(n int) int {\n\treturn n * 2 // a long comment on one line, longer than a phone is wide: scroll sideways to read it, or wrap it\n}</code></pre></div></div>
         <div class="thinking"><span class="tr-line" aria-expanded="${CT.openThink()}"><span class="tr-dot"></span><span class="tr-txt">Thought for 4s</span><span class="tr-chev">›</span></span><div class="think-body md"${CT.openThink() ? "" : " hidden"}><p>The user wants the text easier to read.</p></div></div>
         <div class="toolrun"><span class="tr-line" aria-expanded="${CT.openTools()}"><span class="tr-dot"></span><span class="tr-txt">Ran 3 commands</span><span class="tr-chev">›</span></span><div class="tr-list"${CT.openTools() ? "" : " hidden"}><div class="tr-item"><span class="tr-row"><span class="tr-v">Bash</span><span class="tr-o">go test ./...</span></span></div></div></div>
       </div></div>
-      <p class="sx-note">A preview of the conversation at this window's width.</p></div>
+      <p class="sx-note">A preview of the conversation at this window's width.</p>`}</div>
     <div class="sx-field"><div class="sx-lbl" id="sx-sp-lbl">Spacing</div>
       ${sxRadios("sp", "sx-sp-lbl", CT.SPS, CT.spChoice())}
-      <p class="sx-note">Line height in replies and thinking, and the space between messages. The preview above follows.</p></div>
+      <p class="sx-note">Line height in replies and thinking, and the space between messages. ${follows}</p></div>
     <h3 class="sx-grp">Code and conversation</h3>
     <div class="sx-field"><div class="sx-lbl" id="sx-wrap-lbl">Wrap long code lines</div>
       ${sxRadios("wrap", "sx-wrap-lbl", CT.WRAPS, CT.wrapChoice())}
-      <p class="sx-note">Off scrolls a long line sideways. On wraps it in code blocks and tool output. Copying gives the original text either way. The preview above follows.</p></div>
+      <p class="sx-note">Off scrolls a long line sideways. On wraps it in code blocks and tool output. Copying gives the original text either way. ${follows}</p></div>
     <div class="sx-field"><div class="sx-lbl" id="sx-openthink-lbl">Open thinking by default</div>
       ${sxRadios("openthink", "sx-openthink-lbl", CT.ONOFF, CT.openThink() ? "on" : "")}</div>
     <div class="sx-field"><div class="sx-lbl" id="sx-opentools-lbl">Open tool run lists by default</div>
       ${sxRadios("opentools", "sx-opentools-lbl", CT.ONOFF, CT.openTools() ? "on" : "")}
-      <p class="sx-note">Sets only how a line first appears. One you open or close yourself stays as you left it. The preview above follows.</p></div>
+      <p class="sx-note">Sets only how a line first appears. One you open or close yourself stays as you left it. ${follows}</p></div>
     ${sxTouch()}
     <h3 class="sx-grp">Theme and font</h3>
     <div class="sx-field sx-rows">
@@ -12462,7 +12475,7 @@ function sxRadios(kind, lbl, list, cur) {
 function sxFitPreview() {
   const host = sxHost(), wrap = host && host.querySelector(".sx-prev-wrap"), pv = wrap && wrap.firstElementChild;
   if (!pv) return;
-  const pane = Math.max(1, Math.round($("settings").getBoundingClientRect().width || window.innerWidth));
+  const pane = sxPaneW();
   const k = Math.min(1, wrap.clientWidth / pane);
   pv.style.width = pane + "px"; pv.style.transform = k < 1 ? `scale(${k})` : "";
   wrap.style.height = Math.ceil(pv.offsetHeight * k) + 2 + "px";
@@ -12741,6 +12754,9 @@ function initSettings() {
   sxBind($("sx-view"));
   // The strip is drawn for this window, and another tab can change the width: redraw the open screen (or panel tab).
   window.addEventListener("resize", () => { if (sx.on()) renderSettings(); });
+  // In the panel the chat's width changes without the window's (the divider, the panel opening): redraw the strip only.
+  const main = document.querySelector("#detail > main");
+  if (main && typeof ResizeObserver !== "undefined") new ResizeObserver(() => { const s = sxInPanel() && $("sx-colstrip"); if (s) s.innerHTML = sxStrip(); }).observe(main);
   window.addEventListener("storage", (e) => { if (sx.on() && (e.key === CT.KEY_COL || e.key === CT.KEY_RS || e.key === CT.KEY_SP || e.key === CT.KEY_WRAP || e.key === CT.KEY_OPEN || e.key === CT.KEY_DEPTH || e.key === CT.KEY_FONT)) renderSettings(); });
 }
 
