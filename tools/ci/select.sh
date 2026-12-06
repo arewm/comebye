@@ -55,6 +55,11 @@ while IFS= read -r f; do
     # The provisioner example manifests have a Go test (deploy/kubernetes/provisioner/manifests_test.go): the Role's allow-list, the Secret lint, kustomize.
     deploy/kubernetes/provisioner/*) lint=true; merge_go=true; add_pkg ./deploy/kubernetes/provisioner ;;
     docs/*|*.md|LICENSE|.gitignore|deploy/*) ;;                       # nothing to test
+    # CI scripts that no test job runs (the pre-landing run, the test-VM plumbing) or that only the lint job runs (the
+    # selection itself, checked by select_test.sh there): lint. The rest of tools/ci (browser.sh, gotest.sh, the times,
+    # the caps) shapes every test job, so it runs everything below.
+    tools/ci/prelanding.sh|tools/ci/select.sh|tools/ci/select_test.sh|tools/ci/remote.sh|tools/ci/remote_test.sh|tools/ci/prefer-vm.sh|tools/ci/temps.sh)
+      lint=true ;;
     .github/*|go.mod|go.sum|tools/uitest/package.json|tools/uitest/package-lock.json|tools/uitest/run.sh|tools/uitest/lib.mjs|tools/ci/*)
       everything=true ;;
     web/themes.js) lint=true; smoke=true; visual=true; merge_browser=true; merge_go=true; add_pkg ./internal/pageskit ;;
@@ -62,6 +67,23 @@ while IFS= read -r f; do
     web/test/*) lint=true; add_script markdown; merge_browser=true ;;
     web/app.js) lint=true; smoke=true; visual=true; add_script offline; add_script saved; add_script shell; add_script pullrefresh; merge_browser=true; merge_go=true; add_pkg ./web; add_pkg ./internal/server; add_pkg ./internal/pageskit ;;
     web/sw.js|web/index.html|web/manifest.webmanifest) lint=true; smoke=true; visual=true; add_script shell; add_script offline; add_script saved; add_script pullrefresh; merge_browser=true; merge_go=true; add_pkg ./web; add_pkg ./internal/server; add_pkg ./internal/pageskit ;;
+    # Every file in web/ has a rule of its own above web/* (select_test.sh checks): the generic rule is for a new file.
+    # The keyboard layer: the palette and shortcut sheet (drive's keyboard group), the keys-only scripts, the shell cache.
+    web/keys.js) lint=true; smoke=true; add_script toolkeys; add_script coordnav; add_script shell; merge_browser=true; merge_go=true; add_pkg ./web ;;
+    # Voice input: stt.js loads on every page (and is in the shell cache); the worker and its engine only in stt.
+    web/stt.js) lint=true; smoke=true; add_script stt; add_script shell; merge_browser=true; merge_go=true; add_pkg ./web ;;
+    web/stt-worker.js|web/vendor/transformers.bundle.js) lint=true; add_script stt; merge_browser=true; merge_go=true; add_pkg ./web ;;
+    # The GPG unlock and passkey crypto: both scripts, the shell cache, and the Go interop test that runs it in Node.
+    web/unlockcrypto.js) lint=true; smoke=true; add_script gpgunlock; add_script passkeys; add_script shell; merge_browser=true; merge_go=true; add_pkg ./web; add_pkg ./internal/gpgunlock ;;
+    web/favicon.svg|web/icon-192.png|web/icon-512.png) lint=true; add_script shell; merge_browser=true; merge_go=true; add_pkg ./web ;;
+    web/app_test.go) lint=true; merge_go=true; add_pkg ./web ;;
+    # Markdown in every chat: the markdown test and the shell cache. Code highlighting is the side panel's; diagrams are Pages'.
+    web/vendor/marked.umd.js|web/vendor/purify.min.js) lint=true; smoke=true; add_script markdown; add_script shell; merge_browser=true; merge_go=true; add_pkg ./web ;;
+    web/vendor/hljs/*) lint=true; add_script paneljourney; add_script markdown; merge_browser=true; merge_go=true; add_pkg ./web ;;
+    web/vendor/mermaid.min.js) lint=true; add_script pagesjourney; merge_browser=true; merge_go=true; add_pkg ./web ;;
+    web/vendor/LICENSE-*) ;;                                           # licence texts: nothing to test
+    # What the binary embeds, and how: everything the generic rule runs, plus the shell cache.
+    web/embed.go) lint=true; smoke=true; visual=true; add_script shell; merge_browser=true; merge_go=true; add_pkg ./web; add_pkg ./internal/server; add_pkg ./internal/pageskit ;;
     web/*) lint=true; smoke=true; visual=true; merge_browser=true; merge_go=true; add_pkg ./web; add_pkg ./internal/server; add_pkg ./internal/pageskit ;;
     main.go|announce.go|main_test.go) lint=true; smoke=true; merge_browser=true; merge_go=true; add_pkg . ;;
     internal/server/*|internal/herdr/*|internal/state/*)

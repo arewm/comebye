@@ -12,7 +12,7 @@
 #   SUITE  browser ARG...   tools/ci/browser.sh ARG...    artifacts -> ARG 3, or ${RUNNER_TEMP:-/tmp}/uitest-SUITE-SCHEME
 #          flakes ARG...    tools/ci/flakes.sh ARG...     artifacts -> $OUT_DIR, or a new /tmp/flakes.XXXXXX
 #                           (`flakes repeat SCRIPT... N` is read as flakes.sh's `repeat N SCRIPT...`)
-#          prelanding [OUT] tools/ci/prelanding.sh        artifacts -> OUT, or a new /tmp/prelanding.XXXXXX
+#          prelanding [--full] [OUT]  tools/ci/prelanding.sh [--full]  artifacts -> OUT, or a new /tmp/prelanding.XXXXXX
 #          gotest ARG...    tools/ci/gotest.sh ARG...     (output only)
 #          go ARG...        go ARG...                     (output only), e.g. go test -race -p 4 ./...
 #
@@ -144,7 +144,8 @@ case "$kind" in
     loc_art="${OUT_DIR:-}"; env_art=OUT_DIR
     cmd=(tools/ci/flakes.sh) ;;
   prelanding)
-    loc_art="${args[0]:-}"; args=(); rem_art_arg=0
+    if [ "${args[0]:-}" = --full ]; then loc_art="${args[1]:-}"; args=(--full); rem_art_arg=1
+    else loc_art="${args[0]:-}"; args=(); rem_art_arg=0; fi
     cmd=(tools/ci/prelanding.sh) ;;
   gotest) cmd=(tools/ci/gotest.sh) ;;
   go) cmd=(go) ;;

@@ -37,6 +37,8 @@ the merge tier runs everything, so a wrong rule is caught on the next push to ma
 ## Running a suite locally
 
 ```sh
+tools/ci/prelanding.sh           # the changed tier, with a block for the landing report (below)
+tools/ci/prelanding.sh --full    # every check: go test -race ./... and tools/uitest/run.sh in both schemes
 tools/ci/browser.sh changed      # what a pull request would run for your changes (committed or not) against origin/main
 tools/ci/browser.sh smoke        # ~160 checks covering every screen, about 2 min
 tools/ci/browser.sh drive light  # drive.mjs in the light scheme
@@ -50,6 +52,16 @@ UITEST_PROFILE=/tmp/p.txt tools/ci/browser.sh rest  # also log each Chrome start
 ```
 
 Several suites on one machine need different bases: `PORT=24741 tools/uitest/run.sh`.
+
+`tools/ci/prelanding.sh` runs the **changed tier** for the branch against `BASE` (default `origin/main`), from what
+`select.sh` says for its changed paths (committed or not): gofmt, `go vet ./...`, `node --check` and the static checks
+always (plus `select_test.sh` and `remote_test.sh` when `tools/ci` changed); `go test -race` of the `go=` packages (the
+touched ones and their importers; none for docs); `browser.sh changed` in dark (the smoke set plus the mapped scripts,
+nothing for docs or a leaf Go package, every script when `select.sh` says all); and the visual scripts in both schemes
+when it says `visual=true`. It prints the tier, the scripts and an estimate from `browser-times.txt` first, and ends
+with a block for the landing report. `--full` runs the whole suite instead. On a 16-core machine with `go test -p 4`
+and a warm build cache, `go test -race` of a web change's set (`.`, `./internal/server`, `./web`) took about 3 minutes,
+and of an `internal/cli` change's (`.`, `./internal/cli`) under one (Dec 2026).
 
 `PARALLEL=2 tools/ci/browser.sh rest` runs the rest parts at once (each on its own servers and ports, inside the one
 memory cap): the wall time drops to about the longest part's. It is serial unless asked, because it loads the machine

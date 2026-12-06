@@ -67,6 +67,38 @@ expect "pages kit, SMOKE_MAX=100" "$o" browser_parallel true
 expect "pages kit, SMOKE_MAX=100" "$o" visual true
 expect "pages kit, SMOKE_MAX=100" "$o" scripts "pagesjourney starters"
 
+# The web files that once fell through to the generic web/* rule (#149) run their own scripts.
+o="$(sel web/stt.js)"
+expect "voice input" "$o" scripts "stt shell"
+expect "voice input" "$o" visual false
+o="$(sel web/stt-worker.js)"
+expect "the voice worker" "$o" scripts stt
+expect "the voice worker" "$o" smoke false
+o="$(sel web/keys.js)"
+expect "the keyboard layer" "$o" scripts "toolkeys coordnav shell"
+o="$(sel web/unlockcrypto.js)"
+expect "the unlock crypto" "$o" scripts "gpgunlock passkeys shell"
+case " $(key "$o" go) " in *" ./internal/gpgunlock "*) ok "the unlock crypto: go names ./internal/gpgunlock" ;; *) bad "the unlock crypto: go is '$(key "$o" go)'" ;; esac
+# Every file in web/ hits a rule of its own, not only the generic web/* one (smoke and the visual pass, nothing
+# aimed): a new web file fails here until select.sh maps it to the scripts that exercise it.
+generic="$(sel web/no-such-file.zz)"; before=$fails
+expect "an unknown web file" "$generic" visual true
+while IFS= read -r f; do
+  if [ "$(sel "$f")" = "$generic" ]; then bad "$f: only the generic web/* rule maps it (add a rule to tools/ci/select.sh)"; fi
+done < <(git ls-files web)
+[ "$fails" = "$before" ] && ok "every web/ file has a rule of its own ($(git ls-files web | wc -l) files)"
+
+# The CI scripts no test job runs, and the selection itself (select_test.sh, in lint): lint only, no browser.
+for f in tools/ci/prelanding.sh tools/ci/select.sh tools/ci/remote.sh; do
+  o="$(sel "$f")"
+  expect "$f" "$o" scripts ""
+  expect "$f" "$o" go none
+  expect "$f" "$o" lint true
+done
+# The rest of tools/ci shapes the test jobs: everything.
+o="$(sel tools/ci/browser.sh)"
+expect "tools/ci/browser.sh" "$o" scripts all
+
 # A journey's part runs its journey; the journeys' runner runs every journey; a part no journey lists runs everything
 # (#139 slice 6).
 o="$(sel tools/uitest/wakepolish.part.mjs)"

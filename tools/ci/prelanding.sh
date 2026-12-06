@@ -1,15 +1,30 @@
 #!/usr/bin/env bash
-# The full suite a worker runs before landing, with a block to paste into the landing report.
+# What a worker runs before landing, with a block to paste into the landing report.
 #
-#   tools/ci/prelanding.sh [OUT_DIR]
+#   tools/ci/prelanding.sh [--full] [OUT_DIR]
 #
-# `go test -race ./...`, then every browser script in both colour schemes (tools/uitest/run.sh), each timed. The
-# block it prints ends with the commit and the tool versions, so a difference from CI (a different Chrome, say) is
-# visible in the report. Exit 1 if anything failed. Needs go, node and Chrome (CHROME=/path to override).
+# By default, the changed tier: the checks this branch's changes need, against BASE (default origin/main), as
+# tools/ci/select.sh picks them from the changed paths (committed, staged, unstaged and untracked alike):
+#   - always (seconds): gofmt -l, go vet ./..., node --check web/*.js, node tools/ci/static.mjs; and
+#     tools/ci/select_test.sh and remote_test.sh when anything under tools/ci changed
+#   - go test -race of select.sh's go= list (the touched packages and their importers; ./... when it says all;
+#     nothing for docs)
+#   - tools/ci/browser.sh changed, dark: the smoke set plus the scripts mapped to the paths; nothing when no browser
+#     script covers them (docs, a leaf Go package); every script when select.sh says all (a change to CI or the driver)
+#   - the visual scripts in dark and light when select.sh says visual=true
+# It prints the tier, the scripts and an estimate (from tools/ci/browser-times.txt) first, and again in the block.
+# CI runs the full suite after the push (the merge tier), so a landing runs nothing more than this.
+#
+# --full: the whole suite, as before: the same quick checks, `go test -race ./...`, then every browser script in both
+# colour schemes (tools/uitest/run.sh). For a change select.sh cannot judge, or by hand.
+#
+# Each step is timed. The block ends with the commit and the tool versions, so a difference from CI (a different
+# Chrome, say) is visible in the report. Exit 1 if anything failed. Needs go, node and Chrome (CHROME=/path to override).
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # On the test VM when one is configured and answers (tools/ci/prefer-vm.sh; TEST_VM=local keeps it here).
 . "$here/prefer-vm.sh"; prefer_vm prelanding "$@"
+full=""; [ "${1:-}" = --full ] && { full=1; shift; }
 root="$here/../.."
 out="${1:-$(mktemp -d)}"; mkdir -p "$out"
 cd "$root"
@@ -18,14 +33,79 @@ t() { local s=$SECONDS; "$@"; local rc=$?; echo $((SECONDS - s)) > "$out/last-se
 rc=0; res=()
 step() { # step LABEL CMD...
   local label="$1" f; f="${1//[^A-Za-z0-9._-]/_}"; shift
+  echo "== $label" >&2
   if t "$@" > "$out/$f.log" 2>&1; then res+=("$label: passed in $(cat "$out/last-secs") s"); else res+=("$label: FAILED after $(cat "$out/last-secs") s (log: $out/$f.log)"); rc=1; fi
 }
-step "go test -race ./..." go test -race ./...
-step "browser checks, both themes" tools/uitest/run.sh "$root" "$out/uitest"
+gofmt_clean() { local u; u="$(gofmt -l .)"; [ -z "$u" ] || { echo "These files need gofmt:"; echo "$u"; return 1; }; }
+node_check() { local f; for f in web/*.js; do node --check "$f" || return 1; done; }
+# secs NAME...: the scripts' summed seconds in browser-times.txt (30 for one not listed).
+secs() { local s; for s in "$@"; do awk -v n="$s" '$1 == n {t = $2} END {print t ? t : 30}' "$here/browser-times.txt"; done | awk '{s += $1} END {print s + 0}'; }
+VISUAL="shapes appearance starters depth gradients landscape"
+
+if [ -n "$full" ]; then
+  tier="full"
+  plan=("Go: go test -race ./..." "Browser: every script, dark and light (tools/uitest/run.sh)"
+        "Estimate: browser ~$(( ($(grep -v '^#' "$here/browser-times.txt" | awk '{s += $2} END {print s + 0}') * 2 + 59) / 60 )) min at CI-runner speed (both schemes)")
+else
+  base="$(git merge-base "${BASE:-origin/main}" HEAD)" || { echo "prelanding: no merge base with ${BASE:-origin/main}" >&2; exit 2; }
+  changed="$( { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | sort -u)"
+  sel="$(printf '%s\n' "$changed" | "$here/select.sh")"
+  val() { sed -n "s/^$1=//p" <<< "$sel"; }
+  go_sel="$(val go)"; scripts="$(val scripts)"; smoke="$(val smoke)"; visual="$(val visual)"
+  n="$(grep -c . <<< "$changed" || true)"
+  tier="changed ($n path(s) against ${BASE:-origin/main} at $(git rev-parse --short "$base"))"
+  case "$go_sel" in none) go_line="none" ;; all) go_line="go test -race ./..." ;; *) go_line="go test -race $go_sel" ;; esac
+  # The browser estimate, at CI-runner speed: the smoke set is about 130 s (select.sh's SMOKE_BASE) plus each extra.
+  if [ "$scripts" = all ]; then
+    b_line="every script, dark (select.sh says all)"; est=$(grep -v '^#' "$here/browser-times.txt" | awk '{s += $2} END {print s + 0}')
+  elif [ "$smoke" = true ] || [ -n "$scripts" ]; then
+    extra=""; for s in $scripts; do case " drive pagesjourney usage peers " in *" $s "*) ;; *) extra="$extra $s" ;; esac; done
+    b_line="smoke${scripts:+ + $scripts}, dark"; est=$(( 130 + $(secs $extra) ))
+  else
+    b_line="none (no browser script covers these changes)"; est=0
+  fi
+  # The visual scripts in both schemes (every script, dark, has them in dark already).
+  vis_schemes=""
+  if [ "$visual" = true ]; then
+    [ "$scripts" = all ] && vis_schemes="light" || vis_schemes="dark light"
+    b_line="$b_line; visual ($VISUAL) in $vis_schemes"
+    # shellcheck disable=SC2086
+    est=$(( est + $(wc -w <<< "$vis_schemes") * $(secs $VISUAL) ))
+  fi
+  plan=("Go: $go_line" "Browser: $b_line" "Estimate: browser ~$(( (est + 59) / 60 )) min at CI-runner speed (plus builds; a loaded machine is slower)")
+fi
+{ echo "prelanding: tier $tier"; printf '  %s\n' "${plan[@]}"; } >&2
+
+step "gofmt" gofmt_clean
+step "go vet ./..." go vet ./...
+step "node --check web/*.js" node_check
+step "static checks" node tools/ci/static.mjs
+if [ -n "$full" ]; then
+  step "go test -race ./..." go test -race ./...
+  step "browser checks, both themes" tools/uitest/run.sh "$root" "$out/uitest"
+else
+  if grep -q '^tools/ci/' <<< "$changed"; then
+    step "select.sh self-test" tools/ci/select_test.sh
+    step "remote.sh self-test" tools/ci/remote_test.sh
+  fi
+  case "$go_sel" in
+    none) ;;
+    all) step "go test -race ./..." tools/ci/gotest.sh ;;
+    # shellcheck disable=SC2086
+    *) step "go test -race $go_sel" tools/ci/gotest.sh $go_sel ;;
+  esac
+  if [ "$scripts" = all ] || [ "$smoke" = true ] || [ -n "$scripts" ]; then
+    step "browser: $( [ "$scripts" = all ] && echo "every script" || echo "smoke${scripts:+ + $scripts}"), dark" \
+      env BASE="${BASE:-origin/main}" tools/ci/browser.sh changed dark "$out/uitest"
+  fi
+  for sch in $vis_schemes; do step "browser: visual, $sch" tools/ci/browser.sh visual "$sch" "$out/uitest-visual-$sch"; done
+fi
 
 chrome="${CHROME:-$(command -v google-chrome || command -v chromium || echo none)}"
-echo "Pre-landing run:"
+echo "Pre-landing run (tier $tier):"
+printf '  %s\n' "${plan[@]}"
 printf '  %s\n' "${res[@]}"
+[ -n "$full" ] || echo "  CI runs the full suite after the push."
 echo "  commit $(git rev-parse --short HEAD) $(git diff --quiet && git diff --cached --quiet || echo '(uncommitted changes)')"
 echo "  $(go version | cut -d' ' -f3-4), node $(node --version), $("$chrome" --version 2>/dev/null | head -1 || echo 'no chrome'), $(uname -sr), $(nproc) cores"
 exit $rc
