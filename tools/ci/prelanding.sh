@@ -85,8 +85,10 @@ if [ -n "$full" ]; then
   step "browser checks, both themes" tools/uitest/run.sh "$root" "$out/uitest"
 else
   if grep -q '^tools/ci/' <<< "$changed"; then
-    step "select.sh self-test" tools/ci/select_test.sh
-    step "remote.sh self-test" tools/ci/remote_test.sh
+    # As CI runs them: without the settings remote.sh forwards (remote_test.sh checks how they are forwarded).
+    clean=(env -u SCHEME -u EXTRA -u PARALLEL -u JOBS -u JOBS_FORCE -u GOTEST_P -u CAP_MEM -u BASE -u PORT -u REPEAT_PORT)
+    step "select.sh self-test" "${clean[@]}" tools/ci/select_test.sh
+    step "remote.sh self-test" "${clean[@]}" tools/ci/remote_test.sh
   fi
   case "$go_sel" in
     none) ;;
@@ -96,7 +98,7 @@ else
   esac
   if [ "$scripts" = all ] || [ "$smoke" = true ] || [ -n "$scripts" ]; then
     step "browser: $( [ "$scripts" = all ] && echo "every script" || echo "smoke${scripts:+ + $scripts}"), dark" \
-      env BASE="${BASE:-origin/main}" tools/ci/browser.sh changed dark "$out/uitest"
+      env BASE="$base" tools/ci/browser.sh changed dark "$out/uitest"   # the merge base above, even if HEAD moves
   fi
   for sch in $vis_schemes; do step "browser: visual, $sch" tools/ci/browser.sh visual "$sch" "$out/uitest-visual-$sch"; done
 fi
