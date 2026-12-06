@@ -225,7 +225,9 @@ CI  (ledger.CI)  The CI state of a landed commit (gh run list --commit).
   url str
   runs int
   at time
-  told bool  The requester was told how CI ended.
+  told bool       The requester was told how CI ended.
+  revert str      Says, for failed CI, whether the landed commits were reverted on the base since (RevertYes, RevertNo; "" not known), and RevertSHA is the newest revert...
+  revert_sha str
 
 Callback  (ledger.Callback)  The hub's "your worker finished" message to ReplyTo.
   state str
@@ -620,6 +622,10 @@ RepoDamage  (state.RepoDamage)  A repository whose object store git reports as d
   since time
   worktrees [str]  The checkouts that share the store, so the app can mark the agents working in them.
 
+RevertFact  (server.revertFact)  Says whether landed commits were reverted on the base.
+  all bool  Every commit asked about has a revert commit on the base.
+  sha str   The newest revert commit found ("" when none).
+
 ReviewRoute  (server.ReviewRoute)  Tracks telling the verdict to whoever should hear it.
   to str     Fleet id once sent
   name str   Who it went to
@@ -915,6 +921,7 @@ WorktreeChecks  (server.worktreeChecks)  The safety checks before a worker's wor
   error str
   detail WorktreeDetail?  Filled in for an inspection (checks?detail=1).
   ci CI?                  The CI state of the commit asked for (checks?ci=SHA).
+  revert RevertFact?      Answers checks?reverts=SHA,...: whether each named commit has a revert commit on the base (nil: not asked, or a host too old).
   verified [CommitFact]   Answers checks?verify=SHA,...: where each named commit is.
   origin OriginCheck?     Answers checks?origin=1: the strict comparison with origin's default branch that an automatic removal relies on (see autoremove.go).
   remote_gone bool?       Answers checks?remote=1: whether origin no longer has the branch (nil: not asked, or origin could not be asked).

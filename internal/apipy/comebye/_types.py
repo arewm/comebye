@@ -353,6 +353,8 @@ class CI(Record):
         "runs": ("runs", "int"),
         "at": ("at", "time"),
         "told": ("told", "bool"),
+        "revert": ("revert", "str"),
+        "revert_sha": ("revert_sha", "str"),
     }
 
 
@@ -919,6 +921,15 @@ class RepoDamage(Record):
     }
 
 
+class RevertFact(Record):
+    "Says whether landed commits were reverted on the base. (Go: server.revertFact)"
+    _go = "server.revertFact"
+    _fields = {
+        "all": ("all", "bool"),
+        "sha": ("sha", "str"),
+    }
+
+
 class ReviewRoute(Record):
     "Tracks telling the verdict to whoever should hear it. (Go: server.ReviewRoute)"
     _go = "server.ReviewRoute"
@@ -1372,6 +1383,7 @@ class WorktreeChecks(Record):
         "error": ("error", "str"),
         "detail": ("detail", "WorktreeDetail?"),
         "ci": ("ci", "CI?"),
+        "revert": ("revert", "RevertFact?"),
         "verified": ("verified", "[CommitFact]"),
         "origin": ("origin", "OriginCheck?"),
         "remote_gone": ("remote_gone", "bool?"),
@@ -1466,6 +1478,7 @@ RECORDS = {
     "Ref": Ref,
     "Removal": Removal,
     "RepoDamage": RepoDamage,
+    "RevertFact": RevertFact,
     "ReviewRoute": ReviewRoute,
     "ReviewVerdict": ReviewVerdict,
     "Role": Role,
