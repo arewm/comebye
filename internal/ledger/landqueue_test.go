@@ -77,9 +77,27 @@ func TestQueueEnqueueOrderAndHandOff(t *testing.T) {
 	if ch, _ := s.AdvanceQueues(time.Now(), time.Hour); len(ch.Granted)+len(ch.Ended) != 0 {
 		t.Fatalf("advance with a holder = %+v", ch)
 	}
-	// The holder lands: the hub sees the commits on the base.
+	// The holder lands: the hub sees the commits on the base before the
+	// worker reports. It keeps the turn through CI (#149) ...
 	if _, err := s.SetLandCheck(a.ID, a.FinishedAt, LandCheck{OK: true, At: time.Now()}); err != nil {
 		t.Fatal(err)
+	}
+	if ch, _ := s.AdvanceQueues(time.Now(), time.Hour); len(ch.Granted)+len(ch.Ended) != 0 {
+		t.Fatalf("a landed holder still on its CI lost the turn: %+v", ch)
+	}
+	if v, _ := s.QueueOf("desk/c:p1"); !eq(order(v), []string{"desk/a:p1*", "desk/b:p1", "desk/c:p1"}) {
+		t.Fatalf("while a watches CI = %v", order(v))
+	}
+	// ... red CI does not free it either (a rerun, maybe a revert) ...
+	if _, _, err := s.SetLandCI(a.ID, CI{State: CIFailure, SHA: "abc1234"}); err != nil {
+		t.Fatal(err)
+	}
+	if ch, _ := s.AdvanceQueues(time.Now(), time.Hour); len(ch.Granted)+len(ch.Ended) != 0 {
+		t.Fatalf("red CI freed the turn before the report: %+v", ch)
+	}
+	// ... until it reports.
+	if _, ok, _ := s.Report("desk/a:p1", "## Summary\nlanded", time.Now()); !ok {
+		t.Fatal("landing report refused")
 	}
 	ch, err := s.AdvanceQueues(time.Now(), time.Hour)
 	if err != nil || len(ch.Granted) != 1 || ch.Granted[0].AgentID != "desk/b:p1" {
@@ -221,8 +239,52 @@ func TestQueueSurvivesRestart(t *testing.T) {
 	// And the hand-off still works from the reloaded state.
 	a, _ := s2.ByAgent("desk/a:p1")
 	s2.SetLandCheck(a.ID, a.FinishedAt, LandCheck{OK: true, At: time.Now()})
+	s2.Report("desk/a:p1", "## Summary\nlanded", time.Now()) // the landing report frees the turn
 	ch, _ := s2.AdvanceQueues(time.Now(), time.Hour)
 	if len(ch.Granted) != 1 || ch.Granted[0].AgentID != "desk/c:p1" {
 		t.Fatalf("hand-off after restart = %+v", ch)
+	}
+}
+
+// A failed CI found while the worker is still on its turn (landed, no
+// landing report yet) is not told: the worker reruns the failed jobs and
+// may revert. Its report lets the notice go, saying whether it reverted.
+func TestRedCIHeldUntilLandingReport(t *testing.T) {
+	s, _ := newStore(t)
+	a := queued(t, s, "desk/a:p1", "/r/proj", "main")
+	if _, err := s.SetLandCheck(a.ID, a.FinishedAt, LandCheck{OK: true, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := s.SetLandCI(a.ID, CI{State: CIFailure, SHA: "abc1234"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.LandCheck.CI.Told {
+		t.Fatalf("red CI told while the worker is on its turn: %+v %+v", got.LandCheck.CI, got.Callback)
+	}
+	if !got.CIUntold() {
+		t.Fatal("an untold failure should keep CI watched")
+	}
+	if _, ok, _ := s.Report("desk/a:p1", "## Summary\nreverted", time.Now()); !ok {
+		t.Fatal("landing report refused")
+	}
+	got, _, _ = s.SetLandCI(a.ID, CI{State: CIFailure, SHA: "abc1234", Revert: RevertYes, RevertSHA: "def5678"})
+	if !got.LandCheck.CI.Told || got.Callback == nil || got.Callback.State != CallbackPending || got.LandCheck.CI.Revert != RevertYes {
+		t.Fatalf("after the report the failure is told: %+v %+v", got.LandCheck.CI, got.Callback)
+	}
+	if got.CIUntold() {
+		t.Fatal("told: nothing more to watch")
+	}
+}
+
+// A landed holder whose turn runs out leaves the queue like any other.
+func TestLandedHolderTurnTimeout(t *testing.T) {
+	s, _ := newStore(t)
+	a := queued(t, s, "desk/a:p1", "/r/proj", "main")
+	queued(t, s, "desk/b:p1", "/r/proj", "main")
+	s.SetLandCheck(a.ID, a.FinishedAt, LandCheck{OK: true, At: time.Now()})
+	ch, _ := s.AdvanceQueues(time.Now().Add(46*time.Minute), 45*time.Minute)
+	if len(ch.Ended) != 1 || ch.Ended[0].Status != Landed || len(ch.Granted) != 1 || ch.Granted[0].AgentID != "desk/b:p1" {
+		t.Fatalf("timeout = %+v", ch)
 	}
 }

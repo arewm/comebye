@@ -61,6 +61,49 @@ func addVerified(ctx context.Context, c *worktreeChecks, dir string, opts checkO
 	if opts.CIHead && c.Tip != "" && c.CI == nil {
 		c.CI = ciOf(ctx, dir, c.Tip)
 	}
+	if len(opts.Reverts) > 0 {
+		base := c.baseRef
+		if base == "" {
+			base = c.BaseUsed
+		}
+		c.Revert = revertsOf(ctx, dir, base, opts.Reverts)
+	}
+}
+
+// revertFact says whether landed commits were reverted on the base.
+type revertFact struct {
+	// All: every commit asked about has a revert commit on the base.
+	All bool `json:"all"`
+	// SHA is the newest revert commit found ("" when none).
+	SHA string `json:"sha,omitempty"`
+}
+
+// revertsOf looks on base for the commits `git revert` makes of shas (their
+// message says "This reverts commit <sha>."), among the commits after each
+// one. nil when base is unknown or git cannot say (a commit not there).
+func revertsOf(ctx context.Context, dir, base string, shas []string) *revertFact {
+	if base == "" || dir == "" || len(shas) == 0 {
+		return nil
+	}
+	f := &revertFact{All: true}
+	newest := ""
+	for _, sha := range shas {
+		out, err := runGit(ctx, dir, "log", "-n", "1", "--format=%H", "--fixed-strings", "--grep=This reverts commit "+sha, "--end-of-options", sha+".."+base, "--")
+		if err != nil {
+			return nil
+		}
+		if out == "" {
+			f.All = false
+			continue
+		}
+		if newest == "" {
+			newest = out
+		} else if _, err := runGit(ctx, dir, "merge-base", "--is-ancestor", newest, out); err == nil {
+			newest = out
+		}
+	}
+	f.SHA = newest
+	return f
 }
 
 // hubItem is one line of the block. State is ok, warn, bad (the report

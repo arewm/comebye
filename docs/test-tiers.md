@@ -17,7 +17,9 @@ See `tools/smoke/README.md`.
 
 Workers land by fast-forward after the **changed tier** on their own machine: `tools/ci/prelanding.sh`, this
 repository's land check (`land_check` in `.comebye.toml`, which the land prompt names). CI runs the full suite after
-the push, so a landing runs nothing more. Put the block it prints in the landing report. `--full` is for a change
+the push, so a landing runs nothing more. Put the block it prints in the landing report. The worker keeps its landing
+slot while CI runs on its pushed commit; if CI fails it reruns the failed jobs once (`gh run rerun ID --failed`), and if
+it is still red it reverts its own commits at once (plain `git revert`, fast-forward push) and reports what failed. `--full` is for a change
 `select.sh` cannot judge, or by hand.
 
 ## Which checks does a change need?

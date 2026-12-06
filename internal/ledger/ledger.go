@@ -392,7 +392,18 @@ type CI struct {
 	At    time.Time `json:"at"`
 	// Told: the requester was told how CI ended.
 	Told bool `json:"told,omitempty"`
+	// Revert says, for failed CI, whether the landed commits were reverted
+	// on the base since (RevertYes, RevertNo; "" not known), and RevertSHA
+	// is the newest revert commit found.
+	Revert    string `json:"revert,omitempty"`
+	RevertSHA string `json:"revert_sha,omitempty"`
 }
+
+// CI revert states.
+const (
+	RevertYes = "yes"
+	RevertNo  = "no"
+)
 
 // Settled reports whether CI is over (or there is none to wait for).
 func (c *CI) Settled() bool {
@@ -1665,7 +1676,8 @@ func (s *Store) CancelLanding(agentID string) (bool, error) {
 
 // LandingsToCheck lists the entries whose landing is still open: landings
 // not settled yet (reported or not: the work may reach the base before the
-// worker says so), and landed entries whose CI has not ended.
+// worker says so), and landed entries whose CI has not ended or whose
+// ended CI the requester has yet to be told of (CIUntold).
 func (s *Store) LandingsToCheck() []Entry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1674,7 +1686,7 @@ func (s *Store) LandingsToCheck() []Entry {
 		switch {
 		case e.Status == Landing && e.Approval != nil:
 			out = append(out, copyEntry(e))
-		case e.Status == Landed && e.LandCheck != nil && e.LandCheck.OK && !e.LandCheck.CI.Settled():
+		case e.Status == Landed && e.LandCheck != nil && e.LandCheck.OK && (!e.LandCheck.CI.Settled() || e.CIUntold()):
 			out = append(out, copyEntry(e))
 		}
 	}
@@ -1744,8 +1756,27 @@ func sameTime(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
+// CIHeld reports whether the requester's notice of a failed CI waits: the
+// worker has not filed its landing report, so it is still on its turn,
+// rerunning the failed jobs once and reverting its own commits if they
+// fail again. Its report (or the end of AwaitLandReport) lets the notice go,
+// and the notice then says whether it reverted.
+func CIHeld(e Entry, ci CI) bool {
+	return ci.State == CIFailure && e.Status == Landed && e.AwaitLandReport
+}
+
+// CIUntold reports whether a landed entry's CI ended in a failure the
+// requester has not been told of yet (held while the worker is on its
+// turn, CIHeld): the hub keeps reading CI, which a rerun may turn green,
+// and whether the worker reverted.
+func (e Entry) CIUntold() bool {
+	l := e.LandCheck
+	return e.ReplyTo != nil && l != nil && l.CI != nil && l.CI.State == CIFailure && !l.CI.Told
+}
+
 // SetLandCI records the CI state of a landed entry's commit. When CI has
-// just ended (success or failure) the requester is told once more.
+// just ended (success or failure) the requester is told once more; a
+// failure only once the worker is off its turn (CIHeld).
 func (s *Store) SetLandCI(id string, ci CI) (Entry, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1760,8 +1791,8 @@ func (s *Store) SetLandCI(id string, ci CI) (Entry, bool, error) {
 		if old != nil {
 			ci.Told = old.Told
 		}
-		changed := old == nil || old.State != ci.State || old.URL != ci.URL || old.SHA != ci.SHA
-		if ci.Settled() && !ci.Told && e.ReplyTo != nil {
+		changed := old == nil || old.State != ci.State || old.URL != ci.URL || old.SHA != ci.SHA || old.Revert != ci.Revert || old.RevertSHA != ci.RevertSHA
+		if ci.Settled() && !ci.Told && e.ReplyTo != nil && !CIHeld(*e, ci) {
 			ci.Told = true
 			e.Callback = &Callback{State: CallbackPending, At: ci.At, Seq: e.ReportSeq}
 		}

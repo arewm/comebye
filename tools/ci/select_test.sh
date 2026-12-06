@@ -24,6 +24,10 @@ expect "docs only" "$o" scripts ""
 expect "docs only" "$o" go_shards 1
 expect "docs only" "$o" browser_parallel false
 
+o="$(sel .comebye.toml)"
+expect ".comebye.toml" "$o" go none
+expect ".comebye.toml" "$o" scripts ""
+
 o="$(sel .github/workflows/ci.yml)"
 expect "CI change" "$o" scripts all
 expect "CI change" "$o" go all

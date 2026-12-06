@@ -66,6 +66,14 @@ func (s *Server) advanceLandQueues() {
 	}
 	for _, e := range ch.Ended {
 		mins := int(s.landTurn / time.Minute)
+		if e.Status == ledger.Landed {
+			// It pushed and is still on its after-push steps.
+			s.tellAgent(e.AgentID, e.AgentName, fmt.Sprintf("Your turn to land on `%s` ran out after %d minutes, so the hub gave the slot to the next worker. Your work is on `%s`: finish the after-push steps you were sent (CI, one rerun of failed jobs, a revert if it is still red) and report with `comebye report -`.", QueueBase(e), mins, QueueBase(e)))
+			if e.ReplyTo != nil && e.ReplyTo.AgentID != "" {
+				s.tellAgent(e.ReplyTo.AgentID, e.ReplyTo.Name, fmt.Sprintf("Landing queue for %s/%s: %s landed but did not report within its turn (%d minutes), so the hub released the slot and the next worker is up. Its CI is still watched.", e.RepoName, QueueBase(e), nameOr(e), mins))
+			}
+			continue
+		}
 		s.tellAgent(e.AgentID, e.AgentName, fmt.Sprintf("Your turn to land on `%s` ran out after %d minutes, so the hub gave the slot to the next worker. Stop landing now. If your push already went through, report it with `comebye report -`; otherwise wait: the coordinator decides whether you queue again.", QueueBase(e), mins))
 		if e.ReplyTo != nil && e.ReplyTo.AgentID != "" {
 			s.tellAgent(e.ReplyTo.AgentID, e.ReplyTo.Name, fmt.Sprintf("Landing queue for %s/%s: %s did not finish landing in its turn (%d minutes), so the hub released the slot and the next worker is up. Its landing is still checked; run `comebye land %s --note … ` again to requeue it if it did not land.", e.RepoName, QueueBase(e), nameOr(e), mins, nameOr(e)))
@@ -100,7 +108,7 @@ func upText(base, landCmd string) string {
 	if landCmd != "" {
 		retest = "re-run the land check, `" + landCmd + "` (CI runs the full suite; run nothing more)"
 	}
-	return "You're up: it is your turn to land on `" + base + "`. Nobody else is landing there now, and you hold the slot until you report. Do the land steps you were sent: `git fetch origin`; if `origin/" + base + "` is still the commit you last rebased and tested on, push at once, otherwise rebase onto it, " + retest + ", and push as a fast-forward. Keep telling the hub what you are doing with `comebye report --progress --phase …`. Report with `comebye report -` when you have landed, or if you cannot: that frees the slot for the next worker. The slot is released automatically if you hold it too long."
+	return "You're up: it is your turn to land on `" + base + "`. Nobody else is landing there now, and you hold the slot until you report, through CI after your push. Do the land steps you were sent: `git fetch origin`; if `origin/" + base + "` is still the commit you last rebased and tested on, push at once, otherwise rebase onto it, " + retest + ", and push as a fast-forward, then watch CI as the steps say (one rerun of failed jobs; still red, revert your own commits). Keep telling the hub what you are doing with `comebye report --progress --phase …`. Report with `comebye report -` when you have landed, or if you cannot: that frees the slot for the next worker. The slot is released automatically if you hold it too long."
 }
 
 func (s *Server) tellAgent(id, name, text string) {

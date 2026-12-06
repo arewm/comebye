@@ -1960,22 +1960,24 @@ func landPrompt(base string, deploy bool, branch string, ahead int, landCmd stri
 		b.WriteString("2. Re-run the tests (and vet/format checks) on the rebased result: all of the project's tests, including its documented UI or browser tests (see its docs or CLAUDE.md), not only the Go or unit ones. If they fail, stop and report; do not push.\n")
 	}
 	fmt.Fprintf(&b, "3. Push as a fast-forward of `%s` (`git push origin HEAD:%s`). Never force-push, never rewrite pushed history. If the push is rejected because %s moved, fetch, rebase again and re-test; do not force.\n", base, base, base)
-	fmt.Fprintf(&b, "4. Watch CI for the pushed commit until it finishes: `gh run list --branch %s --limit 1` gives the run ID for your push (check that it is your commit's run), then `gh run watch ID --exit-status`. If the watch might outlast a tool timeout, run it in the background and wait for it to finish. Confirm the result with `gh run view ID --json conclusion`: do not pipe the watch through `tail` or the like, which hides its exit status. If CI fails, report the failure; do not push fixes unasked.\n", base)
+	fmt.Fprintf(&b, "4. Watch CI for the pushed commit until it finishes; you keep the landing slot through CI, until you report. `gh run list --branch %s --commit SHA` (SHA: the commit you pushed, `git rev-parse HEAD`) lists its runs; for each, `gh run watch ID --exit-status`. If the watch might outlast a tool timeout, run it in the background and wait for it to finish. Confirm the result with `gh run view ID --json conclusion`: do not pipe the watch through `tail` or the like, which hides its exit status.\n", base)
+	fmt.Fprintf(&b, "   - If CI fails, rerun the failed jobs once (`gh run rerun ID --failed`) and watch that run again.\n")
+	fmt.Fprintf(&b, "   - If it is still red, revert your own landed commits at once: `git fetch origin`, then `git revert --no-edit` your commits as they are on `origin/%s`, newest first (plain revert commits: no force-push, no history rewrite, no fixes), and push them as a fast-forward (`git push origin HEAD:%s`; if %s moved, rebase the revert commits onto it and push again). Then report what failed (the job and the run link) and the revert SHA(s). The hub tells the coordinator CI failed and whether you reverted.\n", base, base, base)
 	fmt.Fprintf(&b, "5. Clean up your branch: detach your worktree first (`git switch --detach origin/%s`), then delete the local branch (`git branch -D BRANCH`; it is merged, but your SHAs may differ from the pushed ones). Delete the remote branch only if `git ls-remote --heads origin BRANCH` shows it; if you never pushed it, there is nothing to delete. The worktree stays; the session is removed separately.\n", base)
 	b.WriteString("\nWhile a long step runs (rebase, tests, CI), tell the hub what you are doing with `comebye report --progress --phase rebase|tests|push|ci \"<what you are doing>\"`. That is a progress note: it finishes nothing, and the card shows \"landing: tests running\". Never send `comebye report -` for it, nor before you have pushed: a report is you saying you are done, and the hub then checks that your work is on `origin/" + base + "`. If you wait on a background task, say so in a note first; the task ending wakes you.\n")
 	if ahead == 0 {
-		b.WriteString("\nYou hold the landing slot for `" + base + "`: other landings wait for you, so keep going, and tell the hub if you cannot finish (`comebye report -`). The slot is released if you hold it too long.\n")
+		b.WriteString("\nYou hold the landing slot for `" + base + "` until you report, through CI after your push: other landings wait for you, so keep going, and tell the hub if you cannot finish (`comebye report -`). The slot is released if you hold it too long.\n")
 	}
 	b.WriteString("\nDo all of this in your own worktree. Never touch the repository's primary checkout, or any other checkout: it may hold the user's uncommitted work.\n")
 	if branch != "" {
 		fmt.Fprintf(&b, "\nThe work to land is on branch `%s` (a follow-on to your first task): land that branch, and the hub checks that one.\n", branch)
 	}
 	if deploy {
-		b.WriteString("\n6. Deploy as the project's docs describe, once CI is green.\n")
+		b.WriteString("\n6. Deploy as the project's docs describe, once CI is green (not after a revert).\n")
 		b.WriteString("\nThen report with `comebye report -`, in the same format as your first report (Summary, Changes, Verification grouped as Verified live / Unit tests only / Not verified, Follow-ups): the landed commit hashes, the test and CI results, and the deploy result.\n")
 	} else {
 		b.WriteString("\nDo not deploy: that is a separate step, done only when asked.\n")
-		b.WriteString("\nThen report with `comebye report -`, in the same format as your first report (Summary, Changes, Verification grouped as Verified live / Unit tests only / Not verified, Follow-ups): the landed commit hashes and the test and CI results.\n")
+		b.WriteString("\nThen report with `comebye report -`, in the same format as your first report (Summary, Changes, Verification grouped as Verified live / Unit tests only / Not verified, Follow-ups): the landed commit hashes and the test and CI results (and, after a revert, what failed and the revert SHA).\n")
 	}
 	b.WriteString("\nThe hub watches `origin/" + base + "` while you land: the entry counts as landed only if every commit you were approved to land is in `origin/" + base + "`, and it shows landed as soon as they are. It is shown as failed only if you report that you are done (or stop) and they are not.\n")
 	return b.String()

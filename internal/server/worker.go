@@ -427,6 +427,9 @@ type checkOpts struct {
 	// LandCmd asks for the repository's land check, `land_check` in the
 	// .comebye.toml of origin's copy of the base (the answer's LandCmd).
 	LandCmd bool
+	// Reverts lists landed commits whose revert commits are looked for on
+	// the base (the answer's Revert): a landing whose CI failed.
+	Reverts []string
 }
 
 func (o checkOpts) query() url.Values {
@@ -450,6 +453,9 @@ func (o checkOpts) query() url.Values {
 	}
 	if o.CI != "" {
 		q.Set("ci", o.CI)
+	}
+	if len(o.Reverts) > 0 {
+		q.Set("reverts", strings.Join(o.Reverts, ","))
 	}
 	if len(o.Verify) > 0 {
 		q.Set("verify", strings.Join(o.Verify, ","))
@@ -477,7 +483,7 @@ func (s *Server) handleChecks(w http.ResponseWriter, r *http.Request) {
 	opts := checkOpts{Detail: q.Get("detail") == "1", Diff: q.Get("diff") == "1", Within: q.Get("within") == "1",
 		Repo: q.Get("repo"), Prev: splitList(q.Get("prev")), Hints: splitList(q.Get("hints")), Also: splitList(q.Get("also")), CI: hexSHA(q.Get("ci")),
 		Verify: hexOnly(splitList(q.Get("verify"))), CIHead: q.Get("cihead") == "1", Remote: q.Get("remote") == "1", Origin: q.Get("origin") == "1",
-		LandCmd: q.Get("landcmd") == "1"}
+		LandCmd: q.Get("landcmd") == "1", Reverts: hexOnly(splitList(q.Get("reverts")))}
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 	defer cancel()
 	c, lerr := s.localChecks(ctx, q.Get("path"), q.Get("branch"), q.Get("base"), opts)

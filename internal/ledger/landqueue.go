@@ -13,8 +13,11 @@ import (
 // landing, Approval.Queued) of one repo+base, in Approval.QueueSeq order,
 // so it survives a restart of the hub with the ledger. The first one holds
 // the turn once the hub has told its worker (Approval.TurnAt); the turn
-// ends when the entry leaves landing (landed, failed, marked, cancelled), or
-// when the holder is skipped, or when it has lasted too long (AdvanceQueues).
+// ends when the entry leaves landing (failed, marked, cancelled), or when
+// the holder is skipped, or when it has lasted too long (AdvanceQueues). A
+// holder whose work the hub found on the base before it reported (landed,
+// AwaitLandReport) keeps the turn until it reports: it is still watching
+// CI, and reverts its own commits if CI stays red (#149).
 
 // QueueKey identifies one queue: a repository's primary checkout on a host,
 // and the branch landed on.
@@ -37,7 +40,18 @@ func QueueKeyOf(e Entry) QueueKey {
 }
 
 func inQueue(e *Entry) bool {
-	return e.Status == Landing && e.Approval != nil && e.Approval.Queued
+	if e.Approval == nil || !e.Approval.Queued {
+		return false
+	}
+	switch e.Status {
+	case Landing:
+		return true
+	case Landed:
+		// pushed while holding the turn, and not reported yet: the
+		// after-push steps (CI, a rerun, a revert) are still its turn
+		return e.AwaitLandReport && e.Approval.TurnAt != nil
+	}
+	return false
 }
 
 // QueueItem is one place in a queue.

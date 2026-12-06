@@ -253,6 +253,9 @@ func (s *Server) checkLandings() {
 // ciOver: there is no point in watching this landed entry's CI any more.
 func ciOver(e ledger.Entry, now time.Time) bool {
 	l := e.LandCheck
+	if e.CIUntold() {
+		return false // a failure still to tell: a rerun may turn it green, and the notice says whether the worker reverted
+	}
 	if l == nil || l.CI.Settled() {
 		return true
 	}
@@ -314,8 +317,15 @@ func (s *Server) checkCI(ctx context.Context, e ledger.Entry, now time.Time) {
 	if e.Approval != nil && e.Approval.Base != "" {
 		base = e.Approval.Base
 	}
+	opts.Reverts = revertTargets(e) // if CI is red: did the worker revert its commits?
 	c, lerr := s.checksOn(ctx, e.Host, e.Worktree, landBranch(e), base, opts)
 	if lerr == nil && c.CI != nil {
+		if c.CI.State == ledger.CIFailure && c.Revert != nil {
+			c.CI.Revert, c.CI.RevertSHA = ledger.RevertNo, c.Revert.SHA
+			if c.Revert.All {
+				c.CI.Revert = ledger.RevertYes
+			}
+		}
 		if _, _, err := s.ledger.SetLandCI(e.ID, *c.CI); err != nil {
 			log.Printf("ledger: %v", err)
 		}
@@ -330,6 +340,19 @@ func landBranch(e ledger.Entry) string {
 		return e.Approval.Branch
 	}
 	return e.Branch
+}
+
+// revertTargets are the landed commits a revert must undo: the base
+// commits the work landed as, else the approved tip (a fast-forward push
+// lands the commits as they are; only the newest is known then).
+func revertTargets(e ledger.Entry) []string {
+	if l := e.LandCheck; l != nil && len(l.Landed) > 0 {
+		return hexOnly(l.Landed)
+	}
+	if e.Approval != nil && e.Approval.Tip != "" {
+		return hexOnly([]string{e.Approval.Tip})
+	}
+	return nil
 }
 
 // landedSHA is the commit whose CI says how the landing went: the newest

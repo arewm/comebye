@@ -259,6 +259,9 @@ type worktreeChecks struct {
 	Detail *worktreeDetail `json:"detail,omitempty"`
 	// CI is the CI state of the commit asked for (checks?ci=SHA).
 	CI *ledger.CI `json:"ci,omitempty"`
+	// Revert answers checks?reverts=SHA,...: whether each named commit has
+	// a revert commit on the base (nil: not asked, or a host too old).
+	Revert *revertFact `json:"revert,omitempty"`
 	// Verified answers checks?verify=SHA,...: where each named commit is.
 	Verified []commitFact `json:"verified,omitempty"`
 	// Origin answers checks?origin=1: the strict comparison with origin's

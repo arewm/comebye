@@ -78,3 +78,34 @@ func TestLandPromptNamesLandCheck(t *testing.T) {
 		t.Errorf("queued text: %q", q)
 	}
 }
+
+// After the push the worker keeps the slot through CI, reruns the failed
+// jobs once, and reverts its own commits if CI is still red (#149).
+func TestLandPromptRedCI(t *testing.T) {
+	for _, ahead := range []int{0, 2} {
+		p := landPrompt("main", false, "", ahead, "tools/ci/prelanding.sh")
+		for _, want := range []string{
+			"you keep the landing slot through CI, until you report",
+			"`gh run rerun ID --failed`",
+			"If it is still red, revert your own landed commits at once",
+			"`git revert --no-edit`",
+			"no force-push",
+			"push them as a fast-forward (`git push origin HEAD:main`",
+			"what failed (the job and the run link) and the revert SHA(s)",
+			"whether you reverted",
+		} {
+			if !strings.Contains(p, want) {
+				t.Errorf("ahead %d: prompt lacks %q", ahead, want)
+			}
+		}
+		if strings.Contains(p, "report the failure; do not push fixes unasked") {
+			t.Errorf("ahead %d: prompt still stops at a red CI", ahead)
+		}
+	}
+	if up := landPrompt("main", false, "", 0, ""); !strings.Contains(up, "until you report, through CI after your push") {
+		t.Errorf("first in line: %q", up)
+	}
+	if d := landPrompt("main", true, "", 0, ""); !strings.Contains(d, "once CI is green (not after a revert)") {
+		t.Errorf("deploy step: %q", d)
+	}
+}

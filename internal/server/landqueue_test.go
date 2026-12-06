@@ -85,9 +85,17 @@ func TestLandingQueueOverHTTP(t *testing.T) {
 		t.Fatalf("self/not queued = %d", code)
 	}
 
-	// The holder lands (the hub's check found the commits on the base).
+	// The holder lands (the hub's check found the commits on the base):
+	// it keeps the slot through CI, until its landing report (#149).
 	h, _ := s.ledger.ByAgent("desk/w2:p1")
 	s.ledger.SetLandCheck(h.ID, h.FinishedAt, ledger.LandCheck{OK: true, At: time.Now()})
+	s.advanceLandQueues()
+	if pqHas(s, "desk/w4:p1", "You're up") {
+		t.Fatal("w2 pushed but is still watching CI: w4 must wait")
+	}
+	if _, ok, _ := s.ledger.Report("desk/w2:p1", "## Summary\nlanded, CI green", time.Now()); !ok {
+		t.Fatal("landing report refused")
+	}
 	s.advanceLandQueues()
 	if !pqHas(s, "desk/w4:p1", "You're up") {
 		t.Fatalf("w4 (moved ahead of w3) should be told it is up: %+v", s.pq.list("desk/w4:p1", true))

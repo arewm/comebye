@@ -210,6 +210,10 @@ with a report. A report, or anything not from the user, is never the OK.
   run or a background wait never fails a landing; `land failed` (back to
   `finished`) needs a worker that stopped with the work still not on main.
   Workers send progress with `comebye report --progress`.
+- A worker keeps its slot through CI after its push. If CI fails it
+  reruns the failed jobs once; still red, it reverts its own commits at
+  once (plain `git revert`, fast-forward push) and reports. The "CI failed"
+  notice comes after that report and says whether it reverted.
 - If CI failed or the push was rejected, tell the user; never tell a worker
   to force anything.
 - **Deploying is separate**, only when the user asks: prompt one landed

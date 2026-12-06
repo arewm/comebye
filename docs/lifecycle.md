@@ -615,10 +615,13 @@ a report, and it sends the standard land prompt:
    below), or, when it names none, all the project's tests;
 3. push as a fast-forward of `<base>` (never force, never rewrite pushed
    history; if the push is rejected, fetch, rebase and re-test);
-4. watch CI for that commit to the end;
+4. watch CI for that commit to the end, keeping the landing slot; if CI
+   fails, rerun the failed jobs once (`gh run rerun ID --failed`); if it
+   is still red, revert its own landed commits at once (plain
+   `git revert`, fast-forward push, no force);
 5. delete its local and pushed branch, keeping the worktree;
 6. report with `comebye report -`: the landed SHAs and the test and CI
-   results.
+   results (after a revert: what failed and the revert SHA).
 
 **Land check.** A repository names what a landing runs before it pushes
 in `.comebye.toml` at its root: `land_check = "tools/ci/prelanding.sh"`
@@ -637,8 +640,20 @@ removal checks on the worker's host. If every commit is in
 on the base. Otherwise it goes back to `finished` with the checks' verdict
 recorded, so a rejected or skipped push shows in the ledger and the
 coordinator tells the user. It never tells the worker to force anything.
-The check is git-only: it cannot see CI. A red CI is in the worker's
-landing report, which the coordinator reads and relays.
+The check itself is git-only; CI is read separately (see *Landing: what
+the card says*).
+
+**Red CI after the push.** The worker holds its slot through CI: an entry
+the hub finds `landed` before the worker's landing report keeps the turn
+until that report (or the turn's timeout), so the next landing does not
+build on a base that may be reverted. When CI fails, the worker reruns the
+failed jobs once; if it is still red it reverts its own commits at once
+(*decided by the user*: no fix-forward, no waiting for a decision) and
+reports. The hub holds its "CI failed" notice while the worker is on its
+turn, keeps reading CI (a rerun may turn it green), and once the worker
+has reported looks on `origin/<base>` for the commits `git revert` makes
+of the landed ones ("This reverts commit SHA"). The notice then says
+whether the worker reverted, with the revert commit, or that it did not.
 
 The check also covers the **approved tip**, the branch's commit when
 `comebye land` ran. A worker that detached its worktree and deleted its
@@ -653,7 +668,8 @@ so survives a restart of the hub. `comebye land` returns the worker's place:
 the first landing in an empty queue is up at once and gets the land prompt
 above; a later one gets it prefixed "queued, N ahead: do not push until the
 hub says *You're up*" (it may rebase and test meanwhile). When the landing
-ahead leaves `landing` (landed on the base, failed, cancelled, marked), the
+ahead leaves `landing` (failed, cancelled, marked, or landed and its
+landing report filed: a worker that pushed holds the slot through CI), the
 hub sends the next one "You're up": it fetches, rebases and re-tests only if
 the base moved since its last test, and fast-forward pushes. A turn lasts at
 most `-land-turn-timeout` (45 minutes): after that the slot is released, the
@@ -988,7 +1004,9 @@ to 5 minutes, for 6 hours; at once on a report or when the worker goes
 idle), and flips it to `landed` the moment every approved commit is in
 `origin/<base>`, telling the requester. It then reads CI for the landed
 commit (`gh run list --commit`, every 30 to 120 seconds, up to 45 minutes)
-and tells the requester again when CI ends.
+and tells the requester again when CI ends. A failure found while the
+worker has not filed its landing report waits for that report (or two
+hours), and the notice says whether the worker reverted its commits.
 
 A worker reports progress with `comebye report --progress [--phase
 rebase|tests|push|ci] "<text>"`. The text is the note itself (a lone `-` reads it from stdin; it

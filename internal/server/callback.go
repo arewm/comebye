@@ -239,7 +239,14 @@ func ciPhrase(ci *ledger.CI) string {
 	case ledger.CISuccess:
 		return " (CI is green)"
 	case ledger.CIFailure:
-		return " but CI FAILED: read the run with `gh run view` for the landed commit"
+		run := ": read the run with `gh run view` for the landed commit"
+		switch ci.Revert {
+		case ledger.RevertYes:
+			return " but CI FAILED (still red after a rerun), and the worker reverted its commits on the base (revert " + shortSHA(safeText(ci.RevertSHA)) + "), so its work is undone" + run
+		case ledger.RevertNo:
+			return " but CI FAILED, and the worker did NOT revert its commits: they are still on the base" + run
+		}
+		return " but CI FAILED, and the hub could not tell whether the worker reverted its commits" + run
 	}
 	return ""
 }

@@ -54,7 +54,7 @@ while IFS= read -r f; do
     tools/worker/testdata/*) lint=true; add_script fleetjourney; merge_browser=true; merge_go=true; add_pkg ./tools/worker; add_pkg ./internal/provision; add_pkg ./internal/server ;;
     # The provisioner example manifests have a Go test (deploy/kubernetes/provisioner/manifests_test.go): the Role's allow-list, the Secret lint, kustomize.
     deploy/kubernetes/provisioner/*) lint=true; merge_go=true; add_pkg ./deploy/kubernetes/provisioner ;;
-    docs/*|*.md|LICENSE|.gitignore|deploy/*) ;;                       # nothing to test
+    docs/*|*.md|LICENSE|.gitignore|.comebye.toml|deploy/*) ;;         # nothing to test (.comebye.toml: read from origin by the hub at land time)
     # CI scripts that no test job runs (the pre-landing run, the test-VM plumbing) or that only the lint job runs (the
     # selection itself, checked by select_test.sh there): lint. The rest of tools/ci (browser.sh, gotest.sh, the times,
     # the caps) shapes every test job, so it runs everything below.
