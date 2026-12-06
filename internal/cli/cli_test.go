@@ -979,7 +979,7 @@ func TestLand(t *testing.T) {
 	}
 	body := f.find("POST", "/api/hosts/laharl/agents/w3:p1/prompt").body
 	for _, want := range []string{"origin/trunk", "plain commits", "no merge commits", "Re-run the tests", "Never force-push", "Watch CI", "Clean up your branch", "Do not deploy",
-		"git log --merges origin/trunk..HEAD", "gh run list --branch trunk --limit 1", "gh run watch ID --exit-status", "gh run view ID --json conclusion", "tail",
+		"git log --merges origin/trunk..HEAD", "gh run list --branch trunk --commit SHA", "gh run rerun ID --failed", "gh run watch ID --exit-status", "gh run view ID --json conclusion", "tail",
 		"git switch --detach origin/trunk", "git ls-remote --heads origin BRANCH", "primary checkout", "UI or browser tests",
 		"commit.gpgsign", "if signing fails, stop and report", "Verified live / Unit tests only / Not verified", "counts as landed only if every commit you were approved to land is in `origin/trunk`"} {
 		if !strings.Contains(body, want) {
