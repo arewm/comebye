@@ -15,8 +15,10 @@ bare origin, a Page and its chat, park, resume, restart, GPG unlock and the coor
 throwaway hub with stand-in agents. It is the guard for hardening: a slice that makes normal use hard turns it red.
 See `tools/smoke/README.md`.
 
-Workers still land by fast-forward after the full suite on their own machine: `go test -race ./...` and
-`tools/uitest/run.sh` in both themes. Put the result in the landing report.
+Workers land by fast-forward after the **changed tier** on their own machine: `tools/ci/prelanding.sh`, this
+repository's land check (`land_check` in `.comebye.toml`, which the land prompt names). CI runs the full suite after
+the push, so a landing runs nothing more. Put the block it prints in the landing report. `--full` is for a change
+`select.sh` cannot judge, or by hand.
 
 ## Which checks does a change need?
 

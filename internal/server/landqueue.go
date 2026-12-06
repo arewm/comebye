@@ -86,11 +86,21 @@ func nameOr(e ledger.Entry) string {
 // tellUp tells a worker its turn to land has come.
 func (s *Server) tellUp(e ledger.Entry) {
 	base := QueueBase(e)
-	s.tellAgent(e.AgentID, e.AgentName, upText(base))
+	cmd := ""
+	if e.Approval != nil {
+		cmd = e.Approval.LandCmd
+	}
+	s.tellAgent(e.AgentID, e.AgentName, upText(base, cmd))
 }
 
-func upText(base string) string {
-	return "You're up: it is your turn to land on `" + base + "`. Nobody else is landing there now, and you hold the slot until you report. Do the land steps you were sent: `git fetch origin`; if `origin/" + base + "` is still the commit you last rebased and tested on, push at once, otherwise rebase onto it, re-run the tests, and push as a fast-forward. Keep telling the hub what you are doing with `comebye report --progress --phase …`. Report with `comebye report -` when you have landed, or if you cannot: that frees the slot for the next worker. The slot is released automatically if you hold it too long."
+// upText is the "You're up" message. landCmd is the repository's land check
+// (.comebye.toml land_check), "" for none.
+func upText(base, landCmd string) string {
+	retest := "re-run the tests"
+	if landCmd != "" {
+		retest = "re-run the land check, `" + landCmd + "` (CI runs the full suite; run nothing more)"
+	}
+	return "You're up: it is your turn to land on `" + base + "`. Nobody else is landing there now, and you hold the slot until you report. Do the land steps you were sent: `git fetch origin`; if `origin/" + base + "` is still the commit you last rebased and tested on, push at once, otherwise rebase onto it, " + retest + ", and push as a fast-forward. Keep telling the hub what you are doing with `comebye report --progress --phase …`. Report with `comebye report -` when you have landed, or if you cannot: that frees the slot for the next worker. The slot is released automatically if you hold it too long."
 }
 
 func (s *Server) tellAgent(id, name, text string) {

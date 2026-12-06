@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/jhjaggars/comebye/internal/gitfetch"
 	"github.com/jhjaggars/comebye/internal/ledger"
+	"github.com/jhjaggars/comebye/internal/repoconf"
 	"log"
 	"os"
 	"os/exec"
@@ -266,6 +267,33 @@ type worktreeChecks struct {
 	// RemoteGone answers checks?remote=1: whether origin no longer has the
 	// branch (nil: not asked, or origin could not be asked).
 	RemoteGone *bool `json:"remote_gone,omitempty"`
+	// LandCmd answers checks?landcmd=1: the repository's land check, read
+	// from .comebye.toml on origin's copy of the base ("" when unset or
+	// unreadable); LandCmdErr says why a land_check there was not usable.
+	LandCmd    string `json:"land_cmd,omitempty"`
+	LandCmdErr string `json:"land_cmd_error,omitempty"`
+}
+
+// landCmdOf reads land_check from .comebye.toml on origin/<base> in the
+// checkout at dir. A missing file or key is "" with no error; a key that is
+// there but unusable is "" with the reason.
+func landCmdOf(ctx context.Context, dir, base string) (cmd, why string) {
+	if base == "" || !validBranch(base) {
+		return "", ""
+	}
+	ref := "refs/remotes/origin/" + base
+	if !refExists(ctx, dir, ref) {
+		return "", ""
+	}
+	data, err := runGit(ctx, dir, "show", ref+":"+repoconf.File)
+	if err != nil {
+		return "", "" // no file on the base
+	}
+	cmd, err = repoconf.LandCheck([]byte(data))
+	if err != nil {
+		return "", err.Error()
+	}
+	return cmd, ""
 }
 
 // remoteBranchGone asks origin whether it still has branch: true when it

@@ -1937,14 +1937,28 @@ func sendPrompt(e *Env, c *client, t target, text string, queue, asJSON bool) er
 // ahead is how many landings into the same base the worker has to wait
 // for: when it is more than 0 the prompt says to wait for the hub's "you're
 // up" first (the landing queue, docs/lifecycle.md).
-func landPrompt(base string, deploy bool, branch string, ahead int) string {
+//
+// landCmd is the repository's land check (`land_check` in .comebye.toml on
+// origin/<base>, which the hub reads when it records the approval): step 2
+// and the queued text name it, and say CI runs the full suite. "" (no
+// file, no key, or an old hub) keeps the generic "all of the tests".
+func landPrompt(base string, deploy bool, branch string, ahead int, landCmd string) string {
 	var b strings.Builder
 	if ahead > 0 {
-		fmt.Fprintf(&b, "Your landing on `%s` is QUEUED: %d landing(s) are ahead of yours. Landings take turns so nobody rebases and retests because another push moved the base. Do NOT push, and do not start step 3 or later, until the hub sends you a message that starts \"You're up\". Until then you may prepare: rebase onto `origin/%s` and run the tests, so your turn is quick, but do not push, and do not report. Then wait (go idle). When you are up, `git fetch origin`: if `origin/%s` is still the commit you last rebased and tested on, push at once; if it moved, rebase again and re-run the tests (the full ones) before pushing. If you cannot land, report that with `comebye report -`: it frees the slot.\n\nThe steps, for when it is your turn:\n\n", base, ahead, base, base)
+		test, retest := "run the tests", "re-run the tests (the full ones)"
+		if landCmd != "" {
+			test = "run the land check (`" + landCmd + "`)"
+			retest = "re-run the land check (CI runs the full suite; run nothing more)"
+		}
+		fmt.Fprintf(&b, "Your landing on `%s` is QUEUED: %d landing(s) are ahead of yours. Landings take turns so nobody rebases and retests because another push moved the base. Do NOT push, and do not start step 3 or later, until the hub sends you a message that starts \"You're up\". Until then you may prepare: rebase onto `origin/%s` and %s, so your turn is quick, but do not push, and do not report. Then wait (go idle). When you are up, `git fetch origin`: if `origin/%s` is still the commit you last rebased and tested on, push at once; if it moved, rebase again and %s before pushing. If you cannot land, report that with `comebye report -`: it frees the slot.\n\nThe steps, for when it is your turn:\n\n", base, ahead, base, test, base, retest)
 	}
 	fmt.Fprintf(&b, "Your report is accepted and the user has OKed landing your work. This message is your authorisation to do exactly these steps, and nothing beyond them:\n\n")
 	fmt.Fprintf(&b, "1. `git fetch origin`, then rebase (or cherry-pick) your commits onto the latest `origin/%s` as plain commits: no merge commits, and no merge commits that exist only to carry a signature. Resolve conflicts in your own work; if one is not obviously yours to resolve, stop and report. Before pushing, check that `git log --merges origin/%s..HEAD` prints nothing. Sign commits only as the repository's git config says (`commit.gpgsign`); if signing fails, stop and report (first, if GPG is only locked, run `comebye gpg unlock`, wait for `comebye gpg status` to say unlocked, and retry): never push unsigned commits to a repository that wants them signed, and never add a merge commit to carry a signature.\n", base, base)
-	b.WriteString("2. Re-run the tests (and vet/format checks) on the rebased result: all of the project's tests, including its documented UI or browser tests (see its docs or CLAUDE.md), not only the Go or unit ones. If they fail, stop and report; do not push.\n")
+	if landCmd != "" {
+		fmt.Fprintf(&b, "2. Run this repository's land check on the rebased result: `%s` (its `.comebye.toml` on `origin/%s` names it). CI runs the full suite; run nothing more. If the check fails, stop and report; do not push.\n", landCmd, base)
+	} else {
+		b.WriteString("2. Re-run the tests (and vet/format checks) on the rebased result: all of the project's tests, including its documented UI or browser tests (see its docs or CLAUDE.md), not only the Go or unit ones. If they fail, stop and report; do not push.\n")
+	}
 	fmt.Fprintf(&b, "3. Push as a fast-forward of `%s` (`git push origin HEAD:%s`). Never force-push, never rewrite pushed history. If the push is rejected because %s moved, fetch, rebase again and re-test; do not force.\n", base, base, base)
 	fmt.Fprintf(&b, "4. Watch CI for the pushed commit until it finishes: `gh run list --branch %s --limit 1` gives the run ID for your push (check that it is your commit's run), then `gh run watch ID --exit-status`. If the watch might outlast a tool timeout, run it in the background and wait for it to finish. Confirm the result with `gh run view ID --json conclusion`: do not pipe the watch through `tail` or the like, which hides its exit status. If CI fails, report the failure; do not push fixes unasked.\n", base)
 	fmt.Fprintf(&b, "5. Clean up your branch: detach your worktree first (`git switch --detach origin/%s`), then delete the local branch (`git branch -D BRANCH`; it is merged, but your SHAs may differ from the pushed ones). Delete the remote branch only if `git ls-remote --heads origin BRANCH` shows it; if you never pushed it, there is nothing to delete. The worktree stays; the session is removed separately.\n", base)
@@ -2103,6 +2117,11 @@ func cmdLand(e *Env, args []string) error {
 		return err
 	}
 	var lr struct {
+		Entry struct {
+			Approval *struct {
+				LandCmd string `json:"land_cmd"`
+			} `json:"approval"`
+		} `json:"entry"`
 		Queue *struct {
 			Ahead int  `json:"ahead"`
 			Turn  bool `json:"turn"`
@@ -2113,10 +2132,14 @@ func cmdLand(e *Env, args []string) error {
 	if lr.Queue != nil && !lr.Queue.Turn {
 		ahead = max(lr.Queue.Ahead, 1)
 	}
+	landCmd := ""
+	if a := lr.Entry.Approval; a != nil {
+		landCmd = a.LandCmd
+	}
 	if ahead > 0 && !*asJSON {
 		fmt.Fprintf(e.Stdout, "Queued: %d landing(s) ahead on %s. The hub tells %s when it is up.\n", ahead, *base, t.label())
 	}
-	if err := sendPrompt(e, c, t, landPrompt(*base, *deploy, strings.TrimSpace(*branch), ahead), *queue, *asJSON); err != nil {
+	if err := sendPrompt(e, c, t, landPrompt(*base, *deploy, strings.TrimSpace(*branch), ahead, landCmd), *queue, *asJSON); err != nil {
 		if _, cerr := c.raw("POST", "/api/landings", nil, map[string]any{"agent_id": t.ID, "cancel": true}); cerr != nil {
 			return fmt.Errorf("%w (and undoing the landing failed: %v; its entry still says landing)", err, cerr)
 		}

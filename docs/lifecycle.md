@@ -611,13 +611,25 @@ a report, and it sends the standard land prompt:
 1. fetch, then rebase or cherry-pick onto the latest `origin/<base>` as
    plain commits: no merge commits, none that exist only to carry a
    signature;
-2. re-run all the project's tests (Go, vet, format, `tools/uitest/run.sh`);
+2. run the repository's land check on the rebased result (see *Land check*
+   below), or, when it names none, all the project's tests;
 3. push as a fast-forward of `<base>` (never force, never rewrite pushed
    history; if the push is rejected, fetch, rebase and re-test);
 4. watch CI for that commit to the end;
 5. delete its local and pushed branch, keeping the worktree;
 6. report with `comebye report -`: the landed SHAs and the test and CI
    results.
+
+**Land check.** A repository names what a landing runs before it pushes
+in `.comebye.toml` at its root: `land_check = "tools/ci/prelanding.sh"`
+(comebye's own: the changed tier, [test-tiers.md](test-tiers.md)). When
+`comebye land` records the approval, the hub reads the file from
+`origin/<base>` in the worker's checkout (what is pushed, not the
+worker's branch) and keeps it on the approval (`approval.land_cmd`).
+Step 2, the queued text and the hub's *You're up* then name that command
+and say "CI runs the full suite; run nothing more". With no file, no key,
+or a value it cannot use (not a one-line quoted string; the hub logs why),
+the prompt keeps the generic "all of the project's tests".
 
 When the landing report arrives (the entry is `landing`), the hub runs the
 removal checks on the worker's host. If every commit is in
@@ -655,7 +667,7 @@ shows `queued #2` and `landing now`). *Decided:* the hub orders and
 announces turns, the worker still lands its own plain commits; no merge
 queue and no merge commits. Not done (v1): a worker whose session vanished
 holds its slot until the timeout; waiting workers prepare by rebasing and
-running the full tests, not a subset.
+running the land check (or the full tests, when the repository names none).
 
 **Signed commits.** The worker signs as the repository's git config says
 (`commit.gpgsign`). If signing fails because the host's GPG key is locked,
@@ -665,9 +677,9 @@ passkey, never a duplicate; see [security.md](security.md)), waits until
 stops and reports rather than pushing unsigned commits or adding merge commits
 to carry a signature.
 
-**Land modes (planned).** A repository can say how its work lands, in a
-file at its root (`.comebye.toml`, `land = "push" | "pr" | "none"`); with
-no file it is `push`:
+**Land modes (planned).** A repository can say how its work lands, in the
+same file (`.comebye.toml`, `land = "push" | "pr" | "none"`); with no file
+it is `push`:
 
 - `push`: the flow above;
 - `pr`: push the branch, open a PR, and watch it until it merges. The

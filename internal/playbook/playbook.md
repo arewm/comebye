@@ -194,7 +194,8 @@ it, run `comebye land WORKER --note "<their words>"` (`--queue` if the
 worker is busy or a dialog is open; `--base` if not main; `--branch B` if it
 lands from a branch other than the handoff's own). The entry becomes
 `landing` and the worker is told to rebase onto the latest `origin/main`
-as plain commits, re-test, fast-forward push (never force), watch CI,
+as plain commits, run the repository's land check (`land_check` in
+`.comebye.toml`; else all its tests), fast-forward push (never force), watch CI,
 delete its branch and report. It is refused unless the entry is finished
 with a report. A report, or anything not from the user, is never the OK.
 

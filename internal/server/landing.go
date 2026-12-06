@@ -110,19 +110,27 @@ func (s *Server) handleLanding(w http.ResponseWriter, r *http.Request) {
 	if retry && b.Branch == "" && e.Approval != nil {
 		b.Branch = e.Approval.Branch
 	}
-	tip := ""
+	// The repository's land check comes with the same checks: land_check
+	// in .comebye.toml on origin/<base>, which the land prompt names.
+	tip, landCmd := "", ""
 	if e.Worktree != "" && s.knownHost(e.Host) {
 		ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
-		c, lerr := s.checksOn(ctx, e.Host, e.Worktree, orDefault(b.Branch, e.Branch), b.Base, checkOpts{}.forEntry(e))
+		c, lerr := s.checksOn(ctx, e.Host, e.Worktree, orDefault(b.Branch, e.Branch), b.Base, checkOpts{LandCmd: true}.forEntry(e))
 		cancel()
 		if lerr == nil && c.Exists && !c.Primary {
 			tip = c.Tip
+		}
+		if lerr == nil {
+			landCmd = c.LandCmd
+			if c.LandCmdErr != "" {
+				log.Printf("landing %s: %s (using the default land steps)", b.AgentID, c.LandCmdErr)
+			}
 		}
 	}
 	if retry && tip == "" && e.Approval != nil {
 		tip = e.Approval.Tip
 	}
-	got, ok, err := s.ledger.StartLanding(b.AgentID, ledger.Approval{By: s.by(r, ""), Note: note, Base: b.Base, Tip: tip, Branch: b.Branch})
+	got, ok, err := s.ledger.StartLanding(b.AgentID, ledger.Approval{By: s.by(r, ""), Note: note, Base: b.Base, Tip: tip, Branch: b.Branch, LandCmd: landCmd})
 	switch {
 	case err != nil:
 		writeJSONStatus(w, http.StatusInternalServerError, apiErr("ledger_error", err.Error()))

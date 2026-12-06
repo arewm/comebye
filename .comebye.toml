@@ -1,0 +1,6 @@
+# How work lands in this repository (docs/lifecycle.md, "Land check").
+#
+# land_check: what a landing worker runs on its rebased commits before it
+# pushes. The land prompt names it, read from this file on origin/<base>.
+# CI runs the full suite after the push (docs/test-tiers.md).
+land_check = "tools/ci/prelanding.sh"

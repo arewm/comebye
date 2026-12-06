@@ -278,6 +278,11 @@ type Approval struct {
 	// own (a follow-on task the worker did on a new branch): the landing
 	// check looks at it instead of the entry's branch.
 	Branch string `json:"branch,omitempty"`
+	// LandCmd is the repository's land check (`land_check` in .comebye.toml
+	// on origin/<base>, read when the landing was approved): what the land
+	// prompt and the "You're up" message tell the worker to run before
+	// pushing. "" when the repository names none.
+	LandCmd string `json:"land_cmd,omitempty"`
 	// ReportedAt is when the worker had reported the work being landed
 	// (the entry's FinishedAt then), restored if the landing is cancelled.
 	ReportedAt *time.Time `json:"reported_at,omitempty"`

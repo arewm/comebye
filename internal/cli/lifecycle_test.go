@@ -15,7 +15,7 @@ func TestTemplateAndLandPromptAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	tmpl := string(src)
-	land := landPrompt("main", false, "", 0)
+	land := landPrompt("main", false, "", 0, "")
 	for _, rule := range []struct{ template, land string }{
 		{"fast-forward pushes only", "Push as a fast-forward"},
 		{"never force-push", "Never force-push"},
@@ -43,14 +43,38 @@ func TestTemplateAndLandPromptAgree(t *testing.T) {
 }
 
 func TestLandPromptWaitsWhenQueued(t *testing.T) {
-	up := landPrompt("main", false, "", 0)
+	up := landPrompt("main", false, "", 0, "")
 	if strings.Contains(up, "QUEUED") || !strings.Contains(up, "You hold the landing slot") {
 		t.Fatalf("first in line should land now: %q", up)
 	}
-	q := landPrompt("main", false, "", 2)
+	q := landPrompt("main", false, "", 2, "")
 	for _, want := range []string{"QUEUED: 2 landing(s) are ahead", "You're up", "Do NOT push", "moved, rebase again"} {
 		if !strings.Contains(q, want) {
 			t.Errorf("queued prompt lacks %q", want)
 		}
+	}
+}
+
+// A repository's land check (.comebye.toml land_check, read by the hub)
+// replaces "all of the project's tests" in step 2 and the queued text.
+func TestLandPromptNamesLandCheck(t *testing.T) {
+	plain := landPrompt("main", false, "", 2, "")
+	if !strings.Contains(plain, "all of the project's tests") || strings.Contains(plain, "run nothing more") {
+		t.Fatalf("no land check should keep the generic steps: %q", plain)
+	}
+	for _, ahead := range []int{0, 2} {
+		p := landPrompt("main", false, "", ahead, "tools/ci/prelanding.sh")
+		for _, want := range []string{"2. Run this repository's land check on the rebased result: `tools/ci/prelanding.sh`", "`.comebye.toml` on `origin/main`", "CI runs the full suite; run nothing more"} {
+			if !strings.Contains(p, want) {
+				t.Errorf("ahead %d: prompt lacks %q", ahead, want)
+			}
+		}
+		if strings.Contains(p, "all of the project's tests") || strings.Contains(p, "the full ones") {
+			t.Errorf("ahead %d: prompt still asks for the full suite: %q", ahead, p)
+		}
+	}
+	q := landPrompt("main", false, "", 2, "tools/ci/prelanding.sh")
+	if !strings.Contains(q, "rebase onto `origin/main` and run the land check (`tools/ci/prelanding.sh`)") || !strings.Contains(q, "rebase again and re-run the land check") {
+		t.Errorf("queued text: %q", q)
 	}
 }

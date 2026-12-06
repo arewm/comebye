@@ -30,6 +30,11 @@ welcome.
   ```
 
   CI runs the same checks.
+- **Before landing** (a fast-forward push to main), run the land check,
+  `tools/ci/prelanding.sh`: the changed tier, the checks your changes need
+  (see [docs/test-tiers.md](docs/test-tiers.md)). It is `land_check` in
+  `.comebye.toml`, so comebye's land prompt names it. CI runs the full
+  suite after the push; run nothing more.
 - **Security-sensitive changes** (authentication, anything that widens what
   the API can do, new key inputs) need a clear explanation of the risk in
   the PR description. Report vulnerabilities privately; see
