@@ -289,7 +289,7 @@ await check("mark: row menu opens an in-app sheet (no window.prompt) and marks w
   await page.locator("#mk-reason").fill("merged and deployed");
   await page.locator("#mk-go").click();
   await page.waitForFunction(() => document.querySelector("#mk")?.hidden, null, { timeout: 5000 });
-  await page.waitForFunction(() => /Ready to remove \(1\)/.test(document.querySelector("#rtr-banner")?.textContent || ""), null, { timeout: 8000 });
+  await page.waitForFunction(() => { const b = document.querySelector("#lf-rtr"); return b && !b.hidden && b.getAttribute("aria-label") === "Ready to remove, 1 open"; }, null, { timeout: 8000 }); // the phone's trash can, with its count
   await page.waitForFunction((p) => document.querySelector(`#agents .agent[data-id$="${p}"]`)?.classList.contains("marked"), PANES.alpha, { timeout: 8000 });
   const lbl = await rowOf(PANES.alpha).locator(".row-more").getAttribute("aria-label");
   if (!/^Unmark/.test(lbl)) throw new Error("aria-label " + lbl);
@@ -334,7 +334,7 @@ await check("mark: Unmark tapped while the mark is still being saved is not drop
     await rowOf(PANES.alpha).locator(".row-more").click();
     await page.locator("#row-mark").click();
     await page.locator("#mk-go").click();
-    await page.waitForFunction(() => /Ready to remove \(1\)/.test(document.querySelector("#rtr-banner")?.textContent || ""), null, { timeout: 8000 });
+    await page.waitForFunction(() => { const b = document.querySelector("#lf-rtr"); return b && !b.hidden && b.getAttribute("aria-label") === "Ready to remove, 1 open"; }, null, { timeout: 8000 }); // the phone's trash can, with its count
     await page.evaluate((p) => { location.hash = "#/agent/" + encodeURIComponent(p); }, PANES.alpha);
     await page.waitForSelector("#d-markbar .lg-chip.rtr", { state: "visible", timeout: 8000 });
     if (!(await page.evaluate(() => ledgerOpt.busyKeys().length))) throw new Error("the save was not on the wire: the check does not test what it says");
@@ -494,7 +494,7 @@ await check("theme: System paints the OS scheme (Comebye Light/Dark) on load; th
   await page.keyboard.press("Escape");
   await page.waitForSelector("#theme-panel", { state: "hidden" });
 });
-await check("fleet menu: the sweep and review items are gone; the removals banner opens #/remove", async () => {
+await check("fleet menu: the sweep and review items are gone; the phone's trash can (not the banner) opens #/remove", async () => {
   if (await page.locator("#sweep-open, #f-sweep, #f-review").count()) throw new Error("a sweep/review item is still in the page");
   if ((await page.locator("#agents, main").first().innerText()).includes("Sweep for finished agents")) throw new Error("sweep row text still on the main screen");
   // Mark one agent so the banner shows.
@@ -502,9 +502,16 @@ await check("fleet menu: the sweep and review items are gone; the removals banne
   await page.locator("#row-mark").click();
   await page.waitForSelector("#mk", { state: "visible" });
   await page.locator("#mk-go").click();
-  await page.waitForFunction(() => /Ready to remove \(1\)/.test(document.querySelector("#rtr-banner")?.textContent || ""), null, { timeout: 8000 });
-  if (!(await page.locator("#rtr-banner").innerText()).includes("Ready to remove (1)")) throw new Error("banner text");
-  await page.locator("#rtr-banner").click();
+  await page.waitForFunction(() => { const b = document.querySelector("#lf-rtr"); return b && !b.hidden && b.getAttribute("aria-label") === "Ready to remove, 1 open"; }, null, { timeout: 8000 }); // the phone's trash can, with its count
+  // The desktop nav row's icon on the phone: the same trash can and count, a 44px target in the filter row, and no banner.
+  if (await page.locator("#rtr-banner").isVisible()) throw new Error("the old Ready to remove banner shows beside the trash can");
+  const ic = await page.evaluate(() => {
+    const b = document.querySelector("#lf-rtr"), r = b.getBoundingClientRect(), row = document.querySelector(".lf-top").getBoundingClientRect();
+    return { w: r.width, h: r.height, inRow: r.left >= row.left && r.right <= row.right + 0.5 && r.right <= innerWidth,
+      path: b.querySelector("svg path")?.getAttribute("d"), badge: b.querySelector(".badge")?.textContent };
+  });
+  if (ic.w < 44 || ic.h < 44 || !ic.inRow || ic.badge !== "1" || ic.path !== "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13") throw new Error("trash can " + JSON.stringify(ic));
+  await page.locator("#lf-rtr").click();
   await page.waitForSelector("#review", { state: "visible", timeout: 5000 });
   if ((await page.evaluate(() => location.hash)) !== "#/remove") throw new Error("hash " + (await page.evaluate(() => location.hash)));
   await page.locator("#rv-close").click();
@@ -1293,7 +1300,7 @@ await check("pages: the rows above the list open the pages; the open one is mark
     for (const want of ["Status", "To do", "Search"]) if (!rows.includes(want)) throw new Error("rows " + JSON.stringify(rows));
     const [n, l] = await Promise.all([geo("#nav"), geo("#agents")]);
     if (!n.shown || n.x !== 0 || n.y > l.y) throw new Error("the rows are not above the agent list: " + JSON.stringify([n, l]));
-    if (await page.locator("#rtr-banner").isVisible()) throw new Error("the removal banner shows beside its row");
+    if (await page.locator("#rtr-banner").isVisible() || await page.locator("#lf-rtr").isVisible()) throw new Error("the removal banner or the phone's trash can shows beside its row");
     await page.locator('#agents .agent[data-id$="w1:p1"]').first().click();
     await page.waitForSelector("#detail", { state: "visible" });
     await idle();

@@ -3218,8 +3218,20 @@ function projectHTML(name, list, mode = "project") {
 function renderRemovalBanner() {
   const b = $("rtr-banner");
   const n = ledger.on ? ledger.marked.size : 0;
-  // On the phone the banner is the way into the page, so at zero it offers the sweep (the desktop has the sidebar entry and hides it).
-  b.hidden = !ledger.on;
+  // On the phone, marked sessions show as the desktop nav row's trash can with its count, at the end of the filter row
+  // (shown while there are agents). Otherwise the banner is the way into the page, so at zero it offers the sweep (the
+  // desktop has the sidebar entry and hides both).
+  const icon = $("lf-rtr");
+  const iconOn = !!(icon && n && state.agents.length);
+  if (icon) {
+    icon.hidden = !iconOn;
+    const lbl = `Ready to remove, ${n} open`;
+    if (iconOn && icon.getAttribute("aria-label") !== lbl) {
+      icon.setAttribute("aria-label", lbl);
+      patchHTML(icon, `${NAV_ICON.removals}<span class="badge" aria-hidden="true">${n}</span>`);
+    }
+  }
+  b.hidden = !ledger.on || iconOn;
   b.classList.toggle("quiet", !n);
   if (ledger.on) patchHTML(b, `${n ? `Ready to remove (${n})` : "Look for finished agents"}<span class="ln-chev" aria-hidden="true">›</span>`);
   renderFleetMenu();
@@ -17655,6 +17667,7 @@ window.addEventListener("DOMContentLoaded", () => {
   }
 
   $("rtr-banner").addEventListener("click", openReview);
+  $("lf-rtr").addEventListener("click", openReview);
   $("rv-close").addEventListener("click", closeReview);
   $("rv-sweep").addEventListener("click", () => { if (!sweep.busy && !review.busy) runSweep(true); });
   $("rv-sweepbox").addEventListener("click", (ev) => {

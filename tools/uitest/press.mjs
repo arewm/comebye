@@ -161,7 +161,7 @@ const KINDS = [
   ["list", "#/list", ".agent", [
     ["agent row (idle)", ".agent.idle"], ["agent row (blocked)", ".agent.blocked"], ["agent row (working)", ".agent.working"],
     ["row kebab", ".row-more"], ["group header", "button.proj-head"], ["header icon", "#btn-cmds"], ["filter tab", ".lf-tab"],
-    ["ready-to-remove banner", "#rtr-banner"], ["to-do toggle", ".td-toggle"],
+    ["ready-to-remove banner", "#rtr-banner"], ["ready-to-remove trash can", "#lf-rtr"], ["to-do toggle", ".td-toggle"],
   ]],
   ["todo", "#/todo", ".td-row", [["to-do row", ".td-row"]]],
   ["agent", "#/list", ".agent", [["back", "#back"], ["send", "#btn-send"], ["agent kebab", "#d-more"], ["side panel button", "#sp-btn"]], async () => {
@@ -205,7 +205,8 @@ for (const [screen, hash, ready, kinds, setup, when] of KINDS) {
       await go(hash, ready);
       if (setup) await setup();
       // The banner only shows while a session is marked ready to remove; another script on the shared server may have removed it.
-      if (sel === "#rtr-banner" && !(await page.locator(sel).isVisible())) { console.log("     (no session is marked ready to remove: banner not shown)"); return; }
+      // The trash can shows only while one is (the banner then gives way to it, and at zero says "Look for finished agents").
+      if ((sel === "#rtr-banner" || sel === "#lf-rtr") && !(await page.locator(sel).isVisible())) { console.log(`     (${sel} not shown: it depends on whether a session is marked ready to remove)`); return; }
       await gesture(() => press(name, sel));
     });
   }

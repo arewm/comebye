@@ -315,6 +315,12 @@
     .lf-top .lf-box { flex: 1 1 0; }
     .gb-btn { flex: none; display: inline-flex; align-items: center; gap: var(--sp-4); max-width: 55%; min-height: var(--hit-36); padding: 0 var(--sp-10); border-radius: var(--r-pill); background: var(--panel); border: 1px solid var(--border); color: var(--text); font: inherit; font-size: var(--fs-13); font-weight: 600; white-space: nowrap; cursor: pointer; }
     .gb-btn .gb-k { color: var(--muted); font-weight: 500; }
+    /* The phone's Ready to remove: the desktop nav row's trash can and count, at the end of the filter row (the nav row is desktop only). */
+    .lf-rtr { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: var(--hit-44); height: var(--hit-44); margin: calc((var(--hit-36) - var(--hit-44)) / 2) 0; padding: 0; background: none; border: 0; border-radius: var(--r-10); cursor: pointer; }
+    .lf-rtr[hidden] { display: none; }
+    .lf-rtr svg { width: 22px; height: 22px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .lf-rtr .badge { position: absolute; top: 2px; right: 2px; min-width: 16px; padding: 0 var(--sp-4); border-radius: var(--r-10); background: var(--orange); color: var(--on-orange); font-size: var(--fs-11); font-weight: 700; text-align: center; line-height: 16px; }
+    @media (hover: hover) { .lf-rtr:hover { background: var(--bg-hover); } }
     .gb-btn .gb-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .gb-btn .chev { flex: none; font-size: var(--fs-12); color: var(--muted); }
     .gb-btn[data-set] { background: var(--chip-blue); border-color: var(--blue); color: var(--blue); }
@@ -2130,7 +2136,7 @@
       body.view-todo #p-todo, body.view-status #p-status { display: flex; }
       #f-pages, #f-usage, #f-peers, #f-settings { display: none !important; } /* the icon row above the list has them */
       #f-status, #st-screen { display: none !important; }
-      #rtr-banner, #btn-recall { display: none !important; } /* the Ready to remove and Search rows replace them */
+      #rtr-banner, #lf-rtr, #btn-recall { display: none !important; } /* the Ready to remove and Search rows replace them */
       #list { min-height: 0; }
       #list, #list main { display: contents !important; }
       #list header { grid-column: 1; grid-row: 1; gap: var(--sp-4); padding-left: var(--sp-14); padding-right: var(--sp-14); }
@@ -3696,7 +3702,7 @@
       <div class="tp-hint" id="tp-hint" aria-live="polite"></div>
       <div class="tp-sys" id="tp-sys" hidden></div>
     </section>
-    <main><nav id="nav" class="pnav" aria-label="Pages"></nav><div id="host-filter" class="hp-bar" hidden></div><div id="list-filter" class="lf" hidden><div class="lf-top"><div class="lf-box"><input id="lf-q" type="search" class="lf-q" placeholder="Filter by name, branch or repo" aria-label="Filter agents by name, branch or repo" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><kbd class="lf-key" aria-hidden="true">f</kbd><button type="button" id="lf-x" class="lf-x" aria-label="Clear the filter" hidden>&times;</button></div><button type="button" id="gb-btn" class="gb-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="gb-pop" title="Group the list by"><span class="gb-k">Group</span><span class="gb-label" id="gb-label">Project</span><span class="chev" aria-hidden="true">&#9662;</span></button></div><div class="lf-tabs" id="lf-tabs" role="group" aria-label="Show agents by status"></div></div><section id="todo" class="todo" aria-label="To do" hidden></section><section id="plans" class="plans" aria-label="Plans" hidden></section><button type="button" id="rtr-banner" class="rtr-banner" hidden></button><div id="agents"></div></main>
+    <main><nav id="nav" class="pnav" aria-label="Pages"></nav><div id="host-filter" class="hp-bar" hidden></div><div id="list-filter" class="lf" hidden><div class="lf-top"><div class="lf-box"><input id="lf-q" type="search" class="lf-q" placeholder="Filter by name, branch or repo" aria-label="Filter agents by name, branch or repo" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"><kbd class="lf-key" aria-hidden="true">f</kbd><button type="button" id="lf-x" class="lf-x" aria-label="Clear the filter" hidden>&times;</button></div><button type="button" id="gb-btn" class="gb-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="gb-pop" title="Group the list by"><span class="gb-k">Group</span><span class="gb-label" id="gb-label">Project</span><span class="chev" aria-hidden="true">&#9662;</span></button><button type="button" id="lf-rtr" class="lf-rtr" aria-label="Ready to remove" hidden></button></div><div class="lf-tabs" id="lf-tabs" role="group" aria-label="Show agents by status"></div></div><section id="todo" class="todo" aria-label="To do" hidden></section><section id="plans" class="plans" aria-label="Plans" hidden></section><button type="button" id="rtr-banner" class="rtr-banner" hidden></button><div id="agents"></div></main>
     <div id="keybar" class="keybar"><span id="kb-mode" class="kb-mode" data-mode="NAV" role="status" aria-label="Keyboard mode">NAV</span><button type="button" id="kb-open" class="kb-hint" aria-label="Open the command palette"><span id="kb-hint"></span></button></div>
     <button type="button" id="list-rail" class="list-rail" aria-label="Expand the list" aria-controls="agents" aria-expanded="false" title="Expand the list ( [ )">
       <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9.5 4.5v15M13 9.5l2.5 2.5-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
