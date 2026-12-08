@@ -1073,10 +1073,14 @@ func (s *Server) deliverTodoNotices(agents []herdr.AgentInfo) {
 			continue
 		}
 		var owner *ledger.Ref
+		project := ""
 		if it.Waiting != nil {
 			owner = &ledger.Ref{AgentID: it.Waiting.ID, Name: it.Waiting.Name}
+			if !s.isCoordinatorID(it.Waiting.ID) {
+				project, _ = s.projectOfID(it.Waiting.ID)
+			}
 		}
-		rt := s.routeCoordinator(owner)
+		rt := s.routeCoordinator(owner, project)
 		if rt.Agent == nil {
 			continue // its coordinator is busy or not known yet: later
 		}

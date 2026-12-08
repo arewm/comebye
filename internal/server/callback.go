@@ -56,6 +56,9 @@ type cbJob struct {
 	// it is claimed before a send, so one subject goes out once.
 	subject string
 	replyTo *ledger.Ref
+	// project is what the notice is about: the fallback goes only to a
+	// coordinator whose scope covers it (scope.go).
+	project string
 	cb      *ledger.Callback
 	ready   bool // what the notice points at exists (a captured report)
 	text    func(standIn bool) string
@@ -89,7 +92,7 @@ func (s *Server) deliverCallbacks(agents []herdr.AgentInfo) {
 	for _, e := range s.ledger.PendingCallbacks() {
 		e := e
 		jobs = append(jobs, cbJob{
-			key: e.ID, subject: finishSubject(e), replyTo: e.ReplyTo, cb: e.Callback, ready: !e.ReportPending(),
+			key: e.ID, subject: finishSubject(e), replyTo: e.ReplyTo, cb: e.Callback, ready: !e.ReportPending(), project: e.RepoName,
 			text:    func(standIn bool) string { return callbackText(e, standIn) },
 			hold:    func(ctx context.Context) string { return s.holdFinished(ctx, e, time.Now()) },
 			routine: func() (string, string, string, bool) { return routineLine(e) },
@@ -107,7 +110,7 @@ func (s *Server) deliverCallbacks(agents []herdr.AgentInfo) {
 	for _, p := range s.ledger.PendingPlanCallbacks() {
 		p := p
 		jobs = append(jobs, cbJob{
-			key: "plan/" + p.ID, subject: "plan/" + p.ID + "/" + itoa(int(p.Callback.At.Unix())), replyTo: p.ReplyTo, cb: p.Callback, ready: true,
+			key: "plan/" + p.ID, subject: "plan/" + p.ID + "/" + itoa(int(p.Callback.At.Unix())), replyTo: p.ReplyTo, cb: p.Callback, ready: true, project: s.planProject(p),
 			text:  func(standIn bool) string { return s.planNoticeText(p, standIn) },
 			tried: func() { s.logLedger(s.ledger.PlanCallbackTried(p.ID, p.Callback.At)) },
 			done: func(state, to string) {
@@ -126,7 +129,7 @@ func (s *Server) deliverCallbacks(agents []herdr.AgentInfo) {
 		if !j.ready {
 			continue
 		}
-		target, standIn, gone := callbackTarget(j.replyTo, j.cb, agents, now, s.routeCoordinator)
+		target, standIn, gone := callbackTarget(j.replyTo, j.cb, agents, now, func(o *ledger.Ref) coordRoute { return s.routeCoordinator(o, j.project) })
 		if target == nil {
 			continue
 		}

@@ -549,7 +549,8 @@ func (s *Server) sendNotice(agents []herdr.AgentInfo, it QueuedPrompt, now time.
 	if from == nil && s.isCoordinatorID(it.FromID) {
 		// The sending coordinator is gone: the pool is told, and it says whose
 		// prompt this was.
-		rt := s.routeCoordinator(&ledger.Ref{AgentID: it.FromID})
+		project, _ := s.projectOfID(it.Agent)
+		rt := s.routeCoordinator(&ledger.Ref{AgentID: it.FromID}, project)
 		from, gone = rt.Agent, rt.Gone
 	}
 	if from == nil || !canTakePrompt(*from) {
@@ -665,7 +666,7 @@ func (s *Server) handleQueueAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	{
 		project, a := s.projectOfID(b.Agent)
-		if f := s.checkSend(r.Context(), callerOf(r), a, project, b.Text, b.Approved); f != nil {
+		if f := s.checkSend(r.Context(), callerOf(r), a, project, b.Text, b.Approved, true); f != nil {
 			writeSideRefusal(w, f)
 			return
 		}

@@ -309,6 +309,18 @@ host, another model, a different command): ask the user with `comebye todo
 add`, naming the project and the side. Labels are the user's alone;
 `comebye labels propose` files them for the user to confirm.
 
+## Scope
+
+Once labels exist, you have a scope (`comebye coordinator list` shows it):
+`all`, a side, or some projects. The hub refuses, with `out_of_scope`, a
+handoff, prompt, queued prompt, model switch, release, cancel or loop on a
+project outside it, and reads of agents outside it. With no scope you are
+read-only: you may read, not write. Do not work around it (another
+coordinator, another command): ask the user with `comebye todo add`. Your
+scope is the user's alone to change; never run `comebye coordinator scope`,
+`comebye labels set` or any `--login` command yourself (the hub refuses them
+from an agent with `agent_origin`).
+
 ## Force-pushes and filter deletes
 
 Never grant a force-push or hand over a `kubectl delete` with `-l`,

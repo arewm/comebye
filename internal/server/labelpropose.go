@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -254,7 +255,73 @@ func (s *Server) propose(ctx context.Context, seeds *Labels) []proposalItem {
 			items = append(items, proposalItem{Kind: "project", Name: p, Why: "not enough is labelled to guess; closed to work-side agents while unlabelled"})
 		}
 	}
+	// Coordinators with no scope: confirming gives each one by its side.
+	for _, id := range s.unscopedCoordinators() {
+		items = append(items, proposalItem{Kind: "coordinator", Name: id, Why: "it has no scope, which is read-only once labels exist: confirming gives it scope all if it is personal-side under these labels, else work"})
+	}
 	return items
+}
+
+// unscopedCoordinators are the live coordinators' ids that have no scope.
+func (s *Server) unscopedCoordinators() []string {
+	var out []string
+	if s.roles == nil {
+		return out
+	}
+	live := map[string]bool{}
+	for _, a := range s.fleet.Agents() {
+		live[a.ID] = true
+	}
+	for id, r := range s.liveRoles() {
+		if r.Role == RoleCoordinator && r.Scope.empty() && live[id] {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// coordOverrideLine is a confirming answer's line that sets a coordinator's
+// scope: coordinator NAME SCOPE.
+var coordOverrideLine = regexp.MustCompile(`^\s*[-*]?\s*coordinator\s+` + "`?" + `([^\s` + "`" + `]+)` + "`?" + `\s+(\S+)\s*$`)
+
+// scopeUnscoped gives every live coordinator with no scope one under the
+// labels just confirmed: all when it is personal-side, work when it is
+// work-side, or what an override line says.
+func (s *Server) scopeUnscoped(ctx context.Context, l *Labels, overrides, by string) {
+	set := map[string]*Scope{}
+	for _, line := range strings.Split(overrides, "\n") {
+		if m := coordOverrideLine.FindStringSubmatch(line); m != nil {
+			if sc, err := ParseScope(m[2]); err == nil {
+				set[m[1]] = sc
+			}
+		}
+	}
+	ids := s.unscopedCoordinators()
+	for _, a := range s.fleet.Agents() {
+		if !slices.Contains(ids, a.ID) {
+			continue
+		}
+		side, _ := s.agentSide(ctx, l, a)
+		sc := ScopeAll()
+		if side == SideWork {
+			sc = &Scope{Sides: []Side{SideWork}}
+		}
+		if o, ok := set[a.ID]; ok {
+			sc = o
+		} else if o, ok := set[a.Name]; ok && a.Name != "" {
+			sc = o
+		}
+		if l.compatible(side, sc) != "" {
+			log.Printf("labels: coordinator %s: scope %s does not suit its %s side; left read-only", a.ID, sc, side)
+			continue
+		}
+		if err := s.roles.setScope(a.ID, sc); err != nil {
+			log.Printf("labels: coordinator %s: %v", a.ID, err)
+			continue
+		}
+		log.Printf("labels: coordinator %s given scope %s (%s-side) by %s's confirmation", a.ID, sc, side, by)
+	}
 }
 
 // proposalTable is the to-do's context: the items as a Markdown table, and
@@ -268,7 +335,10 @@ func proposalTable(items []proposalItem) string {
 	shown := 0
 	for _, it := range items {
 		guess := string(it.Side)
-		if guess == "" {
+		switch {
+		case it.Kind == "coordinator":
+			guess = "scope by side"
+		case guess == "":
 			guess = "ask"
 		}
 		row := "| " + it.Kind + " | `" + it.Name + "` | " + guess + " | " + it.Why + " |\n"
@@ -281,7 +351,7 @@ func proposalTable(items []proposalItem) string {
 	if shown < len(items) {
 		fmt.Fprintf(&b, "\n%d more rows are not shown: `comebye labels` lists the whole proposal.\n", len(items)-shown)
 	}
-	b.WriteString("\n1. **Confirm**: write these labels; the side check turns on. Rows marked *ask* stay unlabelled. To set or change a row, add lines after ok 1 like `project NAME personal` or `host NAME work`.\n")
+	b.WriteString("\n1. **Confirm**: write these labels; the side check turns on. Rows marked *ask* stay unlabelled. To set or change a row, add lines after ok 1 like `project NAME personal` or `host NAME work`; `coordinator NAME SCOPE` gives a coordinator another scope (all, work, personal, project:NAME, read-only).\n")
 	b.WriteString("2. **Not now**: nothing is written; the check stays off.\n\n")
 	b.WriteString("My recommendation: ok 1\n")
 	return b.String()
@@ -397,7 +467,7 @@ func (s *Server) confirmProposal(ctx context.Context, overrides, by string) (*La
 		l = &Labels{Rule: RuleOneWay}
 	}
 	for _, it := range p.Items {
-		if it.Side == "" {
+		if it.Side == "" || it.Kind == "coordinator" {
 			continue
 		}
 		setLabel(l, it.Kind, it.Name, it.Side)
@@ -415,6 +485,7 @@ func (s *Server) confirmProposal(ctx context.Context, overrides, by string) (*La
 		return nil, err
 	}
 	log.Printf("labels: proposal confirmed by %s: rev %d (%d projects, %d hosts, %d models); the side check is on", by, out.Rev, len(out.Projects), len(out.Hosts), len(out.Models))
+	s.scopeUnscoped(ctx, out, overrides, by)
 	if p.TodoID != "" && s.todos != nil {
 		if it, ok := s.todos.get(p.TodoID); ok && it.active() {
 			_, _ = s.todos.close(p.TodoID, TodoDone, by, "")
@@ -448,7 +519,7 @@ func setLabel(l *Labels, kind, name string, side Side) {
 
 // handleConfirmLabels is POST /api/labels/confirm: the user's alone.
 func (s *Server) handleConfirmLabels(w http.ResponseWriter, r *http.Request) {
-	if s.labelsOff(w) {
+	if s.labelsOff(w) || !s.userGate(w, r, "the labels") {
 		return
 	}
 	var b struct {
@@ -501,6 +572,9 @@ func (s *Server) answerLabelsTodo(w http.ResponseWriter, r *http.Request, text s
 	}
 	if callerOf(r).agent() {
 		writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "labels_user_only", "message": "the labels proposal is confirmed by the user in the app (or comebye labels confirm --login); relay nothing"})
+		return true
+	}
+	if m[1] == "1" && !s.userGate(w, r, "the labels") {
 		return true
 	}
 	by := s.by(r, "")

@@ -623,7 +623,7 @@ func sweepSummary(res sweepResult) string {
 
 // notifySweep tells an idle coordinator the outcome.
 func (s *Server) notifySweep(ctx context.Context, res sweepResult) (to, errMsg string) {
-	rt := s.poolRoute()
+	rt := s.poolRoute("") // a sweep is about many projects: main
 	a, why := rt.Agent, rt.Why
 	if a == nil {
 		return "", "no idle coordinator to tell (" + why + ")"

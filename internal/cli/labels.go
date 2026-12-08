@@ -173,6 +173,7 @@ func cmdLabels(e *Env, args []string) error {
 		}
 		if cur.Labels == nil {
 			fmt.Fprintln(e.Stderr, "The side check is on now: labels exist.")
+			warnReadOnlyCoordinators(e, c)
 		}
 	case "propose":
 		body := map[string]any{"work": splitList(o.work), "personal": splitList(o.personal), "dry_run": o.dryRun}
@@ -297,4 +298,18 @@ func agentSides(c *client) map[string]string {
 		out[id] = s.Side
 	}
 	return out
+}
+
+// warnReadOnlyCoordinators says which coordinators are read-only now that
+// labels exist (they have no scope).
+func warnReadOnlyCoordinators(e *Env, c *client) {
+	cs, err := c.getCoordinators()
+	if err != nil {
+		return
+	}
+	for _, co := range cs {
+		if co.Scope == "read-only" {
+			fmt.Fprintf(e.Stderr, "Coordinator %s has no scope, so it is read-only now: `comebye coordinator scope %s all` (or work, or project:NAME) gives it one.\n", orDashStr(co.Name), firstNonEmpty(co.Name, co.ID))
+		}
+	}
 }

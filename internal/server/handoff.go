@@ -399,7 +399,7 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 	// The side check (labels.go): the caller may touch the project, and so
 	// may the worker it asks for (its host and model).
 	project := filepath.Base(filepath.Clean(b.Repo))
-	if f := s.checkSend(r.Context(), callerOf(r), nil, project, b.Brief, b.Approved); f != nil {
+	if f := s.checkSend(r.Context(), callerOf(r), nil, project, b.Brief, b.Approved, true); f != nil {
 		writeSideRefusal(w, f)
 		return
 	}
@@ -775,7 +775,7 @@ func (s *Server) handleLedger(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, ledgerView{Entries: taggedEntries(views, c.host), Marks: taggedMarks(s.ledger.Marks(), c.host), Plans: []planView{}, Roles: s.liveRoles()})
 		return
 	}
-	writeJSON(w, ledgerView{Entries: views, Marks: s.ledger.Marks(), Plans: s.planViews(), Roles: s.liveRoles(), Asks: s.askReviews(r.Context())})
+	writeJSON(w, ledgerView{Entries: views, Marks: s.ledger.Marks(), Plans: s.planViews(), Roles: s.liveRoles(), ScopesOn: s.labels.get() != nil, Asks: s.askReviews(r.Context())})
 }
 
 // askReviews re-checks the answers of every marked session, by agent id

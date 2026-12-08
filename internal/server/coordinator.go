@@ -71,6 +71,9 @@ type Role struct {
 	// (route.go). At most one role has it. None marked: the first registered
 	// live coordinator is main.
 	Main bool `json:"main,omitempty"`
+	// Scope is what a coordinator may work on (scope.go); nil is read-only
+	// once labels exist.
+	Scope *Scope `json:"scope,omitempty"`
 }
 
 // RoleCoordinator marks an agent that coordinates.
@@ -239,15 +242,28 @@ func (s *Server) liveRoles() map[string]Role {
 }
 
 // recordRole sets a role on the hub (best effort: logged by the caller).
-func (s *Server) recordRole(id, name, role, by string) error {
+// scope, when not nil, is a coordinator's scope; nil keeps the one it had
+// (none for a new coordinator: read-only once labels exist).
+func (s *Server) recordRole(id, name, role, by string, scope ...*Scope) error {
 	if s.roles == nil {
 		return errors.New("this instance keeps no roles")
 	}
 	at, main := time.Now().UTC(), false
+	var sc *Scope
 	if old, ok := s.roles.get(id); ok && old.Role == RoleCoordinator && role == RoleCoordinator {
 		at, main = old.At, old.Main // registered again: still the same place in the order
+		if old.Name == "" || name == "" || old.Name == name {
+			sc = old.Scope
+		}
 	}
-	return s.roles.set(id, Role{Role: role, Name: name, By: by, At: at, Main: main})
+	if len(scope) > 0 && scope[0] != nil && role == RoleCoordinator {
+		sc = nil
+		if !scope[0].empty() {
+			c := *scope[0]
+			sc = &c
+		}
+	}
+	return s.roles.set(id, Role{Role: role, Name: name, By: by, At: at, Main: main, Scope: sc})
 }
 
 // handleRoles lists the coordinator roles: {roles: {id: role}}.
@@ -269,12 +285,15 @@ type roleBody struct {
 	// Main, with role "coordinator", makes this the main coordinator (and
 	// the one that was is no longer).
 	Main bool `json:"main,omitempty"`
+	// Scope, with role "coordinator", sets its scope (scope.go: all, work,
+	// project:x, read-only); empty keeps the one it has.
+	Scope string `json:"scope,omitempty"`
 }
 
 // handleSetRole makes an agent a coordinator or not: POST {agent_id,
 // role}. The user's alone (the app's "Make coordinator").
 func (s *Server) handleSetRole(w http.ResponseWriter, r *http.Request) {
-	if s.ledgerOff(w, r) {
+	if s.ledgerOff(w, r) || !s.userGate(w, r, "a coordinator's role") {
 		return
 	}
 	var b roleBody
@@ -316,7 +335,35 @@ func (s *Server) handleSetRole(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"roles": s.liveRoles()})
 		return
 	}
-	if err := s.recordRole(b.AgentID, name, b.Role, s.by(r, "")); err != nil {
+	var scope *Scope
+	if b.Scope != "" && b.Role == RoleCoordinator {
+		sc, err := ParseScope(b.Scope)
+		if err != nil {
+			writeJSONStatus(w, http.StatusBadRequest, map[string]string{"code": "bad_scope", "message": err.Error()})
+			return
+		}
+		for _, a := range s.fleet.Agents() {
+			if a.ID == b.AgentID {
+				if f := s.checkScopeAgent(r.Context(), a, sc); f != nil {
+					writeSideRefusal(w, f)
+					return
+				}
+			}
+		}
+		scope = sc
+	}
+	if b.Main && b.Role == RoleCoordinator && s.labels.get() != nil {
+		cur, _ := s.roles.get(b.AgentID)
+		sc := cur.Scope
+		if scope != nil {
+			sc = scope
+		}
+		if !sc.all() {
+			writeJSONStatus(w, http.StatusConflict, map[string]string{"code": "main_needs_all", "message": "the main coordinator takes every notice nobody owns, so its scope must be all, and this one's is " + sc.String() + ": give it scope all first (comebye coordinator scope NAME all)"})
+			return
+		}
+	}
+	if err := s.recordRole(b.AgentID, name, b.Role, s.by(r, ""), scope); err != nil {
 		writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"code": "roles_error", "message": err.Error()})
 		return
 	}

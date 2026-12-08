@@ -1,0 +1,259 @@
+package server
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The user gate on labels and scopes.
+//
+// Labels (labels.go) and coordinator scopes (scope.go) are what stop a
+// work-side agent, so a work-side agent must not be able to change them.
+// Their routes are userOnly, but the user role is the Tailscale login header,
+// and on the loopback port any local process can send it: an agent's own
+// shell could run `comebye labels set … --login` and pass. userGate closes
+// that for the label and scope writes, and keeps the user's own CLI working
+// (from a plain shell, a herdr pane that runs no agent, or the app):
+//
+//  1. The CLI says where it runs: with --login it still sends the pane it
+//     runs in (HERDR_PANE_ID). A pane that runs a live agent on this host is
+//     refused.
+//  2. The hub looks for itself: for a loopback connection it finds the
+//     process at the other end (Linux: /proc/net/tcp and the processes'
+//     sockets) and walks up its parents. If any of them was started in a
+//     pane that runs a live agent here (HERDR_PANE_ID in its environment,
+//     which a child cannot change), it is refused. An agent that drops the
+//     variable from its own environment is still found by its parents'.
+//     A process the hub cannot see (another user's, such as tailscaled
+//     relaying the app) is not an agent's.
+//  3. A request Tailscale Serve relayed from another node (X-Forwarded-For,
+//     resolved with WhoIs) is refused when that node's host is labelled
+//     work: a work machine does not relabel the fleet.
+//
+// Refusals are 403 agent_origin. As everywhere in the agent role
+// (agentauth.go), this stops a well-meaning agent, not a hostile one: a
+// process that detaches from its parents (setsid) and clears its environment,
+// or edits the hub's files, is not stopped by it. The app is where the user
+// changes labels and scopes when in doubt.
+
+// userGate reports whether a user-role write of what may go ahead; it answers
+// the refusal itself.
+func (s *Server) userGate(w http.ResponseWriter, r *http.Request, what string) bool {
+	why := s.agentOrigin(r)
+	if why == "" {
+		return true
+	}
+	writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "agent_origin", "message": "refused: " + what + " is the user's alone to change, and this request " + why +
+		". Agents must not change labels or scopes, even with --login: ask the user (comebye todo add). The user can run the command from a shell that is not an agent's, or use the app."})
+	return false
+}
+
+// agentOrigin says why a request comes from an agent ("" when it does not
+// seem to).
+func (s *Server) agentOrigin(r *http.Request) string {
+	c := callerOf(r)
+	if c.agent() {
+		return "was made with the agent token"
+	}
+	if p := cleanID(r.Header.Get(HeaderAgent)); p != "" && s.localAgentPane(p) {
+		return "was made from agent pane " + p + " on " + s.fleet.LocalName()
+	}
+	find := s.connPane
+	if find == nil {
+		find = procConnPane
+	}
+	panes, pid := find(r)
+	for _, p := range panes {
+		if s.localAgentPane(p) {
+			return fmt.Sprintf("comes from a process (pid %d) started in agent pane %s on %s", pid, p, s.fleet.LocalName())
+		}
+	}
+	if host := s.serveSource(r); host != "" {
+		if l := s.labels.get(); l != nil && l.Hosts[host] == SideWork {
+			return "was relayed from host " + host + ", which is labelled work"
+		}
+	}
+	return ""
+}
+
+// localAgentPane: pane runs a live agent on this host.
+func (s *Server) localAgentPane(pane string) bool {
+	local := s.fleet.LocalName()
+	for _, a := range s.fleet.Agents() {
+		if a.PaneID == pane && (a.Host == "" || sameHost(a.Host, local)) {
+			return true
+		}
+	}
+	return false
+}
+
+// serveSource is the host (the first label of the node's MagicDNS name) of a
+// request Tailscale Serve relayed from another node, "" when there is none or
+// it cannot be told.
+func (s *Server) serveSource(r *http.Request) string {
+	src := r.Header.Values("X-Forwarded-For")
+	if s.cfg.WhoIs == nil || len(src) != 1 || !validAddr(src[0]) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	id, err := s.cfg.WhoIs.WhoIs(ctx, src[0])
+	if err != nil || id.Node == "" {
+		return ""
+	}
+	host, _, _ := strings.Cut(id.Node, ".")
+	return strings.ToLower(host)
+}
+
+// ---- the connecting process (Linux) ----
+
+// procRoot is /proc (tests point it elsewhere).
+var procRoot = "/proc"
+
+// procConnPane finds the process at the other end of a loopback request and
+// the herdr panes it and its parents were started in (each one's
+// HERDR_PANE_ID: every ancestor counts, so a child that sets another pane's
+// id does not hide its own). None when the connection is not loopback, the
+// process cannot be seen, or no pane is found.
+func procConnPane(r *http.Request) ([]string, int) {
+	remote, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil || !remote.Addr().Unmap().IsLoopback() {
+		return nil, 0
+	}
+	la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok {
+		return nil, 0
+	}
+	local, err := netip.ParseAddrPort(la.String())
+	if err != nil {
+		return nil, 0
+	}
+	inode := socketInode(remote, local)
+	if inode == "" {
+		return nil, 0
+	}
+	pid := socketOwner(inode)
+	if pid == 0 {
+		return nil, 0
+	}
+	return panesOfProcess(pid), pid
+}
+
+// procHex is an address as /proc/net/tcp{,6} writes it: the address in host
+// (little-endian) 32-bit words, then the port, in hex.
+func procHex(ap netip.AddrPort) string {
+	a := ap.Addr()
+	var b []byte
+	if a.Is4() {
+		v := a.As4()
+		b = []byte{v[3], v[2], v[1], v[0]}
+	} else {
+		v := a.As16()
+		for i := 0; i < 16; i += 4 {
+			b = append(b, v[i+3], v[i+2], v[i+1], v[i])
+		}
+	}
+	return strings.ToUpper(hex.EncodeToString(b)) + ":" + fmt.Sprintf("%04X", ap.Port())
+}
+
+// socketInode is the inode of the client's end of the connection from
+// remote (the client) to local (this server).
+func socketInode(remote, local netip.AddrPort) string {
+	for _, f := range []string{"net/tcp", "net/tcp6"} {
+		b, err := os.ReadFile(filepath.Join(procRoot, f))
+		if err != nil {
+			continue
+		}
+		forms := [][2]string{{procHex(remote), procHex(local)}}
+		if remote.Addr().Is4() && f == "net/tcp6" { // a v4 socket on a v6 listener
+			m := func(ap netip.AddrPort) netip.AddrPort {
+				return netip.AddrPortFrom(netip.AddrFrom16(ap.Addr().As16()), ap.Port())
+			}
+			forms = append(forms, [2]string{procHex(m(remote)), procHex(m(local))})
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			fs := strings.Fields(line)
+			if len(fs) < 10 {
+				continue
+			}
+			for _, fm := range forms {
+				if fs[1] == fm[0] && fs[2] == fm[1] && fs[9] != "0" {
+					return fs[9]
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// socketOwner is a process that holds the socket inode open (0: none seen).
+func socketOwner(inode string) int {
+	want := "socket:[" + inode + "]"
+	procs, err := os.ReadDir(procRoot)
+	if err != nil {
+		return 0
+	}
+	for _, p := range procs {
+		pid, err := strconv.Atoi(p.Name())
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		dir := filepath.Join(procRoot, p.Name(), "fd")
+		fds, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, fd := range fds {
+			if t, err := os.Readlink(filepath.Join(dir, fd.Name())); err == nil && t == want {
+				return pid
+			}
+		}
+	}
+	return 0
+}
+
+// panesOfProcess are the HERDR_PANE_IDs of pid and its parents (at most 64
+// steps up), nearest first.
+func panesOfProcess(pid int) []string {
+	var out []string
+	for i := 0; pid > 1 && i < 64; i++ {
+		if env, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "environ")); err == nil {
+			for _, kv := range strings.Split(string(env), "\x00") {
+				if v, ok := strings.CutPrefix(kv, "HERDR_PANE_ID="); ok && cleanID(v) != "" && !slices.Contains(out, v) {
+					out = append(out, v)
+				}
+			}
+		}
+		pid = parentPID(pid)
+	}
+	return out
+}
+
+// parentPID reads a process's parent from /proc/PID/stat (0 when unknown).
+func parentPID(pid int) int {
+	b, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return 0
+	}
+	// pid (comm) state ppid …; comm may hold spaces and parentheses.
+	i := strings.LastIndexByte(string(b), ')')
+	if i < 0 {
+		return 0
+	}
+	fs := strings.Fields(string(b[i+1:]))
+	if len(fs) < 2 {
+		return 0
+	}
+	ppid, _ := strconv.Atoi(fs[1])
+	return ppid
+}

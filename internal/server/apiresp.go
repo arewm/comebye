@@ -14,11 +14,14 @@ type agentsView struct {
 
 // ledgerView answers GET /api/ledger.
 type ledgerView struct {
-	Entries []entryView           `json:"entries"`
-	Marks   []ledger.Mark         `json:"marks"`
-	Plans   []planView            `json:"plans"`
-	Roles   map[string]Role       `json:"roles"`
-	Asks    map[string]*askReview `json:"asks,omitempty"` // not for a tagged node
+	Entries []entryView     `json:"entries"`
+	Marks   []ledger.Mark   `json:"marks"`
+	Plans   []planView      `json:"plans"`
+	Roles   map[string]Role `json:"roles"`
+	// ScopesOn: labels exist, so coordinator scopes are checked (a
+	// coordinator with none is read-only).
+	ScopesOn bool                  `json:"scopes_on,omitempty"`
+	Asks     map[string]*askReview `json:"asks,omitempty"` // not for a tagged node
 }
 
 // todoListView answers GET /api/todos.

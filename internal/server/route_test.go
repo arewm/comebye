@@ -154,7 +154,7 @@ func TestRoutePlanCallbackGoesToItsCreator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt := r.s.routeCoordinator(p.ReplyTo)
+	rt := r.s.routeCoordinator(p.ReplyTo, "")
 	if rt.Agent == nil || rt.Agent.ID != refB.AgentID || rt.Gone != "" {
 		t.Fatalf("route = %+v", rt)
 	}
@@ -166,13 +166,13 @@ func TestRouteCallbackGoneOwnerFallsBackToThePoolLabelled(t *testing.T) {
 	r := rigOf(t)
 	r.remove("w3:p1")
 	cb := &ledger.Callback{At: time.Now().Add(-callbackFallback - time.Minute)}
-	tgt, standIn, gone := callbackTarget(refB, cb, r.s.fleet.Agents(), time.Now(), r.s.routeCoordinator)
+	tgt, standIn, gone := callbackTarget(refB, cb, r.s.fleet.Agents(), time.Now(), func(o *ledger.Ref) coordRoute { return r.s.routeCoordinator(o, "") })
 	if tgt == nil || tgt.ID != refA.AgentID || !standIn || gone != "coord-b" {
 		t.Fatalf("target = %v standIn=%v gone=%q", tgt, standIn, gone)
 	}
 	// Before the delay nothing moves.
 	cb.At = time.Now()
-	if tgt, _, _ := callbackTarget(refB, cb, r.s.fleet.Agents(), time.Now(), r.s.routeCoordinator); tgt != nil {
+	if tgt, _, _ := callbackTarget(refB, cb, r.s.fleet.Agents(), time.Now(), func(o *ledger.Ref) coordRoute { return r.s.routeCoordinator(o, "") }); tgt != nil {
 		t.Fatalf("early stand-in = %v", tgt)
 	}
 	// A worker that was handed off by B and is gone: B's notice, not A's.
@@ -186,7 +186,7 @@ func TestRouteCallbackGoneOwnerFallsBackToThePoolLabelled(t *testing.T) {
 	}
 	cb.At = time.Now().Add(-callbackFallback - time.Minute)
 	sub := &ledger.Ref{AgentID: "desk/w8:p1", Name: "sub"}
-	if tgt, _, _ := callbackTarget(sub, cb, r.s.fleet.Agents(), time.Now(), r.s.routeCoordinator); tgt == nil || tgt.ID != refB.AgentID {
+	if tgt, _, _ := callbackTarget(sub, cb, r.s.fleet.Agents(), time.Now(), func(o *ledger.Ref) coordRoute { return r.s.routeCoordinator(o, "") }); tgt == nil || tgt.ID != refB.AgentID {
 		t.Fatalf("sub-worker stand-in = %v", tgt)
 	}
 }
@@ -333,7 +333,7 @@ func TestRouteAskersPersist(t *testing.T) {
 // replaced by an idle coordinator, labelled.
 func TestRouteMainCoordinator(t *testing.T) {
 	r := rigOf(t)
-	pool := func() coordRoute { return r.s.routeCoordinator(nil) }
+	pool := func() coordRoute { return r.s.routeCoordinator(nil, "") }
 	// Unmarked: A registered first, B is newer and idle: A.
 	if rt := pool(); rt.Agent == nil || rt.Agent.ID != refA.AgentID || rt.Gone != "" {
 		t.Fatalf("unmarked = %+v", rt)

@@ -345,7 +345,11 @@ func (s *Server) deliverReviewRoutes(agents []herdr.AgentInfo) {
 			if it.Page.Agent != "" {
 				owner = &ledger.Ref{AgentID: it.Page.Agent}
 			}
-			target = s.routeCoordinator(owner).Agent
+			project := ""
+			if it.Page.Agent != "" {
+				project, _ = s.projectOfID(it.Page.Agent)
+			}
+			target = s.routeCoordinator(owner, project).Agent
 			via = "coordinator"
 		}
 		if target == nil {

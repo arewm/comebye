@@ -451,7 +451,7 @@ func (s *Server) relayDeliver(byID map[string]herdr.AgentInfo, now time.Time) {
 		gone := ""
 		if target == nil {
 			// The requester is gone: its owner, else the pool, labelled.
-			rt := s.routeCoordinator(&ep.to)
+			rt := s.routeCoordinator(&ep.to, ep.repo)
 			target, gone = rt.Agent, rt.Gone
 		}
 		if target == nil || !canTakePrompt(*target) || busyTarget[target.ID] {

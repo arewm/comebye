@@ -516,6 +516,62 @@ clear` turns the check off again. Like the agent role this is not a
 security boundary: it stops a well-meaning agent on a work host or model
 from touching a personal project by mistake.
 
+#### Coordinator scope
+
+Every coordinator has a **scope**, kept with its role in `roles.json`: `all`
+(every project, unlabelled ones too), a side (`work` or `personal`: the
+projects labelled with it), a list of projects (`project:NAME,...`), or none,
+which is **read-only**. The hub checks it before the side check and the send
+guard, on the same routes: a coordinator may hand off, prompt, queue for,
+switch the model of, release, cancel or loop only work on projects in its
+scope, and read only those agents' transcripts, output, diffs and files. A
+read-only coordinator may read what its side allows and nothing else; every
+write is `403 out_of_scope`. A worker's ceiling is its coordinator's scope
+(the chain of requesters up to a coordinator), when that coordinator has
+one. Prompting another coordinator is not about a project, so a scoped
+coordinator may.
+
+```sh
+comebye coordinator new mac-work --host office-mac --scope work --login you@example.com
+comebye coordinator scope mac-work project:web-app,project:api --login you@example.com
+comebye coordinator list    # SIDE and SCOPE columns
+```
+
+A scope must suit the coordinator's own side (its host and model): a
+work-side coordinator can only have work projects, and asking for more is
+`403 scope_crosses`, before anything starts. The app's coordinator sheet
+offers only the scopes that suit the chosen host and model, and says why the
+others are off. The **main coordinator** takes every notice nobody owns, so
+its scope must be `all`: `coordinator main X` and narrowing main's scope are
+`409 main_needs_all`.
+
+Notices follow scope: a coordinator is told about a project only when its
+scope covers it. An owner whose scope does not cover a notice's project is
+passed over; the fallbacks (main, else the oldest live coordinator whose
+scope covers it, and the "any idle coordinator" pool) skip coordinators out
+of scope. When none covers it, the notice waits and the hub files one to-do
+for you ("No coordinator's scope covers project X"). A notice about no
+project goes to main as before.
+
+Scope is **off while there are no labels**, like the side check. Once labels
+exist, a coordinator started before scopes existed is read-only until it is
+given one: the labels proposal lists such coordinators, and confirming it
+gives each `all` when it is personal-side, `work` when it is work-side (a
+line `coordinator NAME SCOPE` after `ok 1` says otherwise); `comebye labels
+set` names the ones left read-only.
+
+**Labels and scopes are the user's alone, even with `--login`.** The label
+and scope writes (`PUT`/`DELETE /api/labels`, the proposal's confirm and its
+`ok 1`, `POST /api/roles`, `POST /api/roles/scope`, a coordinator launch with
+a scope) are refused with `403 agent_origin` when the request comes from an
+agent: the CLI sends the herdr pane it runs in, and the hub also looks up the
+process at the other end of a loopback connection and its parents (any of
+them started in a pane that runs a live agent counts, so dropping
+`HERDR_PANE_ID` does not help); a request Tailscale Serve relayed from a host
+labelled work is refused too. Run these from your own shell (a herdr pane
+with no agent in it is fine) or the app. Like the rest, this stops a
+well-meaning agent, not one that sets out to escape it.
+
 #### The send guard: force-pushes and filter deletes
 
 What an agent sends another agent (`comebye prompt`, `prompt --queue`, and a

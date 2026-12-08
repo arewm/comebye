@@ -38,6 +38,7 @@ class Ledger(Record):
         "marks": ("marks", "[Mark]"),
         "plans": ("plans", "[PlanView]"),
         "roles": ("roles", "{Role}"),
+        "scopes_on": ("scopes_on", "bool"),
         "asks": ("asks", "{AskReview?}"),
     }
 
@@ -413,6 +414,8 @@ class Coordinator(Record):
         "main": ("main", "bool"),
         "status": ("status", "str"),
         "at": ("at", "time"),
+        "scope": ("scope", "str"),
+        "side": ("side", "str"),
         "handoffs": ("handoffs", "[str]"),
         "closed": ("closed", "[str]"),
         "todos": ("todos", "[str]"),
@@ -966,6 +969,16 @@ class Role(Record):
         "by": ("by", "str"),
         "at": ("at", "time"),
         "main": ("main", "bool"),
+        "scope": ("scope", "Scope?"),
+    }
+
+
+class Scope(Record):
+    "What a coordinator may work on. (Go: server.Scope)"
+    _go = "server.Scope"
+    _fields = {
+        "sides": ("sides", "[str]"),
+        "projects": ("projects", "[str]"),
     }
 
 
@@ -1482,6 +1495,7 @@ RECORDS = {
     "ReviewRoute": ReviewRoute,
     "ReviewVerdict": ReviewVerdict,
     "Role": Role,
+    "Scope": Scope,
     "SetChoice": SetChoice,
     "SetConflict": SetConflict,
     "SetDecision": SetDecision,

@@ -117,7 +117,7 @@ func TestCoordinatorList(t *testing.T) {
 		}
 	}
 	lines := strings.Split(got, "\n")
-	if !strings.Contains(strings.Join(strings.Fields(lines[1]), " "), "idle 1 1 0 ") || !strings.Contains(strings.Join(strings.Fields(lines[2]), " "), "working 1 0 1 ") {
+	if !strings.Contains(strings.Join(strings.Fields(lines[1]), " "), "idle - - 1 1 0 ") || !strings.Contains(strings.Join(strings.Fields(lines[2]), " "), "working - - 1 0 1 ") {
 		t.Errorf("counts:\n%s", got)
 	}
 }

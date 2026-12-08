@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"sort"
 	"time"
@@ -21,6 +22,11 @@ type coordinatorInfo struct {
 	Main   bool      `json:"main"`
 	Status string    `json:"status,omitempty"` // the agent's status; "" when the hub does not see it now
 	At     time.Time `json:"at"`               // when it was registered
+	// Scope is what it may work on (scope.go: all, work, project:x,
+	// read-only); "" while there are no labels and none is set. Side is its
+	// own side (its host and model), "" while there are no labels.
+	Scope string `json:"scope,omitempty"`
+	Side  Side   `json:"side,omitempty"`
 
 	Handoffs []string `json:"handoffs"`
 	// Closed are the ids of its newest handoffs and to-dos that are no
@@ -65,8 +71,9 @@ const maxClosedHandoffs = 200
 
 // coordinatorList builds the list: every coordinator the hub knows, main
 // first, then by registration.
-func (s *Server) coordinatorList() []coordinatorInfo {
+func (s *Server) coordinatorList(ctx context.Context) []coordinatorInfo {
 	roles := s.liveRoles()
+	l := s.labels.get()
 	agents := map[string]coordinatorInfo{}
 	for _, a := range s.fleet.Agents() {
 		agents[a.ID] = coordinatorInfo{Host: a.Host, PaneID: a.PaneID, Status: string(a.Status)}
@@ -80,6 +87,8 @@ func (s *Server) coordinatorList() []coordinatorInfo {
 		}
 		ci := agents[id]
 		ci.ID, ci.Name, ci.Main, ci.At = id, r.Name, r.Main, r.At
+		sv := s.coordScopeView(ctx, l, id, r)
+		ci.Scope, ci.Side = sv.Scope, sv.Side
 		ci.Handoffs, ci.Closed, ci.Todos, ci.Plans = []string{}, []string{}, []string{}, []string{}
 		if ci.Host == "" {
 			ci.Host = idHost(id)
@@ -172,5 +181,5 @@ func (s *Server) handleCoordinators(w http.ResponseWriter, r *http.Request) {
 	if s.ledgerOff(w, r) {
 		return
 	}
-	writeJSON(w, coordinatorsView{Coordinators: s.coordinatorList()})
+	writeJSON(w, coordinatorsView{Coordinators: s.coordinatorList(r.Context())})
 }

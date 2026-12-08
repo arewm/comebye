@@ -1,0 +1,525 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/jhjaggars/comebye/internal/herdr"
+	"github.com/jhjaggars/comebye/internal/ledger"
+	"github.com/jhjaggars/comebye/internal/state"
+)
+
+// Coordinator scope (slice 2). Every coordinator has a scope: the sides or
+// the projects it may work on, kept with its role in roles.json. The hub
+// checks it in checkSend before the side check and the send guard, so every
+// route the side check covers (handoffs and their release, cancel and loop,
+// prompts, the prompt queue, model switches, transcript, output, diff and
+// file reads) is checked for scope too.
+//
+//   - A coordinator with no scope is read-only: it may read what its side
+//     allows, and every write (a handoff, a prompt, a queued prompt, a model
+//     switch, a release, cancel or loop) is refused with out_of_scope.
+//   - A scoped coordinator may read and write only its projects: a project
+//     it names, or one labelled with a side it covers. "all" covers both
+//     sides and the unlabelled projects; one side covers only the projects
+//     labelled with it (an unlabelled project is out of scope until the user
+//     labels it).
+//   - A worker's ceiling is the scope of the coordinator that owns it (the
+//     chain of requesters up to a coordinator, as notices find it), when
+//     that coordinator has one. A worker of an unscoped coordinator, or of
+//     none, is not checked for scope (the side check still is).
+//   - Prompting another coordinator is not about a project: a scoped
+//     coordinator may (a read-only one may not: it is a write).
+//
+// A scope must suit the coordinator's own side (its host and its model): a
+// work-side coordinator can only have work projects (scope_crosses). The
+// main coordinator, which takes every notice nobody owns, must have scope
+// all.
+//
+// Like the side check, scope is off while there are no labels (no
+// labels.json): nothing is refused, and the notices route as before. Once
+// labels exist, a coordinator that was started before scopes existed is
+// read-only until the user gives it one (the labels proposal proposes one for
+// each; comebye coordinator scope sets it).
+//
+// Notices (route.go) go to a coordinator only when its scope covers the
+// notice's project. When none does, the notice waits and the hub files one
+// to-do for the user.
+
+// Scope is what a coordinator may work on. Empty is read-only.
+type Scope struct {
+	// Sides are the sides it covers: both is "all" (every project,
+	// unlabelled ones included).
+	Sides []Side `json:"sides,omitempty"`
+	// Projects are projects it covers by name (the ledger's RepoName).
+	Projects []string `json:"projects,omitempty"`
+}
+
+// ScopeAll is every project.
+func ScopeAll() *Scope { return &Scope{Sides: []Side{SidePersonal, SideWork}} }
+
+func (sc *Scope) empty() bool { return sc == nil || (len(sc.Sides) == 0 && len(sc.Projects) == 0) }
+
+// all: the scope covers both sides.
+func (sc *Scope) all() bool {
+	return sc != nil && slices.Contains(sc.Sides, SidePersonal) && slices.Contains(sc.Sides, SideWork)
+}
+
+// covers reports whether the scope covers project under the labels (nil:
+// scope is off, so everything is covered). A project of "" is none.
+func (sc *Scope) covers(l *Labels, project string) bool {
+	if l == nil || project == "" {
+		return true
+	}
+	if sc.empty() {
+		return false
+	}
+	if sc.all() || slices.Contains(sc.Projects, project) {
+		return true
+	}
+	ps, ok := l.Projects[project]
+	return ok && slices.Contains(sc.Sides, ps)
+}
+
+// String is the scope as the CLI writes it: all, work, personal,
+// project:NAME, joined with commas; read-only when empty.
+func (sc *Scope) String() string {
+	if sc.empty() {
+		return "read-only"
+	}
+	if sc.all() {
+		return "all"
+	}
+	var parts []string
+	for _, s := range sc.Sides {
+		parts = append(parts, string(s))
+	}
+	for _, p := range sc.Projects {
+		parts = append(parts, "project:"+p)
+	}
+	return strings.Join(parts, ",")
+}
+
+// ParseScope reads a scope as the CLI writes it: all, work, personal,
+// project:NAME (several with commas), or read-only (none).
+func ParseScope(text string) (*Scope, error) {
+	sc := &Scope{}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return nil, errors.New("a scope is all, work, personal, project:NAME[,project:NAME…] or read-only")
+	}
+	for _, tok := range strings.Split(text, ",") {
+		tok = strings.TrimSpace(tok)
+		switch {
+		case tok == "":
+		case tok == "all":
+			sc.Sides = []Side{SidePersonal, SideWork}
+		case tok == string(SideWork) || tok == string(SidePersonal):
+			if !slices.Contains(sc.Sides, Side(tok)) {
+				sc.Sides = append(sc.Sides, Side(tok))
+			}
+		case tok == "read-only" || tok == "none":
+			if len(strings.Split(text, ",")) > 1 {
+				return nil, errors.New("read-only is a scope on its own")
+			}
+			return &Scope{}, nil
+		case strings.HasPrefix(tok, "project:"):
+			p := strings.TrimPrefix(tok, "project:")
+			if !projectLabelRE.MatchString(p) {
+				return nil, fmt.Errorf("project %q is not a valid name", p)
+			}
+			if !slices.Contains(sc.Projects, p) {
+				sc.Projects = append(sc.Projects, p)
+			}
+		default:
+			return nil, fmt.Errorf("%q is not a scope: use all, work, personal, project:NAME or read-only", tok)
+		}
+	}
+	return sc.clean()
+}
+
+// clean normalises a scope (sorted, no duplicates, bounded) and checks it.
+func (sc *Scope) clean() (*Scope, error) {
+	if sc == nil {
+		return &Scope{}, nil
+	}
+	out := &Scope{}
+	for _, s := range sc.Sides {
+		if s != SideWork && s != SidePersonal {
+			return nil, fmt.Errorf("a scope's side is work or personal, not %q", s)
+		}
+		if !slices.Contains(out.Sides, s) {
+			out.Sides = append(out.Sides, s)
+		}
+	}
+	for _, p := range sc.Projects {
+		p = strings.TrimSpace(p)
+		if !projectLabelRE.MatchString(p) {
+			return nil, fmt.Errorf("project %q is not a valid name", p)
+		}
+		if !slices.Contains(out.Projects, p) {
+			out.Projects = append(out.Projects, p)
+		}
+	}
+	if len(out.Projects) > 200 {
+		return nil, errors.New("at most 200 projects in a scope")
+	}
+	sort.Slice(out.Sides, func(i, j int) bool { return out.Sides[i] < out.Sides[j] })
+	sort.Strings(out.Projects)
+	if out.all() {
+		out.Projects = nil // all covers them
+	}
+	return out, nil
+}
+
+// compatible says why a coordinator of side may not have scope under the
+// labels ("" when it may): each side and project it covers must be one the
+// side check lets it touch.
+func (l *Labels) compatible(side Side, sc *Scope) string {
+	if l == nil || sc.empty() {
+		return ""
+	}
+	var bad []string
+	for _, s := range sc.Sides {
+		if side == SideWork && s != SideWork {
+			bad = append(bad, "the "+string(s)+" side")
+		}
+		if side == SidePersonal && s == SideWork && l.rule() == RuleBoth {
+			bad = append(bad, "the work side")
+		}
+	}
+	if side == SideWork && sc.all() {
+		bad = []string{"scope all (it covers the personal side and unlabelled projects)"}
+	}
+	for _, p := range sc.Projects {
+		if !l.allowed(side, p) {
+			bad = append(bad, l.projectWords(p))
+		}
+	}
+	if len(bad) == 0 {
+		return ""
+	}
+	return strings.Join(bad, "; ")
+}
+
+// ---- who has which scope ----
+
+// coordScope is the scope a role records, and whether the agent is a
+// coordinator at all.
+func (s *Server) roleScope(id, name string) (*Scope, bool) {
+	if s.roles == nil {
+		return nil, false
+	}
+	s.roles.mu.Lock()
+	defer s.roles.mu.Unlock()
+	r, ok := s.roles.data[id]
+	if !ok || r.Role != RoleCoordinator || (r.Name != "" && name != "" && r.Name != name) {
+		return nil, false
+	}
+	if r.Scope == nil {
+		return &Scope{}, true
+	}
+	c := *r.Scope
+	return &c, true
+}
+
+// scopeHolder is whose scope applies to an agent caller: the coordinator
+// itself, or the coordinator that owns a worker. ok false: none applies.
+type scopeHolder struct {
+	scope *Scope
+	// coord names the coordinator whose scope it is; self: the caller is it.
+	coord string
+	self  bool
+}
+
+func (s *Server) scopeOf(a herdr.AgentInfo) (scopeHolder, bool) {
+	if sc, ok := s.roleScope(a.ID, a.Name); ok {
+		return scopeHolder{scope: sc, coord: orDefault(a.Name, a.ID), self: true}, true
+	}
+	owner := s.owningCoordinator(s.ownerOfAgent(a.ID, a.Name))
+	if owner == nil {
+		return scopeHolder{}, false
+	}
+	sc, ok := s.roleScope(owner.AgentID, owner.Name)
+	if !ok || sc.empty() {
+		// A worker of a read-only coordinator is not made read-only: it was
+		// started before (a read-only coordinator cannot hand off).
+		return scopeHolder{}, false
+	}
+	return scopeHolder{scope: sc, coord: orDefault(owner.Name, owner.AgentID)}, true
+}
+
+const scopeAsk = ". Do not look for another way to do it: ask the user (comebye todo add) whether this should happen; a coordinator's scope is the user's alone to change (comebye coordinator scope)."
+
+// checkScope is the scope part of checkSend: an agent caller whose scope
+// applies (a coordinator, or a worker of a scoped coordinator) may write
+// only to projects in that scope, and read only those; a coordinator with no
+// scope may not write at all. Off while there are no labels.
+func (s *Server) checkScope(c caller, l *Labels, target *herdr.AgentInfo, project string, write bool) *sideRefusal {
+	if l == nil || !c.agent() {
+		return nil
+	}
+	a, ok := s.callerAgent(c)
+	if !ok {
+		return nil
+	}
+	h, ok := s.scopeOf(a)
+	if !ok {
+		return nil
+	}
+	if h.scope.empty() {
+		if !write {
+			return nil
+		}
+		return &sideRefusal{code: "out_of_scope", message: "refused by the scope check: you (" + a.DisplayName() + ") are a coordinator with no scope, which is read-only: you may read, but not hand off, prompt, queue, switch models, release, cancel or loop" + scopeAsk}
+	}
+	if target != nil && target.ID != a.ID && s.isCoordinator(target.ID, target.Name) {
+		return nil // talking to another coordinator is not about a project
+	}
+	if h.scope.covers(l, project) {
+		return nil
+	}
+	who := "your scope (" + h.scope.String() + ")"
+	if !h.self {
+		who = "the scope of your coordinator " + h.coord + " (" + h.scope.String() + "), which is yours too"
+	}
+	about := ""
+	if target != nil {
+		about = " (agent " + target.DisplayName() + " on " + target.Host + ")"
+	}
+	return &sideRefusal{code: "out_of_scope", message: "refused by the scope check: " + l.projectWords(project) + about + ", which is outside " + who + scopeAsk}
+}
+
+// checkScopeStart checks a scope for a coordinator of kind/model on host:
+// the scope must suit the agent's side. Nil when it does, or there are no
+// labels.
+func (s *Server) checkScopeStart(ctx context.Context, host, kind, model string, sc *Scope) *sideRefusal {
+	l := s.labels.get()
+	if l == nil || sc.empty() {
+		return nil
+	}
+	kind, model = s.startModel(ctx, host, kind, model)
+	side, why := l.sideOf(host, kind, model)
+	if bad := l.compatible(side, sc); bad != "" {
+		return &sideRefusal{code: "scope_crosses", message: "refused: a coordinator of " + modelName(kind, model) + " on " + dashIf(host) + " is " + string(side) + "-side (" + why + "), so its scope cannot include " + bad}
+	}
+	return nil
+}
+
+// checkScopeAgent is checkScopeStart for a live agent (comebye coordinator
+// scope): its host, kind and recorded model.
+func (s *Server) checkScopeAgent(ctx context.Context, a herdr.AgentInfo, sc *Scope) *sideRefusal {
+	model := ""
+	if s.ledger != nil {
+		if e, ok := s.ledger.ByAgent(a.ID); ok {
+			model = e.Model
+		}
+	}
+	return s.checkScopeStart(ctx, a.Host, a.Agent, model, sc)
+}
+
+// ---- notices ----
+
+// coordCovers: the coordinator's scope covers project (always true while
+// scope is off, and for a notice about no project).
+func (s *Server) coordCovers(l *Labels, id, name, project string) bool {
+	if l == nil || project == "" {
+		return true
+	}
+	sc, ok := s.roleScope(id, name)
+	if !ok {
+		return false
+	}
+	return sc.covers(l, project)
+}
+
+// noScopeTodo files (once) the to-do that says a notice about project waits
+// because no coordinator's scope covers it.
+func (s *Server) noScopeTodo(project string) {
+	if s.todos == nil || project == "" {
+		return
+	}
+	it := Todo{
+		Question:    "No coordinator's scope covers project " + project + ": its notices wait. Give a coordinator that scope?",
+		Context:     "The hub routes a notice (a finished worker, a to-do, a blocked prompt) only to a coordinator whose scope covers its project, and the main coordinator's does not cover " + project + ". The notices wait until one does.\n\n1. **Widen a scope**: `comebye coordinator scope NAME SCOPE --login …` (e.g. scope all for the main coordinator)\n2. **Start a coordinator for it**: `comebye coordinator new NAME --scope project:" + project + " --login …`\n\nMy recommendation: ok 1",
+		Kind:        "action",
+		CreatedBy:   "hub",
+		CreatedByID: "hub:scope",
+	}
+	added, dup, err := s.todos.add(it)
+	if err != nil {
+		log.Printf("scope: to-do for %s: %v", project, err)
+		return
+	}
+	if !dup {
+		log.Printf("scope: no coordinator covers %s; filed %s", project, added.ID)
+		s.Changed(state.ChangedTodos)
+	}
+}
+
+// ---- the API ----
+
+// scopeBody is POST /api/roles/scope.
+type scopeBody struct {
+	AgentID string `json:"agent_id"`
+	// Scope is the CLI's text (all, work, project:x, read-only).
+	Scope string `json:"scope"`
+}
+
+// handleSetScope is POST /api/roles/scope: set a coordinator's scope. The
+// user's alone (userOnly), and not from an agent's pane (userGate).
+func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
+	if s.ledgerOff(w, r) || !s.userGate(w, r, "a coordinator's scope") {
+		return
+	}
+	var b scopeBody
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&b); err != nil || b.AgentID == "" || len(b.AgentID) > 200 {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	sc, err := ParseScope(b.Scope)
+	if err != nil {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"code": "bad_scope", "message": err.Error()})
+		return
+	}
+	r0, ok := s.roles.get(b.AgentID)
+	if !ok || r0.Role != RoleCoordinator {
+		writeJSONStatus(w, http.StatusNotFound, map[string]string{"code": "not_coordinator", "message": "no coordinator with that id: `comebye coordinator list` lists them"})
+		return
+	}
+	for _, a := range s.fleet.Agents() {
+		if a.ID == b.AgentID {
+			if f := s.checkScopeAgent(r.Context(), a, sc); f != nil {
+				writeSideRefusal(w, f)
+				return
+			}
+		}
+	}
+	if l := s.labels.get(); l != nil && s.isMainID(b.AgentID) && !sc.all() {
+		writeJSONStatus(w, http.StatusConflict, map[string]string{"code": "main_needs_all", "message": "the main coordinator takes every notice nobody owns, so its scope is all; make another coordinator main first (comebye coordinator main NAME)"})
+		return
+	}
+	if err := s.roles.setScope(b.AgentID, sc); err != nil {
+		writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"code": "roles_error", "message": err.Error()})
+		return
+	}
+	log.Printf("scope: %s set to %s by %s", b.AgentID, sc, s.by(r, ""))
+	writeJSON(w, map[string]any{"roles": s.liveRoles()})
+}
+
+// isMainID: id is the main coordinator (marked, or the one liveRoles shows).
+func (s *Server) isMainID(id string) bool {
+	r, ok := s.liveRoles()[id]
+	return ok && r.Main
+}
+
+// setScope records a coordinator's scope.
+func (st *roleStore) setScope(id string, sc *Scope) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	r, ok := st.data[id]
+	if !ok || r.Role != RoleCoordinator {
+		return errors.New("not a coordinator")
+	}
+	if sc.empty() {
+		r.Scope = nil
+	} else {
+		c := *sc
+		r.Scope = &c
+	}
+	st.data[id] = r
+	return st.saveLocked()
+}
+
+// planProject is the one project a plan's members share ("" when they span
+// several, or there are none): a plan notice routes by it.
+func (s *Server) planProject(p ledger.Plan) string {
+	project := ""
+	for _, m := range s.ledger.Members(p.ID) {
+		switch {
+		case project == "":
+			project = m.RepoName
+		case m.RepoName != project:
+			return ""
+		}
+	}
+	return project
+}
+
+// scopeView is a coordinator's scope and side for the API.
+type scopeView struct {
+	Scope string `json:"scope"`
+	Side  Side   `json:"side,omitempty"`
+}
+
+// coordScopeView is a coordinator's scope as the list shows it ("" while scope
+// is off and none is set).
+func (s *Server) coordScopeView(ctx context.Context, l *Labels, id string, r Role) scopeView {
+	v := scopeView{}
+	if l != nil || !r.Scope.empty() {
+		v.Scope = r.Scope.String()
+	}
+	if l != nil {
+		for _, a := range s.fleet.Agents() {
+			if a.ID == id {
+				v.Side, _ = s.agentSide(ctx, l, a)
+			}
+		}
+	}
+	return v
+}
+
+// scopeOption is one scope the app's new-coordinator form offers.
+type scopeOption struct {
+	Scope string `json:"scope"`
+	Label string `json:"label"`
+	OK    bool   `json:"ok"`
+	Why   string `json:"why,omitempty"`
+}
+
+// handleScopeOptions is GET /api/labels/scopes?host=H&kind=K&model=M: the
+// side a coordinator of kind/model on host would have, and which scopes suit
+// it, for the app's form. enabled false: there are no labels, so scope is
+// not checked and the form asks for none.
+func (s *Server) handleScopeOptions(w http.ResponseWriter, r *http.Request) {
+	if s.labelsOff(w) {
+		return
+	}
+	l := s.labels.get()
+	if l == nil {
+		writeJSON(w, map[string]any{"enabled": false})
+		return
+	}
+	q := r.URL.Query()
+	host := strings.TrimSpace(q.Get("host"))
+	if host == "" {
+		host = s.fleet.LocalName()
+	}
+	kind, model := s.startModel(r.Context(), host, q.Get("kind"), q.Get("model"))
+	side, why := l.sideOf(host, kind, model)
+	var opts []scopeOption
+	for _, o := range []struct{ scope, label string }{
+		{"all", "All"}, {string(SideWork), "Work side"}, {string(SidePersonal), "Personal side"}, {"read-only", "Read-only"},
+	} {
+		sc, _ := ParseScope(o.scope)
+		opt := scopeOption{Scope: o.scope, Label: o.label, OK: true}
+		if bad := l.compatible(side, sc); bad != "" {
+			opt.OK, opt.Why = false, "this "+string(side)+"-side agent ("+why+") cannot have "+bad
+		}
+		opts = append(opts, opt)
+	}
+	var projects []string
+	for _, p := range sortedKeys(l.Projects) {
+		if l.allowed(side, p) {
+			projects = append(projects, p)
+		}
+	}
+	writeJSON(w, map[string]any{"enabled": true, "side": side, "why": why, "options": opts, "projects": projects})
+}

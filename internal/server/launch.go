@@ -476,6 +476,11 @@ type launchBody struct {
 	// it works, default <state>/coordinators/<name>. Its first prompt says
 	// it is one of several.
 	NewCoordinator bool `json:"new_coordinator,omitempty"`
+	// Scope, with Coordinator, is its scope (scope.go: all, work, personal,
+	// project:NAME, read-only), checked on the hub against the host's and
+	// the model's side before anything starts. Empty: no scope, which is
+	// read-only once labels exist.
+	Scope string `json:"scope,omitempty"`
 	// Chat is a Page id: the "Chat about this" helper (chat.go). The agent
 	// starts in a fresh scratch directory under <state>/chats (Dir is
 	// ignored; it need not be in a launch root), read-only where the
@@ -527,6 +532,13 @@ func (s *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	if f := s.checkLaunch(r.Context(), s.fleet.LocalName(), body); f != nil {
 		writeSideRefusal(w, f)
 		return
+	}
+	var scope *Scope
+	if s.roles != nil { // the hub records the role, so it checks the scope
+		var ok bool
+		if scope, ok = s.launchScope(w, r, s.fleet.LocalName(), body); !ok {
+			return
+		}
 	}
 	roots := s.launchRoots()
 	if len(roots) == 0 {
@@ -737,9 +749,14 @@ func (s *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	if body.Coordinator {
 		resp["coordinator"] = true
 		if s.roles != nil { // on the hub; a hub launching on a peer records it itself
-			if err := s.recordRole(id, name, RoleCoordinator, s.by(r, "")); err != nil {
+			if err := s.recordRole(id, name, RoleCoordinator, s.by(r, ""), scope); err != nil {
 				log.Printf("roles: %v", err)
 			}
+			if sw := s.scopeWarning(scope); sw != "" {
+				warnings = append(warnings, sw)
+				resp["warnings"] = warnings
+			}
+			resp["scope"] = scope.String()
 		}
 	}
 	if promptArgs == nil && strings.TrimSpace(body.Prompt) != "" {
@@ -955,6 +972,13 @@ func (s *Server) handleHostLaunch(w http.ResponseWriter, r *http.Request) {
 		writeSideRefusal(w, f)
 		return
 	}
+	var scope *Scope
+	if body.Coordinator {
+		var ok bool
+		if scope, ok = s.launchScope(w, r, host, body); !ok {
+			return
+		}
+	}
 	if s.wakeGate(w, r, host, "a launch") { // a stopped worker is started (wakeuse.go)
 		return
 	}
@@ -973,9 +997,10 @@ func (s *Server) handleHostLaunch(w http.ResponseWriter, r *http.Request) {
 			Agent browserAgent `json:"agent"`
 		}
 		if json.Unmarshal(data, &res) == nil && res.Agent.PaneID != "" {
-			if err := s.recordRole(state.QualifiedID(host, res.Agent.PaneID), res.Agent.Name, RoleCoordinator, s.by(r, "")); err != nil {
+			if err := s.recordRole(state.QualifiedID(host, res.Agent.PaneID), res.Agent.Name, RoleCoordinator, s.by(r, ""), scope); err != nil {
 				log.Printf("roles: %v", err)
 			}
+			data = addLaunchScope(data, scope, s.scopeWarning(scope))
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1079,4 +1104,55 @@ func (s *Server) userViaHub(w http.ResponseWriter, r *http.Request) {
 		req.Body = b
 	}
 	s.cfg.Upstream.Forward(r.Context(), w, req)
+}
+
+// launchScope reads and checks a coordinator launch's scope on the hub: it
+// must parse, suit the side of the agent it starts (host, kind, model), and
+// come from the user, not an agent's pane (userGate). It answers a refusal
+// itself. A launch with no scope gets an empty one (read-only once labels
+// exist).
+func (s *Server) launchScope(w http.ResponseWriter, r *http.Request, host string, body launchBody) (*Scope, bool) {
+	if !body.Coordinator || strings.TrimSpace(body.Scope) == "" {
+		return &Scope{}, true
+	}
+	sc, err := ParseScope(body.Scope)
+	if err != nil {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"code": "bad_scope", "message": err.Error()})
+		return nil, false
+	}
+	if !s.userGate(w, r, "a coordinator's scope") {
+		return nil, false
+	}
+	if f := s.checkScopeStart(r.Context(), host, body.Kind, body.Model, sc); f != nil {
+		writeSideRefusal(w, f)
+		return nil, false
+	}
+	return sc, true
+}
+
+// scopeWarning is what a launch says about a coordinator started with no
+// scope while labels exist.
+func (s *Server) scopeWarning(sc *Scope) string {
+	if !sc.empty() || s.labels.get() == nil {
+		return ""
+	}
+	return "it has no scope, so it is read-only: it may read, but every handoff, prompt and other write is refused (give it one with `comebye coordinator scope NAME SCOPE`)"
+}
+
+// addLaunchScope adds the scope (and a warning) to a peer's launch answer.
+func addLaunchScope(data []byte, sc *Scope, warning string) []byte {
+	var m map[string]any
+	if json.Unmarshal(data, &m) != nil {
+		return data
+	}
+	m["scope"] = sc.String()
+	if warning != "" {
+		ws, _ := m["warnings"].([]any)
+		m["warnings"] = append(ws, warning)
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return data
+	}
+	return out
 }

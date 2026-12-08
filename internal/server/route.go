@@ -199,6 +199,9 @@ const (
 	// recorded one is not in the fleet, or the fleet is empty), so the
 	// caller asks again later.
 	routeUnknown = "unknown"
+	// routeOutOfScope: no coordinator's scope covers the notice's project
+	// (the hub filed a to-do for the user; the notice waits).
+	routeOutOfScope = "out_of_scope"
 )
 
 // coordRoute is where a notice goes. Agent nil means nobody now: Why says
@@ -211,12 +214,18 @@ type coordRoute struct {
 	Gone  string
 }
 
-// routeCoordinator picks the coordinator for a notice owned by owner (nil:
-// nobody owns it, so the pool, home first).
-func (s *Server) routeCoordinator(owner *ledger.Ref) coordRoute {
+// routeCoordinator picks the coordinator for a notice about project ("" for
+// none) owned by owner (nil: nobody owns it, so the pool, home first). An
+// owner whose scope does not cover the project is passed over, and the pool
+// only offers coordinators whose scope does (scope.go; always, while there
+// are no labels).
+func (s *Server) routeCoordinator(owner *ledger.Ref, project string) coordRoute {
 	owner = s.owningCoordinator(owner)
 	if owner == nil {
-		return s.poolRoute()
+		return s.poolRoute(project)
+	}
+	if !s.coordCovers(s.labels.get(), owner.AgentID, owner.Name, project) {
+		return s.poolRoute(project)
 	}
 	agents := s.fleet.Agents()
 	hostSeen := map[string]bool{}
@@ -246,7 +255,7 @@ func (s *Server) routeCoordinator(owner *ledger.Ref) coordRoute {
 	if gone == "" {
 		gone = owner.AgentID
 	}
-	rt := s.poolRoute()
+	rt := s.poolRoute(project)
 	if rt.Agent != nil {
 		rt.Gone = gone // the pool takes it for the coordinator that is gone
 	}
@@ -355,13 +364,20 @@ func (s *roleStore) setMain(id string) error {
 	return s.saveLocked()
 }
 
-// poolRoute picks the coordinator for a notice nobody owns: the main
-// coordinator (marked by the user; else the first registered live one). When
-// main is busy the notice waits (Why routeBusy; the callers retry). When main
-// is not running, any idle coordinator takes it and Gone names main. Without
-// a coordinator it says why: none running, or unknown (a recorded one is not
-// in the fleet: its host may be down or still starting; never a miss).
-func (s *Server) poolRoute() coordRoute {
+// poolRoute picks the coordinator for a notice nobody owns, about project
+// ("" for none): the main coordinator (marked by the user; else the first
+// registered live one). When main is busy the notice waits (Why routeBusy;
+// the callers retry). When main is not running, any idle coordinator takes
+// it and Gone names main. Without a coordinator it says why: none running, or
+// unknown (a recorded one is not in the fleet: its host may be down or still
+// starting; never a miss).
+//
+// Scope (scope.go) narrows it: only coordinators whose scope covers the
+// project count. When main's does not, the oldest live coordinator whose
+// scope does takes it; when none does, the notice waits (routeOutOfScope)
+// and the hub files one to-do for the user.
+func (s *Server) poolRoute(project string) coordRoute {
+	l := s.labels.get()
 	roles := s.liveRoles()
 	agents := s.fleet.Agents()
 	seen := map[string]bool{}
@@ -401,6 +417,40 @@ func (s *Server) poolRoute() coordRoute {
 	}
 	if mainID == "" && len(live) > 0 {
 		mainID, mainName = live[0].a.ID, live[0].a.Name
+	}
+	if l != nil && project != "" {
+		covered := live[:0:0]
+		for _, c := range live {
+			if s.coordCovers(l, c.a.ID, c.a.Name, project) {
+				covered = append(covered, c)
+			}
+		}
+		if mainID != "" && !s.coordCovers(l, mainID, mainName, project) {
+			// Main's scope does not cover it: the oldest live one whose does.
+			sort.SliceStable(covered, func(i, j int) bool {
+				if !covered[i].at.Equal(covered[j].at) {
+					return covered[i].at.Before(covered[j].at)
+				}
+				return covered[i].a.ID < covered[j].a.ID
+			})
+			for _, c := range covered {
+				if ready(c.a) {
+					a := c.a
+					return coordRoute{Agent: &a}
+				}
+			}
+			if len(covered) > 0 {
+				return coordRoute{Why: routeBusy}
+			}
+			for id, r := range roles {
+				if r.Role == RoleCoordinator && !seen[id] && id != mainID && s.coordCovers(l, id, r.Name, project) {
+					return coordRoute{Why: routeUnknown} // one that covers it may be on a host that is down
+				}
+			}
+			s.noScopeTodo(project)
+			return coordRoute{Why: routeOutOfScope}
+		}
+		live = covered
 	}
 	for _, c := range live {
 		if c.a.ID == mainID {

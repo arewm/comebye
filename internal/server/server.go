@@ -377,6 +377,9 @@ type Server struct {
 	// labels are the sides of projects, hosts and models (labels.go): the
 	// hub only; nil elsewhere.
 	labels *labelStore
+	// connPane finds the herdr panes of the process at the other end of a
+	// request (logingate.go); nil is procConnPane (tests replace it).
+	connPane func(r *http.Request) ([]string, int)
 	// askers: the coordinator that last prompted an agent that is not its
 	// handoff (route.go).
 	askers *askerStore
@@ -840,11 +843,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/roles", s.authWorker(s.handleRoles))
 	s.mux.HandleFunc("GET /api/coordinators", s.authAgent(s.handleCoordinators))
 	s.mux.HandleFunc("POST /api/roles", s.auth(s.handleSetRole))
+	s.mux.HandleFunc("POST /api/roles/scope", s.auth(s.handleSetScope))
 	s.mux.HandleFunc("GET /api/labels", s.authAgent(s.handleGetLabels))
 	s.mux.HandleFunc("PUT /api/labels", s.auth(s.handlePutLabels))
 	s.mux.HandleFunc("DELETE /api/labels", s.auth(s.handleDeleteLabels))
 	s.mux.HandleFunc("POST /api/labels/propose", s.authAgent(s.handleProposeLabels))
 	s.mux.HandleFunc("POST /api/labels/confirm", s.auth(s.handleConfirmLabels))
+	s.mux.HandleFunc("GET /api/labels/scopes", s.authAgent(s.handleScopeOptions))
 	s.mux.HandleFunc("GET /api/events", s.auth(s.handleEvents))
 	s.mux.HandleFunc("GET /api/push/key", s.auth(s.handlePushKey))
 	s.mux.HandleFunc("POST /api/push/subscribe", s.auth(s.handlePushSubscribe))

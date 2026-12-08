@@ -234,7 +234,7 @@ func (s *Server) loopNotifyRequester(ctx context.Context, e ledger.Entry, text s
 	}
 	gone := ""
 	if target == nil {
-		rt := s.routeCoordinator(to)
+		rt := s.routeCoordinator(to, e.RepoName)
 		target, gone = rt.Agent, rt.Gone
 	}
 	if target == nil {

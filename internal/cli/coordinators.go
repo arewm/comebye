@@ -41,6 +41,8 @@ type apiCoordinator struct {
 	Main     bool      `json:"main"`
 	Status   string    `json:"status"`
 	At       time.Time `json:"at"`
+	Scope    string    `json:"scope,omitempty"`
+	Side     string    `json:"side,omitempty"`
 	Handoffs []string  `json:"handoffs"`
 	Closed   []string  `json:"closed"`
 	Todos    []string  `json:"todos"`
@@ -209,7 +211,7 @@ func printCoordList(e *Env, c *client, me string, rows []coordRow, total string)
 		return nil
 	}
 	tw := tabwriter.NewWriter(e.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tMAIN\tHOST/PANE\tSTATUS\tHANDOFFS\tTO-DOS\tPLANS\tSTATE FILE")
+	fmt.Fprintln(tw, "NAME\tMAIN\tHOST/PANE\tSTATUS\tSIDE\tSCOPE\tHANDOFFS\tTO-DOS\tPLANS\tSTATE FILE")
 	for _, r := range rows {
 		co := r.apiCoordinator
 		name := dash(co.Name)
@@ -224,7 +226,7 @@ func printCoordList(e *Env, c *client, me string, rows []coordRow, total string)
 		if co.Host != "" && onOtherHost(c, co.Host) {
 			state += " (on " + co.Host + ")"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\n", name, mainMark, firstNonEmpty(co.ID, co.Host+"/"+co.PaneID), dash(co.Status), len(co.Handoffs), len(co.Todos), len(co.Plans), state)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\n", name, mainMark, firstNonEmpty(co.ID, co.Host+"/"+co.PaneID), dash(co.Status), dash(co.Side), dash(co.Scope), len(co.Handoffs), len(co.Todos), len(co.Plans), state)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -247,7 +249,7 @@ func onOtherHost(c *client, host string) bool {
 
 func cmdCoordNew(e *Env, o *coordOpts, pos []string) error {
 	host, dir, kind, asJSON, login := &o.host, &o.dir, &o.kind, &o.json, &o.login
-	model, thinking := &o.model, &o.thinking
+	model, thinking, scope := &o.model, &o.thinking, &o.scope
 	if len(pos) != 1 {
 		return usageErr("want one name: comebye coordinator new NAME [--host H] [--dir DIR] [--kind K] [--model M] [--thinking LEVEL]")
 	}
@@ -281,6 +283,11 @@ func cmdCoordNew(e *Env, o *coordOpts, pos []string) error {
 	if *thinking != "" {
 		body["thinking"] = *thinking
 	}
+	// The hub checks the scope against the host's and the model's side
+	// before anything starts (scope_crosses).
+	if *scope != "" {
+		body["scope"] = *scope
+	}
 	path := "/api/launch"
 	if *host != "" {
 		path = "/api/hosts/" + *host + "/launch"
@@ -303,12 +310,16 @@ func cmdCoordNew(e *Env, o *coordOpts, pos []string) error {
 		Warnings    []string `json:"warnings"`
 		PromptError string   `json:"prompt_error"`
 		PromptNote  string   `json:"prompt_note"`
+		Scope       string   `json:"scope"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
 		return fmt.Errorf("unexpected answer: %v", err)
 	}
 	where := firstNonEmpty(r.Agent.ID, r.Agent.Host+"/"+r.Agent.PaneID)
 	fmt.Fprintf(e.Stdout, "Started coordinator %s (%s) in %s\n", name, where, dash(r.Agent.CWD))
+	if r.Scope != "" {
+		fmt.Fprintf(e.Stdout, "  scope:   %s\n", r.Scope)
+	}
 	// The notes file follows the main mark: the first coordinator on a hub is
 	// main, and keeps the original path.
 	isMain := false
@@ -354,4 +365,71 @@ func scopedLedger(lg *ledgerResp, sc coordScope) *ledgerResp {
 		}
 	}
 	return &out
+}
+
+// ---- scope ----
+
+// cmdCoordScope: `comebye coordinator scope AGENT SCOPE` sets what a
+// coordinator may work on. The user's alone: it goes out as the user's login,
+// and the hub refuses it from a shell in an agent's pane.
+func cmdCoordScope(e *Env, o *coordOpts, pos []string) error {
+	if len(pos) != 2 {
+		return usageErr("want a coordinator and a scope: comebye coordinator scope AGENT all|work|personal|project:NAME[,…]|read-only")
+	}
+	c, err := newClient(e)
+	if err != nil {
+		return err
+	}
+	if c.user = peerLogin(e, o.login); c.user == "" {
+		return usageErr("coordinator scope needs the user's login: pass --login you@example.com (or set COMEBYE_LOGIN)")
+	}
+	cs, err := c.getCoordinators()
+	if err != nil {
+		return err
+	}
+	id := ""
+	for _, co := range cs {
+		if co.ID == pos[0] || co.PaneID == pos[0] || (co.Name != "" && co.Name == pos[0]) {
+			id = co.ID
+		}
+	}
+	if id == "" {
+		return usageErr("no coordinator %q: `comebye coordinator list` lists them", pos[0])
+	}
+	data, err := c.raw("POST", "/api/roles/scope", nil, map[string]any{"agent_id": id, "scope": pos[1]})
+	if err != nil {
+		return err
+	}
+	if o.json {
+		return rawJSON(e, data)
+	}
+	var r struct {
+		Roles map[string]struct {
+			Scope *struct {
+				Sides    []string `json:"sides"`
+				Projects []string `json:"projects"`
+			} `json:"scope"`
+		} `json:"roles"`
+	}
+	_ = json.Unmarshal(data, &r)
+	fmt.Fprintf(e.Stdout, "%s's scope is now %s.\n", pos[0], scopeWords(r.Roles[id].Scope))
+	return nil
+}
+
+// scopeWords writes a role's scope as the CLI takes it.
+func scopeWords(sc *struct {
+	Sides    []string `json:"sides"`
+	Projects []string `json:"projects"`
+}) string {
+	if sc == nil || (len(sc.Sides) == 0 && len(sc.Projects) == 0) {
+		return "read-only"
+	}
+	if len(sc.Sides) == 2 {
+		return "all"
+	}
+	parts := append([]string(nil), sc.Sides...)
+	for _, p := range sc.Projects {
+		parts = append(parts, "project:"+p)
+	}
+	return strings.Join(parts, ",")
 }

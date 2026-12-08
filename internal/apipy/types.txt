@@ -21,6 +21,7 @@ Ledger  (server.ledgerView)  Answers GET /api/ledger.
   marks [Mark]
   plans [PlanView]
   roles {Role}
+  scopes_on bool     Labels exist, so coordinator scopes are checked (a coordinator with none is read-only).
   asks {AskReview?}  Not for a tagged node
 
 TodoList  (server.todoListView)  Answers GET /api/todos.
@@ -261,6 +262,8 @@ Coordinator  (server.coordinatorInfo)  One coordinator in GET /api/coordinators:
   main bool
   status str      The agent's status; "" when the hub does not see it now
   at time         When it was registered
+  scope str       What it may work on (scope.go: all, work, project:x, read-only); "" while there are no labels and none is set.
+  side str
   handoffs [str]
   closed [str]    The ids of its newest handoffs and to-dos that are no longer open (landed, removed, answered and done), so its digest can list what happened to them.
   todos [str]
@@ -643,12 +646,17 @@ ReviewVerdict  (server.ReviewVerdict)  The user's answer to a review.
   undo_until time?  When a Looks good can no longer be taken back.
 
 Role  (server.Role)  An agent's recorded role.
-  role str   "coordinator" or "chat"
+  role str      "coordinator" or "chat"
   name str
-  page str   The Page a chat helper was started about.
+  page str      The Page a chat helper was started about.
   by str
   at time
-  main bool  Marks the main coordinator: the one events nobody owns go to (route.go).
+  main bool     Marks the main coordinator: the one events nobody owns go to (route.go).
+  scope Scope?  What a coordinator may work on (scope.go); nil is read-only once labels exist.
+
+Scope  (server.Scope)  What a coordinator may work on.
+  sides [str]     The sides it covers: both is "all" (every project, unlabelled ones included).
+  projects [str]  Projects it covers by name (the ledger's RepoName).
 
 SetChoice  (server.SetChoice)  The draft answer to one decision: a 1-based Option, or Text (the user's own words, "Other"), never both.
   option int

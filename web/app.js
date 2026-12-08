@@ -2892,7 +2892,7 @@ function agentRow(a, worker) {
       <span class="dot ${esc(bgRunning(a) ? "waiting" : a.agent_status)}"></span>
       <div class="meta">
         <div class="name">${esc(a.name || a.terminal_title_stripped || a.display_agent || a.agent || a.pane_id)}${
-          isCoordinator(a) ? '<span class="role-chip">coordinator</span>' : ""}</div>
+          isCoordinator(a) ? `<span class="role-chip">${esc(coordChipText(a))}</span>` : ""}</div>
         ${subLine(a)}${testingHtml(a)}${noteHtml(a)}${quietMs(a) && !whyBlocked(a) ? `<div class="why stuck" title="${escAttr(quietTitle(a))}">${esc(quietText(a))}</div>` : bgRunning(a) && !whyBlocked(a) && !noteOf(a) ? `<div class="why quiet" title="${escAttr(bgTitle(a))}">${esc(bgWhy(a))}</div>` : whyBlocked(a) ? `<div class="why" title="${escAttr(whyBlocked(a))}">${esc(whyBlocked(a))}</div>` : noteOf(a) ? `<div class="why quiet" title="${escAttr(noteOf(a))}">${esc(noteOf(a))}</div>` : ""}
       </div>
       <span class="status ${esc(agentStatusCls(a))}"${bgRunning(a) ? ` title="${esc(bgTitle(a))}"` : ""}>${esc(agentStatusText(a))}${
@@ -2946,6 +2946,7 @@ function setLedger(d) {
   }
   for (const m of ledger.marks) if (m && m.agent_id) ledger.marked.set(m.agent_id, m);
   ledger.roles = new Map(d.roles && typeof d.roles === "object" ? Object.entries(d.roles) : []);
+  ledger.scopesOn = !!d.scopes_on;
   ledgerOpt.each((e) => e.apply());
 }
 
@@ -2953,6 +2954,20 @@ function setLedger(d) {
 function redrawMarks() {
   renderList();
   if (state.selected) renderDetailMenu();
+}
+
+// coordChipText is a coordinator row's chip: its scope too, once the hub
+// checks scopes (a coordinator with none is read-only then).
+function coordChipText(a) {
+  const r = a && ledger.roles.get(agentId(a));
+  const sc = r && r.scope;
+  const sides = (sc && Array.isArray(sc.sides)) ? sc.sides : [];
+  const projects = (sc && Array.isArray(sc.projects)) ? sc.projects : [];
+  let text = "";
+  if (sides.length === 2) text = "all";
+  else if (sides.length || projects.length) text = [...sides, ...projects].join(", ");
+  else if (ledger.scopesOn) text = "read-only";
+  return text ? `coordinator · ${text}` : "coordinator";
 }
 
 // isCoordinator: the hub records the agent as a coordinator (and the pane
@@ -16288,6 +16303,9 @@ const launch = {
   catSeq: 0,
   picking: false, // the model list is open
   q: "",        // its search text
+  scope: "",    // coordinator mode: the chosen scope ("" = none: read-only once labels exist)
+  scopeKey: "", // host|kind|model the scope options are for
+  scopeOpts: null, // GET /api/labels/scopes answer ({enabled:false}: no labels, no scope asked)
 };
 
 const LAUNCH_MODE_KEY = "comebye-launch-mode";
@@ -16787,6 +16805,7 @@ function renderLaunchForm() {
       `and asks it to run <code>comebye playbook --harness ${esc(harnessFor(launch.kind))}</code>. ` +
       "It hands work to workers and follows them in the ledger; " +
       "removing anything stays with you.";
+    renderCoordScope();
     $("ln-go").disabled = launch.busy || !launch.kind || !(o && o.enabled);
     return;
   }
@@ -16874,6 +16893,51 @@ async function submitHandoff() {
   if (a && a.pane_id) openLaunched(host, a.pane_id, a.name || branch);
 }
 
+// renderCoordScope draws the coordinator's scope choice: the hub says which
+// scopes suit the chosen host's and model's side (GET /api/labels/scopes), and
+// the ones that do not are off with the reason. With no labels the hub checks
+// no scope, and the form asks for none.
+function renderCoordScope() {
+  const host = launch.host || state.localHost || "";
+  const key = `${host}|${launch.kind || ""}|${launch.model || ""}`;
+  if (launch.scopeKey !== key) {
+    launch.scopeKey = key;
+    launch.scopeOpts = null;
+    const q = new URLSearchParams({ host, kind: launch.kind || "", model: launch.model || "" });
+    api(`/api/labels/scopes?${q}`).then((d) => {
+      if (launch.scopeKey !== key) return;
+      launch.scopeOpts = d || { enabled: false };
+      renderCoordScope();
+    }).catch(() => {
+      if (launch.scopeKey !== key) return;
+      launch.scopeOpts = { enabled: false };
+      renderCoordScope();
+    });
+  }
+  const d = launch.scopeOpts;
+  const box = $("co-scope");
+  box.hidden = !d || !d.enabled;
+  if (box.hidden) return;
+  const opts = Array.isArray(d.options) ? d.options : [];
+  if (launch.scope && !opts.some((o) => o.ok && o.scope === launch.scope)) launch.scope = "";
+  if (!launch.scope) {
+    const first = opts.find((o) => o.ok && o.scope !== "read-only");
+    launch.scope = first ? first.scope : "read-only";
+  }
+  $("co-scope-chips").innerHTML = opts.map((o) =>
+    `<button type="button" class="hf-chip" data-scope="${escAttr(o.scope)}" aria-pressed="${String(o.scope === launch.scope)}"${o.ok ? "" : ` disabled title="${escAttr(o.why || "")}"`}>${esc(o.label)}</button>`).join("");
+  $("co-scope-chips").querySelectorAll("button[data-scope]").forEach((b) => b.addEventListener("click", () => {
+    launch.scope = b.dataset.scope;
+    renderCoordScope();
+  }));
+  const off = opts.filter((o) => !o.ok).map((o) => o.label);
+  let note = `This agent is ${esc(d.side || "")}-side: ${esc(d.why || "")}.`;
+  if (off.length) note += ` ${esc(off.join(", "))} ${off.length === 1 ? "is" : "are"} off for it.`;
+  if (launch.scope === "read-only") note += " Read-only: it may read, but every handoff and prompt it sends is refused.";
+  note += " To scope it to some projects, use <code>comebye coordinator scope NAME project:…</code>.";
+  $("co-scope-note").innerHTML = note;
+}
+
 // submitCoordinator starts a coordinator on the chosen host: the server
 // picks the directory (-coordinator-dir), the name, the harness's
 // permission arguments and a first prompt that points at the playbook,
@@ -16888,7 +16952,9 @@ async function submitCoordinator() {
   renderLaunchForm();
   let r;
   try {
-    r = await api(launchBase(host), { method: "POST", timeout: 180000, body: JSON.stringify(withModel({ coordinator: true, kind })) });
+    const body = withModel({ coordinator: true, kind });
+    if (launch.scopeOpts && launch.scopeOpts.enabled && launch.scope) body.scope = launch.scope;
+    r = await api(launchBase(host), { method: "POST", timeout: 180000, body: JSON.stringify(body) });
   } catch (e) {
     toast(e.message, true);
     $("ln-status").textContent = "";

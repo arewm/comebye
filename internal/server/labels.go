@@ -552,11 +552,20 @@ func writeSideRefusal(w http.ResponseWriter, f *sideRefusal) {
 // the text (sendguard.go: a force-push or a filter delete needs the user's
 // approval; it runs with or without labels), so no route skips either. The
 // user is never refused here.
-func (s *Server) checkSend(ctx context.Context, c caller, target *herdr.AgentInfo, project, text, approved string) *sideRefusal {
+//
+// Before both runs the scope check (scope.go): a coordinator, or a worker of
+// a scoped coordinator, may touch only projects in its scope, and a
+// coordinator with no scope may not write at all. write is false for a read
+// (a transcript, output, diff or file), true for everything else.
+func (s *Server) checkSend(ctx context.Context, c caller, target *herdr.AgentInfo, project, text, approved string, write bool) *sideRefusal {
 	if !c.agent() {
 		return nil
 	}
-	if l := s.labels.get(); l != nil && project != "" {
+	l := s.labels.get()
+	if f := s.checkScope(c, l, target, project, write); f != nil {
+		return f
+	}
+	if l != nil && project != "" {
 		side, why, who := s.callerSide(ctx, l, c)
 		if !l.allowed(side, project) {
 			about := ""
@@ -629,6 +638,7 @@ func (s *Server) sideGuard(next http.HandlerFunc) http.HandlerFunc {
 			_ = json.Unmarshal(raw, &b)
 			text, approved = b.Text, b.Approved
 		}
+		write := r.Method != http.MethodGet && r.Method != http.MethodHead
 		if s.labels.get() == nil && text == "" {
 			next(w, r)
 			return
@@ -636,13 +646,13 @@ func (s *Server) sideGuard(next http.HandlerFunc) http.HandlerFunc {
 		targets := s.targetAgents(s.hostOf(r), r.PathValue("target"))
 		if len(targets) == 0 && text != "" {
 			// A target the hub does not see: the text is still guarded.
-			if f := s.checkSend(r.Context(), c, nil, "", text, approved); f != nil {
+			if f := s.checkSend(r.Context(), c, nil, "", text, approved, true); f != nil {
 				writeSideRefusal(w, f)
 				return
 			}
 		}
 		for _, a := range targets {
-			if f := s.checkSend(r.Context(), c, &a, s.agentProject(a), text, approved); f != nil {
+			if f := s.checkSend(r.Context(), c, &a, s.agentProject(a), text, approved, write); f != nil {
 				writeSideRefusal(w, f)
 				return
 			}
@@ -654,7 +664,7 @@ func (s *Server) sideGuard(next http.HandlerFunc) http.HandlerFunc {
 // checkEntry is checkSend on a ledger entry (a handoff's release, cancel or
 // loop).
 func (s *Server) checkEntry(w http.ResponseWriter, r *http.Request, e ledger.Entry) bool {
-	if f := s.checkSend(r.Context(), callerOf(r), nil, e.RepoName, "", ""); f != nil {
+	if f := s.checkSend(r.Context(), callerOf(r), nil, e.RepoName, "", "", true); f != nil {
 		writeSideRefusal(w, f)
 		return false
 	}
@@ -733,7 +743,7 @@ func (s *Server) handleGetLabels(w http.ResponseWriter, r *http.Request) {
 // read at (0 when there were none). The user's alone (userOnly). Writing
 // labels turns the side check on.
 func (s *Server) handlePutLabels(w http.ResponseWriter, r *http.Request) {
-	if s.labelsOff(w) {
+	if s.labelsOff(w) || !s.userGate(w, r, "the labels") {
 		return
 	}
 	var l Labels
@@ -762,7 +772,7 @@ func (s *Server) handlePutLabels(w http.ResponseWriter, r *http.Request) {
 // handleDeleteLabels is DELETE /api/labels: remove labels.json, which turns
 // the side check off. The user's alone.
 func (s *Server) handleDeleteLabels(w http.ResponseWriter, r *http.Request) {
-	if s.labelsOff(w) {
+	if s.labelsOff(w) || !s.userGate(w, r, "the labels") {
 		return
 	}
 	if err := s.labels.clear(); err != nil {
