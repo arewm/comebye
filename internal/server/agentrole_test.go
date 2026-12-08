@@ -839,3 +839,68 @@ func TestPeerUserSettingsOfOtherHostGoThroughHub(t *testing.T) {
 		t.Fatalf("agent = %d, hub saw %d more", w.Code, len(hub.reqs)-n)
 	}
 }
+
+// A coordinator launch made on a peer (the CLI's `comebye coordinator new
+// --host`, or the app served by a peer) goes to the hub, which starts it with
+// its own call and records the role: a peer keeps no roles, so started there
+// the coordinator was listed nowhere as one.
+func TestCoordinatorLaunchFromPeerRecordedOnHub(t *testing.T) {
+	target := func(host, pane string) (*httptest.Server, *[]string) {
+		var calls []string
+		var mu sync.Mutex
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			calls = append(calls, r.URL.Path+" hub="+r.Header.Get(fleet.HeaderHubCall)+" "+string(b))
+			mu.Unlock()
+			if r.URL.Path != "/api/launch" {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(w, `{"agent":{"id":"`+host+`/`+pane+`","host":"`+host+`","pane_id":"`+pane+`","name":"sol","agent":"pi"},"coordinator":true}`)
+		}))
+		t.Cleanup(ts.Close)
+		return ts, &calls
+	}
+	mac, macCalls := target("mac", "wV:p1")
+	lap, lapCalls := target("laptop", "w2:p1")
+	mu, _ := url.Parse(mac.URL)
+	lu, _ := url.Parse(lap.URL)
+	fl := fleet.New(nil, "desk", []fleet.Peer{{Name: "mac", URLs: []*url.URL{mu}}, {Name: "laptop", URLs: []*url.URL{lu}}}, fleet.Options{Logf: func(string, ...any) {}})
+	hubSrv := newServer(t, Config{InsecureNoAuth: true, ReadLines: 100, Fleet: fl, StateDir: t.TempDir()}, nil, nil)
+	hs := httptest.NewServer(hubSrv.Handler())
+	defer hs.Close()
+	up, _ := fleet.NewUpstream(hs.URL, true, nil)
+	peer := newServer(t, Config{InsecureNoAuth: true, HostName: "laptop", Upstream: up}, nil, nil)
+
+	// On another host: the hub calls it and records the role.
+	w := do(peer, "POST", "/api/hosts/mac/launch", nil, `{"coordinator":true,"new_coordinator":true,"name":"sol","kind":"pi"}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "wV:p1") {
+		t.Fatalf("launch on mac via peer = %d %s", w.Code, w.Body)
+	}
+	if len(*macCalls) != 1 || !strings.Contains((*macCalls)[0], "hub=1") || !strings.Contains((*macCalls)[0], `"name":"sol"`) {
+		t.Fatalf("mac got %q", *macCalls)
+	}
+	if !hubSrv.isCoordinator("mac/wV:p1", "sol") {
+		t.Fatal("hub did not record the coordinator started from a peer")
+	}
+	// On the peer itself (POST /api/launch): the same, through the hub.
+	if w := do(peer, "POST", "/api/launch", nil, `{"coordinator":true,"new_coordinator":true,"name":"sol","kind":"pi"}`); w.Code != 200 {
+		t.Fatalf("own launch via hub = %d %s", w.Code, w.Body)
+	}
+	if len(*lapCalls) != 1 || !strings.Contains((*lapCalls)[0], "hub=1") || !hubSrv.isCoordinator("laptop/w2:p1", "sol") {
+		t.Fatalf("laptop got %q", *lapCalls)
+	}
+	// The hub's own call is answered by the peer itself (no loop), and a
+	// plain launch is never sent to the hub.
+	if w := do(peer, "POST", "/api/launch", map[string]string{fleet.HeaderHubCall: "1"}, `{"coordinator":true,"kind":"pi"}`); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "launch_disabled") {
+		t.Fatalf("hub call on peer = %d %s", w.Code, w.Body)
+	}
+	if w := do(peer, "POST", "/api/launch", nil, `{"kind":"pi"}`); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "launch_disabled") {
+		t.Fatalf("plain launch on peer = %d %s", w.Code, w.Body)
+	}
+	if len(*macCalls) != 1 || len(*lapCalls) != 1 {
+		t.Fatalf("extra hub calls: %q %q", *macCalls, *lapCalls)
+	}
+}

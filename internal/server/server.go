@@ -684,7 +684,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/hosts/{host}/settings", s.authWorker(s.settingsGuard(s.onHostLaunch("settings", s.handleGetSettings))))
 	s.mux.HandleFunc("PUT /api/hosts/{host}/settings", s.auth(s.onHostLaunch("settings-set", s.handlePutSettings)))
 	s.mux.HandleFunc("GET /api/hosts/{host}/models", s.authAgent(s.onHostLaunch("models", s.handleModels)))
-	s.mux.HandleFunc("POST /api/launch", s.auth(s.handleLaunch))
+	s.mux.HandleFunc("POST /api/launch", s.auth(s.handleLocalLaunch))
 	s.mux.HandleFunc("GET /api/hosts/{host}/launch/options", s.auth(s.onHostLaunch("launch-options", s.handleLaunchOptions)))
 	s.mux.HandleFunc("GET /api/hosts/{host}/launch/dirs", s.auth(s.onHostLaunch("launch-dirs", s.handleLaunchDirs)))
 	s.mux.HandleFunc("POST /api/hosts/{host}/launch", s.auth(s.handleHostLaunch))

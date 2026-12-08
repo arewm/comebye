@@ -931,22 +931,20 @@ func defaultAgentName(dir string, taken func(string) bool) string {
 // role; any other launch is proxied as is.
 func (s *Server) handleHostLaunch(w http.ResponseWriter, r *http.Request) {
 	host := r.PathValue("host")
+	raw, body, ok := readLaunchBody(w, r)
+	if !ok {
+		return
+	}
+	if body.Coordinator && s.coordViaHub(w, r, host, raw) {
+		return
+	}
 	switch {
 	case host == s.fleet.LocalName():
+		r.Body = io.NopCloser(bytes.NewReader(raw))
 		s.handleLaunch(w, r)
 		return
 	case !s.fleet.HasPeer(host):
 		writeJSONStatus(w, http.StatusNotFound, map[string]string{"code": "unknown_host", "message": "no such host"})
-		return
-	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxLaunchPrompt+64<<10))
-	if err != nil {
-		http.Error(w, "invalid body", http.StatusBadRequest)
-		return
-	}
-	var body launchBody
-	if err := json.Unmarshal(raw, &body); err != nil {
-		http.Error(w, "invalid body", http.StatusBadRequest)
 		return
 	}
 	if s.wakeGate(w, r, host, "a launch") { // a stopped worker is started (wakeuse.go)
@@ -975,6 +973,57 @@ func (s *Server) handleHostLaunch(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(data)
+}
+
+// handleLocalLaunch is POST /api/launch: handleLaunch, except that a
+// peer sends a coordinator launch to its hub (coordViaHub).
+func (s *Server) handleLocalLaunch(w http.ResponseWriter, r *http.Request) {
+	raw, body, ok := readLaunchBody(w, r)
+	if !ok {
+		return
+	}
+	if body.Coordinator && s.coordViaHub(w, r, s.fleet.LocalName(), raw) {
+		return
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	s.handleLaunch(w, r)
+}
+
+// readLaunchBody reads a launch request's body, answering a bad one.
+func readLaunchBody(w http.ResponseWriter, r *http.Request) ([]byte, launchBody, bool) {
+	var body launchBody
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxLaunchPrompt+64<<10))
+	if err == nil {
+		err = json.Unmarshal(raw, &body)
+	}
+	if err != nil {
+		http.Error(w, "invalid body", http.StatusBadRequest)
+		return nil, body, false
+	}
+	return raw, body, true
+}
+
+// coordLaunchTimeout bounds a coordinator launch a peer sends to its hub:
+// the hub's own call to the host that starts it, and a little more.
+const coordLaunchTimeout = 150 * time.Second
+
+// coordViaHub sends a coordinator launch made on a peer to the hub, as
+// /api/hosts/{host}/launch, and reports whether it did. Roles live on the
+// hub alone: a peer that started the coordinator itself could not record
+// it, and the agent would run with a coordinator's prompt but be listed
+// nowhere as one (not by `comebye coordinator list`, `comebye agents` or
+// the app). The hub starts it with its own call (fleet.HeaderHubCall), which
+// the host then answers itself, and records the role. Off a peer (a hub, or
+// a host with no hub) and for the hub's own call, it does nothing.
+func (s *Server) coordViaHub(w http.ResponseWriter, r *http.Request, host string, raw []byte) bool {
+	if s.roles != nil || s.cfg.Upstream == nil || r.Header.Get(fleet.HeaderHubCall) == "1" {
+		return false
+	}
+	s.cfg.Upstream.Forward(r.Context(), w, fleet.UpstreamRequest{
+		Method: http.MethodPost, Segments: []string{"api", "hosts", host, "launch"},
+		Body: raw, MaxBody: maxLaunchPrompt + 64<<10, Timeout: coordLaunchTimeout,
+	})
+	return true
 }
 
 // onHostLaunch routes a host-qualified launch call like onHost does for
