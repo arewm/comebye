@@ -16312,9 +16312,16 @@ function validBranch(b) {
 // After the agent kind, the sheet offers the models that kind can start
 // with on the chosen host (GET .../models?kind=K). "Default" is the
 // default: no flag is passed and the agent uses its own configured model.
-// The last choice per kind is remembered on this device.
+// The last choice per host and kind is remembered on this device: model
+// names are a host's own (pi's providers are what that host's pi is set up
+// with), so a choice made for one host is never sent to another.
 
 const MODEL_KEY = "comebye-model-";
+// modelKey is where the choice for the sheet's host and kind is kept.
+function modelKey() { return MODEL_KEY + (launch.host || state.localHost || "") + ":" + launch.kind; }
+// listOnly: only a listed model can be used. pi's list is exact, and the
+// server refuses a pi model its host does not list whenever it has a list.
+function listOnly(cat) { return !!cat && (cat.exact || (cat.kind === "pi" && (cat.models || []).length > 0)); }
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:\/@+-]{0,127}$/;
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
@@ -16338,8 +16345,8 @@ function modelsBase(host) {
 function rememberModel() {
   if (!launch.kind) return;
   try {
-    if (!launch.model && !launch.thinking) localStorage.removeItem(MODEL_KEY + launch.kind);
-    else localStorage.setItem(MODEL_KEY + launch.kind, JSON.stringify({ model: launch.model, thinking: launch.thinking }));
+    if (!launch.model && !launch.thinking) localStorage.removeItem(modelKey());
+    else localStorage.setItem(modelKey(), JSON.stringify({ model: launch.model, thinking: launch.thinking }));
   } catch {}
 }
 
@@ -16353,7 +16360,7 @@ async function kindChosen() {
   const seq = ++launch.catSeq;
   if (!supportsModel()) { renderLaunchForm(); return; }
   try {
-    const m = JSON.parse(lsGet(MODEL_KEY + launch.kind) || "null");
+    const m = JSON.parse(lsGet(modelKey()) || "null");
     if (m && typeof m.model === "string" && MODEL_RE.test(m.model)) launch.model = m.model;
     if (m && THINKING_LEVELS.includes(m.thinking) && launch.kind === "pi") launch.thinking = m.thinking;
   } catch {}
@@ -16371,7 +16378,7 @@ async function kindChosen() {
   launch.cat = cat;
   // A remembered model this host does not have (a different host, or
   // removed since): back to the default rather than failing the launch.
-  if (launch.model && cat.exact && !(cat.models || []).some((m) => m.id === launch.model)) {
+  if (launch.model && listOnly(cat) && !(cat.models || []).some((m) => m.id === launch.model)) {
     launch.model = "";
     toast(`That model is not available on ${launch.host || "this host"}: using the default`);
   }
@@ -16432,7 +16439,7 @@ function fillModelList(list, cat, query, selected, withDefault) {
   }
   // A name that is not listed can still be typed unless the list is exact.
   const typed = query.trim();
-  const canType = typed && !cat.exact && MODEL_RE.test(typed) && !(cat.models || []).some((m) => m.id === typed);
+  const canType = typed && !listOnly(cat) && MODEL_RE.test(typed) && !(cat.models || []).some((m) => m.id === typed);
   if (canType) html += `<div class="ln-head">Other</div>` + modelRow(typed, `Use “${typed}”`, selected, { plain: true });
   if (!html || (q && !models.length && !canType)) html = `<div class="ln-empty">No model matches “${esc(typed)}”</div>`;
   list.innerHTML = html;

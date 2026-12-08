@@ -250,7 +250,50 @@ func runList(ctx context.Context, name string, args ...string) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, modelListTimeout)
 	defer cancel()
-	return exec.CommandContext(ctx, path, args...).Output()
+	cmd := exec.CommandContext(ctx, path, args...)
+	home, _ := os.UserHomeDir()
+	cmd.Env = append(os.Environ(), "PATH="+listPath(path, home, os.Getenv("PATH")))
+	return cmd.Output()
+}
+
+// listPath is the PATH an agent's listing command runs with. pi is a node
+// script (#!/usr/bin/env node), and comebye's own PATH, a service's, often
+// has no node (exit 127): the found executable's directory, its target's
+// (an npm -g link into a node version manager's bin) and the per-user bin
+// directories are searched too, where node is installed beside it.
+func listPath(exe, home, cur string) string {
+	var dirs []string
+	seen := map[string]bool{}
+	add := func(d string) {
+		if d != "" && !seen[d] {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	add(filepath.Dir(exe))
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		add(filepath.Dir(real))
+	}
+	for _, d := range filepath.SplitList(cur) {
+		add(d)
+	}
+	for _, d := range userBinDirs {
+		if rest, ok := strings.CutPrefix(d, "~/"); ok {
+			if home == "" {
+				continue
+			}
+			d = filepath.Join(home, rest)
+		}
+		if strings.ContainsAny(d, "*?[") {
+			ms, _ := filepath.Glob(d)
+			for _, m := range ms {
+				add(m)
+			}
+			continue
+		}
+		add(d)
+	}
+	return strings.Join(dirs, string(os.PathListSeparator))
 }
 
 // parsePiModels reads `pi --list-models`: a table whose header starts

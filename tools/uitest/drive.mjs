@@ -208,6 +208,44 @@ await check("model: a kind without model support hides the picker and sends none
   if (!b || b.kind !== "cursor" || "model" in b || "thinking" in b) throw new Error("body " + JSON.stringify(b));
 });
 
+await check("model: a choice is the host's own; one its pi does not list is never sent", async () => {
+  // Another host's choice is not used here. Then this host's pi lists only
+  // its models.json (pi --list-models failed: not exact, but the server
+  // still refuses an unlisted pi model): a remembered model it does not
+  // list falls back to the default, and no unlisted name can be typed.
+  const host = await page.evaluate(() => state.localHost || "");
+  await page.evaluate((h) => {
+    localStorage.clear();
+    localStorage.setItem("comebye-model-otherhost:pi", JSON.stringify({ model: "homelab/fast", thinking: "" }));
+    localStorage.setItem("comebye-model-" + h + ":pi", JSON.stringify({ model: "openai-codex/gpt-9-sol", thinking: "" }));
+  }, host);
+  const fallback = { kind: "pi", source: "~/.pi/agent/models.json", exact: false, error: "pi --list-models failed: exit status 127",
+    models: [{ id: "lab/gpt-9-sol", provider: "lab", name: "gpt-9-sol", thinking: true }] };
+  const only = (r) => {
+    if (new URL(r.request().url()).searchParams.get("kind") !== "pi") return r.fallback();
+    r.fulfill({ json: { host: "uitest", catalogs: [fallback] } });
+  };
+  await page.route(/\/api\/models/, only);
+  try {
+    await openSheet();
+    await page.waitForFunction(() => document.querySelector("#ln-model-val")?.innerText === "Default", null, { timeout: 5000 });
+    await page.locator("#ln-model-btn").click();
+    await page.locator("#ln-model-q").fill("openai-codex/gpt-9-sol");
+    if (await page.locator('#ln-mlist [data-model="openai-codex/gpt-9-sol"]').count()) throw new Error("offered an unlisted pi model");
+    await page.locator("#ln-model-q").fill("sol");
+    await page.locator('#ln-mlist [data-model="lab/gpt-9-sol"]').click();
+    launchPosts = [];
+    await page.locator("#ln-go").click();
+    await page.waitForFunction(() => document.querySelector("#launch")?.hidden, null, { timeout: 5000 });
+    const b = launchPosts[0];
+    if (!b || b.model !== "lab/gpt-9-sol") throw new Error("body " + JSON.stringify(b));
+    const kept = await page.evaluate((h) => [localStorage.getItem("comebye-model-" + h + ":pi"), localStorage.getItem("comebye-model-otherhost:pi")], host);
+    if (!kept[0]?.includes("lab/gpt-9-sol") || !kept[1]?.includes("homelab/fast")) throw new Error("remembered " + JSON.stringify(kept));
+  } finally {
+    await page.unroute(/\/api\/models/, only);
+  }
+});
+
 // ---- switching a running agent's model (alpha is an idle claude agent) ----
 let switchPosts = [];
 await page.route(/\/agents\/[^/]+\/model$/, (r) => {

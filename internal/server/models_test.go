@@ -302,3 +302,38 @@ func TestGooseCatalog(t *testing.T) {
 		t.Fatalf("modelArgs = %q, %v", args, merr)
 	}
 }
+
+// pi is a node script: listed from a service whose PATH has no node, it
+// failed with exit 127. node beside pi's real file (an npm -g link into a
+// node version manager's bin) is found.
+func TestPiListFindsNodeBesidePi(t *testing.T) {
+	home := t.TempDir()
+	nodeBin := filepath.Join(home, ".nvm", "versions", "node", "v24.0.0", "bin")
+	local := filepath.Join(home, ".local", "bin")
+	for _, d := range []string{nodeBin, local} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// node: prints pi's table for any script it is given.
+	node := "#!/bin/sh\nprintf 'provider model context max-out thinking images\\nlab big 200K 32K yes no\\n'\n"
+	if err := os.WriteFile(filepath.Join(nodeBin, "node"), []byte(node), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nodeBin, "pi"), []byte("#!/usr/bin/env node\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(nodeBin, "pi"), filepath.Join(local, "pi")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir()) // a service's PATH: no pi, no node
+	c := discoverPi(context.Background(), home)
+	if c.Error != "" || !c.Exact || len(c.Models) != 1 || c.Models[0].ID != "lab/big" {
+		t.Fatalf("catalog = %+v", c)
+	}
+	p := listPath(filepath.Join(local, "pi"), home, "/usr/bin")
+	if !strings.HasPrefix(p, local+string(os.PathListSeparator)+nodeBin+string(os.PathListSeparator)+"/usr/bin") {
+		t.Fatalf("PATH = %s", p)
+	}
+}
