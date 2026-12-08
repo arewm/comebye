@@ -490,6 +490,7 @@ own context window, so several can be typed to at nearly the same time:
 comebye coordinator new proj-a                      # in <state>/coordinators/proj-a
 comebye coordinator new proj-b --dir ~/code/proj-b  # in a project (inside a launch root)
 comebye coordinator new proj-c --host kube          # on another host
+comebye coordinator new proj-d --kind pi --model lab/big --thinking high  # on a chosen model
 ```
 
 It is the Coordinator preset with a name: the same Claude arguments
@@ -499,7 +500,11 @@ host shares) and the coordinator role, recorded on the hub. It is the
 user's alone (`--login you@example.com`, or `$COMEBYE_LOGIN`): an agent token
 is refused, like any launch. The hub does not run `git pull` in a `--dir`,
 and the first prompt is the playbook's plus "you are one of several". It
-prints the pane and the notes file. Talk to it in the app (it is pinned
+prints the pane and the notes file. `--model` and `--thinking` choose its
+model as `comebye models --host H` lists it for that host (without them, the
+host's settings, else the agent's own default); a model the host does not
+have is refused before anything starts. Run on a peer, the launch goes
+through the hub, which records the role. Talk to it in the app (it is pinned
 with the coordinators) or in its herdr pane. What it hands off, and what it
 prompts, answers to it (see above); a notice for something nobody owns still
 goes to main. An app button for it is a follow-up; until then it is the CLI.

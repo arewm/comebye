@@ -151,8 +151,12 @@ func TestCoordinatorNew(t *testing.T) {
 		}
 	}
 
-	// --host and --dir.
-	if code := run(e, "coordinator", "new", "proj-b", "--host", "kube", "--dir", "/srv/code/proj"); code != 0 {
+	if strings.Contains(body, `"model"`) || strings.Contains(body, `"thinking"`) {
+		t.Errorf("a model was sent: %s", body)
+	}
+
+	// --host, --dir, --model and --thinking.
+	if code := run(e, "coordinator", "new", "proj-b", "--host", "kube", "--dir", "/srv/code/proj", "--kind", "pi", "--model", "lab/big", "--thinking", "high"); code != 0 {
 		t.Fatalf("exit %d", code)
 	}
 	var last recorded
@@ -161,7 +165,8 @@ func TestCoordinatorNew(t *testing.T) {
 			last = r
 		}
 	}
-	if last.path != "/api/hosts/kube/launch" || !strings.Contains(last.body, `"dir":"/srv/code/proj"`) {
+	if last.path != "/api/hosts/kube/launch" || !strings.Contains(last.body, `"dir":"/srv/code/proj"`) ||
+		!strings.Contains(last.body, `"model":"lab/big"`) || !strings.Contains(last.body, `"thinking":"high"`) || !strings.Contains(last.body, `"kind":"pi"`) {
 		t.Errorf("request = %s %s", last.path, last.body)
 	}
 	// The user's alone: no login, no call.

@@ -247,8 +247,9 @@ func onOtherHost(c *client, host string) bool {
 
 func cmdCoordNew(e *Env, o *coordOpts, pos []string) error {
 	host, dir, kind, asJSON, login := &o.host, &o.dir, &o.kind, &o.json, &o.login
+	model, thinking := &o.model, &o.thinking
 	if len(pos) != 1 {
-		return usageErr("want one name: comebye coordinator new NAME [--host H] [--dir DIR]")
+		return usageErr("want one name: comebye coordinator new NAME [--host H] [--dir DIR] [--kind K] [--model M] [--thinking LEVEL]")
 	}
 	name := pos[0]
 	if !coordNameRe.MatchString(name) {
@@ -271,6 +272,14 @@ func cmdCoordNew(e *Env, o *coordOpts, pos []string) error {
 	}
 	if *kind != "" {
 		body["kind"] = *kind
+	}
+	// The host checks them before anything starts (unknown_model and the
+	// like), so a coordinator never starts on a model it was not meant to.
+	if *model != "" {
+		body["model"] = *model
+	}
+	if *thinking != "" {
+		body["thinking"] = *thinking
 	}
 	path := "/api/launch"
 	if *host != "" {

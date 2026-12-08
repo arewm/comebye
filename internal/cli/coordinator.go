@@ -35,6 +35,7 @@ func coordinatorDir(e *Env) string { return filepath.Join(StateDir(e.Getenv), "c
 type coordOpts struct {
 	hook, note, uninstall, json, refresh bool
 	harness, bin, login, host, dir, kind string
+	model, thinking                      string
 	maxBytes                             int
 	out                                  outOpts
 }
@@ -54,6 +55,8 @@ func (o *coordOpts) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.host, "host", "", "new: the host to start it on (default: the host COMEBYE_URL talks to)")
 	fs.StringVar(&o.dir, "dir", "", "new: the directory it works in, an absolute path inside the host's launch roots (default <state>/coordinators/NAME on that host)")
 	fs.StringVar(&o.kind, "kind", "", "new: the agent kind (default: the host's default kind)")
+	fs.StringVar(&o.model, "model", "", "new: the model it starts with, as that host's agent names it (see `comebye models --host H`; default: the host's setting, else the agent's own)")
+	fs.StringVar(&o.thinking, "thinking", "", "new: pi's thinking level (default: the host's setting)")
 	o.out.bindOut(fs)
 }
 
@@ -72,10 +75,11 @@ var coordinatorSpec = &cmdSpec{
 	summary: "the coordinator's in-place context reset: `digest` prints what a fresh session needs (the SessionStart hook injects it after the hub's /clear), `install-hook` writes the coordinator-only Claude settings that do so, `status` shows the last reset, `reset` (the user's alone) clears the coordinator's context now, `main` shows or sets (the user's alone) the main coordinator that events nobody owns go to, `new` (the user's alone) starts another coordinator with its own context, notes and digest, `list` shows each one with its host, pane, notes file and open work",
 	flags:   func(fs *flag.FlagSet) { new(coordOpts).bind(fs) },
 	enums: map[string]enum{
-		"harness": oneOf(playbook.Harnesses...),
-		"kind":    oneOf(herdr.LaunchKinds...),
+		"harness":  oneOf(playbook.Harnesses...),
+		"kind":     oneOf(herdr.LaunchKinds...),
+		"thinking": oneOf("off", "minimal", "low", "medium", "high", "xhigh", "max"),
 	},
-	placeholders: map[string]string{"bin": "PATH", "login": "LOGIN", "host": "HOST", "dir": "DIR", "max-bytes": "N", "fields": "a,b|all", "limit": "N"},
+	placeholders: map[string]string{"bin": "PATH", "login": "LOGIN", "host": "HOST", "dir": "DIR", "model": "MODEL", "max-bytes": "N", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
 		`comebye coordinator digest`,
 		`comebye coordinator list --json`,
@@ -92,7 +96,7 @@ var coordinatorSpec = &cmdSpec{
 			examples: []string{`comebye coordinator reset --login you@example.com`}},
 		{name: "main", args: "[AGENT]", summary: "show the main coordinator (the one events nobody owns go to), or make AGENT main (the user's alone)", flags: []string{"login"},
 			examples: []string{`comebye coordinator main`, `comebye coordinator main infra --login you@example.com`}},
-		{name: "new", args: "NAME", summary: "start another coordinator with its own context, notes and digest (the user's alone)", flags: []string{"host", "dir", "kind", "json", "login"},
+		{name: "new", args: "NAME", summary: "start another coordinator with its own context, notes and digest (the user's alone)", flags: []string{"host", "dir", "kind", "model", "thinking", "json", "login"},
 			examples: []string{`comebye coordinator new infra --host myhost --login you@example.com`}},
 		{name: "list", summary: "each coordinator with its host, pane, notes file and open work", flags: []string{"json", "fields", "limit", "full"}, list: coordList,
 			examples: []string{`comebye coordinator list`}},
