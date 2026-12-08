@@ -126,6 +126,16 @@ func (s *Server) handleSwitchModel(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	// The side check (labels.go): the agent on its new model must still be
+	// allowed on its project, whoever asks.
+	if m := strings.TrimSpace(b.Model); m != "" && s.labels.get() != nil {
+		for _, a := range s.targetAgents(host, target) {
+			if f := s.checkStart(ctx, a.Host, a.Agent, m, s.agentProject(a)); f != nil {
+				writeSideRefusal(w, f)
+				return
+			}
+		}
+	}
 	var status int
 	var data []byte
 	switch {

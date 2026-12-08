@@ -374,6 +374,9 @@ type Server struct {
 	restart                  restartState
 	restartPoll, restartWait time.Duration
 	roles                    *roleStore
+	// labels are the sides of projects, hosts and models (labels.go): the
+	// hub only; nil elsewhere.
+	labels *labelStore
 	// askers: the coordinator that last prompted an agent that is not its
 	// handoff (route.go).
 	askers *askerStore
@@ -541,6 +544,7 @@ func New(cfg Config, client *herdr.Client, manager *state.Manager) *Server {
 				log.Printf("roles: %v (starting with none)", err)
 				s.roles = &roleStore{path: filepath.Join(cfg.StateDir, "roles.json"), data: map[string]Role{}}
 			}
+			s.labels = openLabels(cfg.StateDir)
 			if s.askers, err = openAskers(askersPath(cfg.StateDir)); err != nil {
 				log.Printf("askers: %v (starting with none)", err)
 				s.askers = &askerStore{data: map[string]Asker{}}
@@ -638,12 +642,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/whoami", s.authAgentLocal(s.handleWhoami))
 	s.mux.HandleFunc("GET /api/playbook", s.authAgentLocal(s.handlePlaybook))
 	s.mux.HandleFunc("GET /api/agents", s.authWorker(s.handleAgents))
-	s.mux.HandleFunc("GET /api/agents/{target}/output", s.authAgent(s.readGuard(s.handleOutput)))
-	s.mux.HandleFunc("GET /api/agents/{target}/transcript", s.authAgent(s.readGuard(s.handleTranscript)))
-	s.mux.HandleFunc("GET /api/agents/{target}/subagents/{sub}/transcript", s.authAgent(s.readGuard(s.handleSubagentTranscript)))
-	s.mux.HandleFunc("POST /api/agents/{target}/prompt", s.authWorker(s.selfGuard(s.promptGuard(s.labelAgentPrompt(s.noteAsker(s.handlePrompt))))))
-	s.mux.HandleFunc("POST /api/agents/{target}/model", s.authAgent(s.selfGuard(s.handleSwitchModel)))
-	s.mux.HandleFunc("POST /api/hosts/{host}/agents/{target}/model", s.authAgent(s.selfGuard(s.handleSwitchModel)))
+	s.mux.HandleFunc("GET /api/agents/{target}/output", s.authAgent(s.readGuard(s.sideGuard(s.handleOutput))))
+	s.mux.HandleFunc("GET /api/agents/{target}/transcript", s.authAgent(s.readGuard(s.sideGuard(s.handleTranscript))))
+	s.mux.HandleFunc("GET /api/agents/{target}/subagents/{sub}/transcript", s.authAgent(s.readGuard(s.sideGuard(s.handleSubagentTranscript))))
+	s.mux.HandleFunc("POST /api/agents/{target}/prompt", s.authWorker(s.selfGuard(s.promptGuard(s.sideGuard(s.labelAgentPrompt(s.noteAsker(s.handlePrompt)))))))
+	s.mux.HandleFunc("POST /api/agents/{target}/model", s.authAgent(s.selfGuard(s.sideGuard(s.handleSwitchModel))))
+	s.mux.HandleFunc("POST /api/hosts/{host}/agents/{target}/model", s.authAgent(s.selfGuard(s.sideGuard(s.handleSwitchModel))))
 	// The coordinator's context reset, on the agent's host: the hub's own
 	// calls (the user's identity), never an agent's.
 	s.mux.HandleFunc("GET /api/agents/{target}/context", s.auth(s.handleContext))
@@ -665,10 +669,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("PUT /api/peers/{name}/instance", s.auth(s.handleSetInstance))
 	// Self-registration: answered only to a tagged node (capPeers).
 	s.mux.HandleFunc("POST /api/peers/announce", s.authAgentLocal(s.handleAnnounce))
-	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/output", s.authAgent(s.readGuard(s.onHost("output", s.handleOutput))))
-	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/transcript", s.authAgent(s.readGuard(s.onHost("transcript", s.handleTranscript))))
-	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/subagents/{sub}/transcript", s.authAgent(s.readGuard(s.onHost("subagent-transcript", s.handleSubagentTranscript))))
-	s.mux.HandleFunc("POST /api/hosts/{host}/agents/{target}/prompt", s.authWorker(s.selfGuard(s.promptGuard(s.labelAgentPrompt(s.noteAsker(s.onHost("prompt", s.handlePrompt)))))))
+	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/output", s.authAgent(s.readGuard(s.sideGuard(s.onHost("output", s.handleOutput)))))
+	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/transcript", s.authAgent(s.readGuard(s.sideGuard(s.onHost("transcript", s.handleTranscript)))))
+	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/subagents/{sub}/transcript", s.authAgent(s.readGuard(s.sideGuard(s.onHost("subagent-transcript", s.handleSubagentTranscript)))))
+	s.mux.HandleFunc("POST /api/hosts/{host}/agents/{target}/prompt", s.authWorker(s.selfGuard(s.promptGuard(s.sideGuard(s.labelAgentPrompt(s.noteAsker(s.onHost("prompt", s.handlePrompt))))))))
 	s.mux.HandleFunc("POST /api/hosts/{host}/agents/{target}/keys", s.auth(s.onHost("keys", s.handleKeys)))
 	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/dialog", s.auth(s.onHost("dialog", s.handleDialog)))
 	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/activity", s.auth(s.onHost("activity", s.handleActivity)))
@@ -690,10 +694,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/hosts/{host}/launch", s.auth(s.handleHostLaunch))
 	// The side panels (see panel.go): the user reads any agent's, an agent its
 	// own; the hub reads a peer's through fleet.CallHost (/api/panel/*).
-	s.mux.HandleFunc("GET /api/agents/{target}/diff", s.authAgent(s.handlePanelDiff))
-	s.mux.HandleFunc("GET /api/agents/{target}/file", s.authAgent(s.handlePanelFile))
-	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/diff", s.authAgent(s.handlePanelDiff))
-	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/file", s.authAgent(s.handlePanelFile))
+	s.mux.HandleFunc("GET /api/agents/{target}/diff", s.authAgent(s.sideGuard(s.handlePanelDiff)))
+	s.mux.HandleFunc("GET /api/agents/{target}/file", s.authAgent(s.sideGuard(s.handlePanelFile)))
+	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/diff", s.authAgent(s.sideGuard(s.handlePanelDiff)))
+	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/file", s.authAgent(s.sideGuard(s.handlePanelFile)))
 	s.mux.HandleFunc("GET /api/agents/{target}/panel/events", s.authAgent(s.handlePanelEvents))
 	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/panel/events", s.authAgent(s.handlePanelEvents))
 	s.mux.HandleFunc("POST /api/show", s.authAgent(s.handleShow))
@@ -836,6 +840,11 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/roles", s.authWorker(s.handleRoles))
 	s.mux.HandleFunc("GET /api/coordinators", s.authAgent(s.handleCoordinators))
 	s.mux.HandleFunc("POST /api/roles", s.auth(s.handleSetRole))
+	s.mux.HandleFunc("GET /api/labels", s.authAgent(s.handleGetLabels))
+	s.mux.HandleFunc("PUT /api/labels", s.auth(s.handlePutLabels))
+	s.mux.HandleFunc("DELETE /api/labels", s.auth(s.handleDeleteLabels))
+	s.mux.HandleFunc("POST /api/labels/propose", s.authAgent(s.handleProposeLabels))
+	s.mux.HandleFunc("POST /api/labels/confirm", s.auth(s.handleConfirmLabels))
 	s.mux.HandleFunc("GET /api/events", s.auth(s.handleEvents))
 	s.mux.HandleFunc("GET /api/push/key", s.auth(s.handlePushKey))
 	s.mux.HandleFunc("POST /api/push/subscribe", s.auth(s.handlePushSubscribe))

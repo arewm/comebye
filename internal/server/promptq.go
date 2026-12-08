@@ -660,6 +660,12 @@ func (s *Server) handleQueueAdd(w http.ResponseWriter, r *http.Request) {
 		lookalikeRefusal(w)
 		return
 	}
+	if project, a := s.projectOfID(b.Agent); project != "" {
+		if f := s.checkSend(r.Context(), callerOf(r), a, project, b.Text); f != nil {
+			writeSideRefusal(w, f)
+			return
+		}
+	}
 	var target *herdr.AgentInfo
 	agents := s.fleet.Agents()
 	for i := range agents {

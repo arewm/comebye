@@ -939,6 +939,9 @@ func (s *Server) handleTodoAnswer(w http.ResponseWriter, r *http.Request) {
 	if callerOf(r).agent() {
 		via = "relay"
 	}
+	if s.answerLabelsTodo(w, r, text) { // the labels proposal (labelpropose.go)
+		return
+	}
 	if via == "app" && s.answerBlockedTodo(w, r, text) {
 		return
 	}

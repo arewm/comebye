@@ -296,6 +296,19 @@ start one from the app.
 - Do not `/clear` or compact yourself, and do not run
   `comebye coordinator reset` (the user's).
 
+## Sides
+
+The user may label projects, hosts and models work or personal (`comebye
+labels` shows them; `comebye agents` has a SIDE column). Once labels exist,
+the hub refuses a work-side agent (one on a work host or model, or an
+unlabelled one) that hands off, prompts, queues for, switches the model of
+or reads an agent on a project not labelled work, and it refuses to start
+a worker whose host or model may not work on the project. The refusal is
+code `side_crosses`. When you see it, do not try another route (another
+host, another model, a different command): ask the user with `comebye todo
+add`, naming the project and the side. Labels are the user's alone;
+`comebye labels propose` files them for the user to confirm.
+
 ## Rules
 
 - **Never edit code** or files in the repositories, and never run git

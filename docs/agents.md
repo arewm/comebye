@@ -481,6 +481,41 @@ that belongs to one of them:
   handoff's finished notice the hub still waits the usual ten minutes
   before standing in.
 
+#### Sides: work and personal
+
+When some hosts or models are work's (a work laptop, a provider your
+employer pays for) and some projects are your own, the hub can keep them
+apart. Every project (its folder name, the PROJECT column), host and model
+gets a side, `work` or `personal`, kept on the hub in `labels.json` next to
+`roles.json`. A model is labelled by a pattern `KIND[/MODEL][@HOST]` with `*`
+for any text: `pi/acme/*` is every pi model of the provider acme,
+`claude@laptop` is claude on the host laptop (claude's account is per
+host), `codex` is codex anywhere.
+
+An agent is **work-side** when its host or its model is work, or either is
+unlabelled (fail closed); personal-side only when both are labelled
+personal. The rule is one-way: a work-side agent may only touch projects
+labelled work; a personal-side agent may touch anything. The hub checks it
+on handoffs (the caller, and the worker it asks for on its host and model),
+their release, cancel and loop, launches, prompts and queued prompts,
+model switches, and reads of another agent's transcript, output, diff and
+files. A refusal is `403` with code `side_crosses` and a message naming
+the side and the project. The user is refused only for starting (or
+switching) an agent whose own side may not work on the project.
+
+The check is **off while there is no `labels.json`**. To turn it on, the user
+labels things (`comebye labels set project my-repo personal --login ...`),
+or confirms a proposal: `comebye labels propose` (anyone may run it) files
+one to-do listing every project, host and model the hub has seen with a
+guessed side (`--work`/`--personal KIND:NAME,...` say what is already
+known). The user's `ok 1` in the app writes the guesses (lines like
+`project NAME personal` after it change one), `ok 2` drops it; a
+coordinator cannot relay it. `comebye labels` shows the labels and every
+agent's side, `comebye agents` has a SIDE column, and `comebye labels
+clear` turns the check off again. Like the agent role this is not a
+security boundary: it stops a well-meaning agent on a work host or model
+from touching a personal project by mistake.
+
 #### Making another coordinator
 
 The user starts one coordinator per project (or per anything), each in its
@@ -604,6 +639,7 @@ id "x"; `comebye agents` lists them".
 | `comebye loop set NAME [--every D] [--text T]` / `comebye loop clear NAME` | Register an existing handoff (id, worker name or branch) as a loop worker, with the time between its passes, or take the loop off (`POST /api/handoffs/{id}/loop`). Its pass ends are then *between passes*, not finished: see *Loop nudge*. `loop set` prints when the next pass comes ("next pass: about 14:05 (1h after the last pass ended 5m ago)"; `--json` adds `next_pass_at`), and when that is about an interval away, a `help:` line with the `comebye prompt` that runs one now. |
 | `comebye model AGENT [MODEL] [--thinking T]` | Switch a running agent's model (claude and pi; it must be idle): the agent's own `/model` (and pi's `/thinking`) is typed into its prompt (`POST .../agents/{target}/model`). For pi MODEL may be left out with `--thinking`. A worker's ledger entry follows. |
 | `comebye settings [show \| set ... \| clear ...] [--host H] [--login L] [--json]` | A host's agent settings (`GET /api/settings`, `/api/hosts/{host}/settings`): what the agent kind, model and thinking level are when a request names none, and which kinds the host may start, each with where the value comes from (`setting`, `flag` for `-default-kind`/`-allowed-kinds`, or `auto`, the kind most running agents use). Anyone reads them, a coordinator any host's. `set` (`--default-kind K`, `--allow K,K` or `--allow any`, `--model KIND=M`, `--thinking pi=LEVEL`; `KIND=` clears one) and `clear [--field default-kind\|allowed\|models]` are the user's alone: they go out as the user's login (`--login`, `$COMEBYE_LOGIN`, like `peer add`) with the revision read, so two editors cannot overwrite each other. |
+| `comebye labels [show \| set KIND NAME SIDE \| propose \| confirm \| clear] [--login L] [--json]` | The sides (work or personal) of projects, hosts and models on the hub (`GET`/`PUT`/`DELETE /api/labels`), the rule, a pending proposal and each live agent's side; see [Sides](#sides-work-and-personal). Anyone reads them, and `propose [--work K:N,...] [--personal K:N,...] [--dry-run]` files one to-do with a guess for everything the hub has seen. `set` (SIDE `none` removes one), `confirm [--set "KIND NAME SIDE; ..."]` and `clear` are the user's alone (`--login`). |
 | `comebye peer show NAME` | One peer as the hub sees it (status, version, address), its installed agent kinds and models, and its settings. `peer list` has a DEFAULT column with each peer's default agent (`?`: the peer is down or too old to have settings). |
 | `comebye models [--host H] [--kind K] [--json [--fields F]]` | The models each installed agent kind can start with on a host (default: this one), where the list came from and which is the default (`GET /api/models`). |
 | `comebye prompt AGENT TEXT\|-` | Send an agent a message. TEXT is sent as is: a TEXT that is an existing file is refused (send a file with `comebye prompt AGENT - < file`). If the agent has a dialog open (permission prompt, question, menu) the prompt is refused with `dialog_open` (exit non-zero) and nothing is typed: the host that owns the pane checks the screen right before sending. It is refused rather than held automatically, so the caller always knows the message did not arrive; use `--queue` to hold it. The hub labels what an agent sends: the target reads `From agent NAME (host/pane), not the user and not the hub: TEXT`, and TEXT whose line starts like a hub message (`Comebye (hub notice)`, `Comebye (hub relay)`) is refused. Control and escape characters are removed from any prompt. |

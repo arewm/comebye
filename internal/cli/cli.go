@@ -103,6 +103,7 @@ func init() {
 		{"reask", "", "", cmdReask},             // reaskSpec
 		{"usage", "", "", cmdUsage},             // usageSpec
 		{"settings", "", "", cmdSettings},       // settingsSpec
+		{"labels", "", "", cmdLabels},           // labelsSpec
 		{"peer", "", "", cmdPeer},               // peerSpec
 		{"stt", "", "", cmdSTT},                 // sttSpec
 		{"playbook", "", "", cmdPlaybook},       // playbookSpec
@@ -174,6 +175,7 @@ var specs = map[string]*cmdSpec{
 	"unmark":      unmarkSpec,
 	"reask":       reaskSpec,
 	"settings":    settingsSpec,
+	"labels":      labelsSpec,
 	"peer":        peerSpec,
 	"playbook":    playbookSpec,
 	"presets":     presetsSpec,
@@ -420,6 +422,9 @@ type agentRow struct {
 	// Role: coordinator, worker (a ledger handoff or a linked worktree),
 	// home (a repository's primary checkout) or "".
 	Role string `json:"role,omitempty"`
+	// Side is the agent's side, work or personal, while the hub's side check
+	// is on (comebye labels); empty while it is off.
+	Side string `json:"side,omitempty"`
 	// Main marks the main coordinator: the one events nobody owns go to.
 	Main   bool   `json:"main,omitempty"`
 	Ledger string `json:"ledger_status,omitempty"`
@@ -482,7 +487,7 @@ var agentsList = &listSpec{
 	cmd:      "agents",
 	noun:     "agents",
 	defaults: []string{"id", "name", "kind", "status", "project", "role"},
-	fields: []string{"id", "name", "kind", "status", "project", "role", "host", "pane_id", "model", "thinking", "branch",
+	fields: []string{"id", "name", "kind", "status", "project", "role", "side", "host", "pane_id", "model", "thinking", "branch",
 		"cwd", "main", "ledger_status", "self", "instance", "quiet_since", "running_sec", "note", "note_at", "note_age_sec"},
 	extras: []string{"hosts"},
 	next:   []string{"`comebye read AGENT` prints an agent's last messages", "`comebye prompt AGENT TEXT` sends it one"},
@@ -533,6 +538,7 @@ func cmdAgents(e *Env, args []string) error {
 	}
 	who, _ := c.getWhoami()
 	lg, _ := c.getLedger() // optional: no hub, no ledger
+	sides := agentSides(c) // optional too: nil while the side check is off
 	entries := map[string]apiEntry{}
 	roles := map[string]apiRole{}
 	if lg != nil {
@@ -597,6 +603,7 @@ func cmdAgents(e *Env, args []string) error {
 			r.Role = "home"
 		}
 		r.Self = who != nil && who.Agent != "" && who.Agent == a.ID
+		r.Side = sides[a.ID]
 		rows = append(rows, r)
 	}
 	sort.SliceStable(rows, func(i, j int) bool {
@@ -648,7 +655,7 @@ func printAgents(e *Env, o *agentsOpts, ar *agentsResp, rows []agentRow, total s
 	}
 	tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
 	if len(rows) > 0 {
-		fmt.Fprintln(tw, "AGENT\tNAME\tKIND\tMODEL\tSTATUS\tPROJECT\tBRANCH\tROLE")
+		fmt.Fprintln(tw, "AGENT\tNAME\tKIND\tMODEL\tSTATUS\tPROJECT\tBRANCH\tROLE\tSIDE")
 	}
 	for _, r := range rows {
 		role := r.Role
@@ -661,7 +668,7 @@ func printAgents(e *Env, o *agentsOpts, ar *agentsResp, rows []agentRow, total s
 		if r.Self {
 			role = strings.TrimSpace(role + " (you)")
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, dash(r.Name), dash(r.Kind), dash(modelLabel(r.Model, r.Thinking)), statusText(e, r), dash(r.Project), dash(r.Branch), dash(role))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, dash(r.Name), dash(r.Kind), dash(modelLabel(r.Model, r.Thinking)), statusText(e, r), dash(r.Project), dash(r.Branch), dash(role), dash(r.Side))
 	}
 	tw.Flush()
 	fmt.Fprintln(e.Stdout, total)

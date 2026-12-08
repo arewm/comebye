@@ -502,6 +502,9 @@ func (s *Server) handleSetLoop(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusNotFound, apiErr("no_handoff", msg))
 		return
 	}
+	if !s.checkEntry(w, r, e) {
+		return
+	}
 	text, every := "", time.Duration(0)
 	if !b.Clear {
 		text = cleanLoop(b.Loop)

@@ -524,6 +524,10 @@ func (s *Server) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "chat_override_user_only", "message": "only the user can start a helper that is not read-only"})
 		return
 	}
+	if f := s.checkLaunch(r.Context(), s.fleet.LocalName(), body); f != nil {
+		writeSideRefusal(w, f)
+		return
+	}
 	roots := s.launchRoots()
 	if len(roots) == 0 {
 		writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "launch_disabled", "message": "launching is not available on this host"})
@@ -945,6 +949,10 @@ func (s *Server) handleHostLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	case !s.fleet.HasPeer(host):
 		writeJSONStatus(w, http.StatusNotFound, map[string]string{"code": "unknown_host", "message": "no such host"})
+		return
+	}
+	if f := s.checkLaunch(r.Context(), host, body); f != nil {
+		writeSideRefusal(w, f)
 		return
 	}
 	if s.wakeGate(w, r, host, "a launch") { // a stopped worker is started (wakeuse.go)

@@ -1,0 +1,300 @@
+package cli
+
+import (
+	"flag"
+	"fmt"
+	"sort"
+	"strings"
+	"text/tabwriter"
+)
+
+// comebye labels: the sides (work or personal) of projects, hosts and models,
+// kept on the hub (labels.json). The hub's side check refuses a work-side
+// agent (one on a work host or a work model, or an unlabelled one) that tries
+// to touch a project that is not labelled work. Anyone reads the labels;
+// setting them is the user's alone. propose files one to-do with a guess for
+// everything the hub has seen; confirming it writes the labels.
+
+type apiLabels struct {
+	Rule      string            `json:"rule,omitempty"`
+	Projects  map[string]string `json:"projects,omitempty"`
+	Hosts     map[string]string `json:"hosts,omitempty"`
+	Models    map[string]string `json:"models,omitempty"`
+	Rev       int               `json:"rev"`
+	UpdatedBy string            `json:"updated_by,omitempty"`
+	UpdatedAt string            `json:"updated_at,omitempty"`
+}
+
+type apiProposalItem struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	Side string `json:"side,omitempty"`
+	Why  string `json:"why"`
+}
+
+type apiLabelsView struct {
+	Enabled  bool       `json:"enabled"`
+	Labels   *apiLabels `json:"labels"`
+	Proposal *struct {
+		TodoID string            `json:"todo_id"`
+		Items  []apiProposalItem `json:"items"`
+		By     string            `json:"by"`
+	} `json:"proposal,omitempty"`
+	Sides map[string]struct {
+		Side    string `json:"side"`
+		Why     string `json:"why"`
+		Project string `json:"project"`
+	} `json:"sides"`
+}
+
+type labelsOpts struct {
+	asJSON         bool
+	login          string
+	work, personal string
+	dryRun         bool
+	overrides      string
+}
+
+func (o *labelsOpts) bind(fs *flag.FlagSet) {
+	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.login, "login", "", "set, confirm, clear: the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
+	fs.StringVar(&o.work, "work", "", "propose: what you already know is work, KIND:NAME,… (project:x, host:y, model:pi/acme/*)")
+	fs.StringVar(&o.personal, "personal", "", "propose: what you already know is personal, KIND:NAME,…")
+	fs.BoolVar(&o.dryRun, "dry-run", false, "propose: list the guesses without filing the to-do")
+	fs.StringVar(&o.overrides, "set", "", "confirm: lines or ;-separated items KIND NAME SIDE that change a guess (\"project x personal; host y work\")")
+}
+
+var labelsSpec = &cmdSpec{
+	name:        "labels",
+	flags:       func(fs *flag.FlagSet) { new(labelsOpts).bind(fs) },
+	summary:     "the sides (work or personal) of projects, hosts and models, on the hub: the side check refuses a work-side agent (a work or unlabelled host or model) that touches a project not labelled work; it is off until labels exist. Anyone reads them and may propose; setting, confirming and clearing are the user's alone",
+	common:      []string{"json", "login"},
+	defaultVerb: "show",
+	placeholders: map[string]string{
+		"login": "LOGIN", "work": "KIND:NAME[,…]", "personal": "KIND:NAME[,…]", "set": "TEXT",
+	},
+	examples: []string{
+		`comebye labels`,
+		`comebye labels set host laptop personal --login you@example.com`,
+		`comebye labels propose --work host:office-mac,model:pi/acme/* --personal host:laptop`,
+	},
+	verbs: []verbSpec{
+		{name: "show", summary: "the labels, the rule, whether the check is on, a pending proposal, and each agent's side",
+			examples: []string{`comebye labels show`, `comebye labels show --json`}},
+		{name: "set", args: "KIND NAME SIDE", summary: "label a project (its folder name), a host or a model (KIND[/MODEL][@HOST], * for any text) work or personal; SIDE none removes it (the user's alone; the first label turns the check on)",
+			examples: []string{
+				`comebye labels set project my-repo work --login you@example.com`,
+				`comebye labels set model claude@laptop personal --login you@example.com`,
+				`comebye labels set model 'pi/acme/*' work --login you@example.com`,
+			}},
+		{name: "propose", summary: "file one to-do listing every project, host and model the hub has seen with a guessed side; nothing is enforced until the user confirms it",
+			flags: []string{"work", "personal", "dry-run"},
+			examples: []string{
+				`comebye labels propose --dry-run`,
+				`comebye labels propose --personal host:laptop,model:claude@laptop`,
+			}},
+		{name: "confirm", summary: "write the pending proposal's guesses (what the to-do's ok 1 does), changed by --set (the user's alone)", flags: []string{"set"},
+			examples: []string{`comebye labels confirm --set "project scratch personal" --login you@example.com`}},
+		{name: "clear", summary: "remove every label: the side check is off again (the user's alone)",
+			examples: []string{`comebye labels clear --login you@example.com`}},
+	},
+}
+
+func cmdLabels(e *Env, args []string) error {
+	var o labelsOpts
+	fs := flag.NewFlagSet("labels", flag.ContinueOnError)
+	o.bind(fs)
+	v, pos, err := parseVerb(e, labelsSpec, fs, args)
+	if err != nil {
+		return err
+	}
+	verb := v.name
+	switch {
+	case verb == "set" && len(pos) != 3:
+		return usageErr("labels set takes KIND NAME SIDE (KIND: project, host or model; SIDE: work, personal or none)")
+	case verb != "set":
+		if err := noArgs(pos); err != nil {
+			return err
+		}
+	}
+	c, err := newClient(e)
+	if err != nil {
+		return err
+	}
+	switch verb {
+	case "set", "confirm", "clear":
+		// The user's alone: an agent token is refused, so the call goes out
+		// as the user's Tailscale login, like settings set.
+		if c.user = peerLogin(e, o.login); c.user == "" {
+			return usageErr("labels %s needs the user's login: pass --login you@example.com (or set COMEBYE_LOGIN)", verb)
+		}
+	default:
+		if o.login != "" {
+			c.user = peerLogin(e, o.login)
+		}
+	}
+	var view apiLabelsView
+	switch verb {
+	case "show":
+		if err := c.call("GET", "/api/labels", nil, nil, &view); err != nil {
+			return err
+		}
+	case "set":
+		kind, name, side := strings.ToLower(pos[0]), pos[1], strings.ToLower(pos[2])
+		if kind != "project" && kind != "host" && kind != "model" {
+			return usageErr("KIND is project, host or model, not %q", pos[0])
+		}
+		if side != "work" && side != "personal" && side != "none" {
+			return usageErr("SIDE is work, personal or none, not %q", pos[2])
+		}
+		var cur apiLabelsView
+		if err := c.call("GET", "/api/labels", nil, nil, &cur); err != nil {
+			return err
+		}
+		l := apiLabels{Rule: "one-way"}
+		if cur.Labels != nil {
+			l = *cur.Labels
+		}
+		m := map[string]*map[string]string{"project": &l.Projects, "host": &l.Hosts, "model": &l.Models}[kind]
+		if *m == nil {
+			*m = map[string]string{}
+		}
+		if kind == "host" {
+			name = strings.ToLower(name)
+		}
+		if side == "none" {
+			delete(*m, name)
+		} else {
+			(*m)[name] = side
+		}
+		l.UpdatedBy, l.UpdatedAt = "", ""
+		if err := c.call("PUT", "/api/labels", nil, l, &view); err != nil {
+			return err
+		}
+		if cur.Labels == nil {
+			fmt.Fprintln(e.Stderr, "The side check is on now: labels exist.")
+		}
+	case "propose":
+		body := map[string]any{"work": splitList(o.work), "personal": splitList(o.personal), "dry_run": o.dryRun}
+		var res struct {
+			Items []apiProposalItem `json:"items"`
+			Todo  *struct {
+				ID string `json:"id"`
+			} `json:"todo"`
+		}
+		if err := c.call("POST", "/api/labels/propose", nil, body, &res); err != nil {
+			return err
+		}
+		if o.asJSON {
+			return jsonOut(e, res)
+		}
+		printProposal(e, res.Items)
+		if res.Todo != nil {
+			fmt.Fprintf(e.Stdout, "Filed %s for the user to confirm; nothing is enforced until then.\n", res.Todo.ID)
+			printOpen(e, c, res.Todo.ID)
+		}
+		return nil
+	case "confirm":
+		ov := strings.ReplaceAll(o.overrides, ";", "\n")
+		if err := c.call("POST", "/api/labels/confirm", nil, map[string]string{"overrides": ov}, &view); err != nil {
+			return err
+		}
+	case "clear":
+		if err := c.call("DELETE", "/api/labels", nil, nil, &view); err != nil {
+			return err
+		}
+	}
+	if o.asJSON {
+		return jsonOut(e, view)
+	}
+	printLabels(e, view)
+	return nil
+}
+
+func splitList(s string) []string {
+	out := []string{}
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func printProposal(e *Env, items []apiProposalItem) {
+	tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ITEM\tNAME\tGUESS\tWHY")
+	for _, it := range items {
+		guess := it.Side
+		if guess == "" {
+			guess = "ask"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", it.Kind, it.Name, guess, it.Why)
+	}
+	tw.Flush()
+}
+
+func printLabels(e *Env, v apiLabelsView) {
+	if !v.Enabled || v.Labels == nil {
+		fmt.Fprintln(e.Stdout, "The side check is off: no labels yet (comebye labels propose files them for the user to confirm).")
+	} else {
+		l := v.Labels
+		rule := l.Rule
+		if rule == "" {
+			rule = "one-way"
+		}
+		fmt.Fprintf(e.Stdout, "The side check is on (rule %s, rev %d", rule, l.Rev)
+		if l.UpdatedBy != "" {
+			fmt.Fprintf(e.Stdout, ", set by %s", l.UpdatedBy)
+		}
+		fmt.Fprintln(e.Stdout, ").")
+		tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "ITEM\tNAME\tSIDE")
+		for _, g := range []struct {
+			kind string
+			m    map[string]string
+		}{{"project", l.Projects}, {"host", l.Hosts}, {"model", l.Models}} {
+			keys := make([]string, 0, len(g.m))
+			for k := range g.m {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				fmt.Fprintf(tw, "%s\t%s\t%s\n", g.kind, k, g.m[k])
+			}
+		}
+		tw.Flush()
+		fmt.Fprintln(e.Stdout, "Unlabelled hosts and models count as work; an unlabelled project is closed to work-side agents.")
+	}
+	if p := v.Proposal; p != nil {
+		fmt.Fprintf(e.Stdout, "A proposal of %d items waits for the user (to-do %s).\n", len(p.Items), p.TodoID)
+	}
+	if len(v.Sides) > 0 {
+		ids := make([]string, 0, len(v.Sides))
+		for id := range v.Sides {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "AGENT\tSIDE\tPROJECT\tWHY")
+		for _, id := range ids {
+			s := v.Sides[id]
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", id, s.Side, dash(s.Project), s.Why)
+		}
+		tw.Flush()
+	}
+}
+
+// agentSides fetches each live agent's side from the hub; nil when the check
+// is off or the hub does not say.
+func agentSides(c *client) map[string]string {
+	var v apiLabelsView
+	if err := c.call("GET", "/api/labels", nil, nil, &v); err != nil || !v.Enabled {
+		return nil
+	}
+	out := map[string]string{}
+	for id, s := range v.Sides {
+		out[id] = s.Side
+	}
+	return out
+}

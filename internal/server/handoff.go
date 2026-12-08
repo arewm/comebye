@@ -393,6 +393,17 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	from := s.by(r, b.From)
+	// The side check (labels.go): the caller may touch the project, and so
+	// may the worker it asks for (its host and model).
+	project := filepath.Base(filepath.Clean(b.Repo))
+	if f := s.checkSend(r.Context(), callerOf(r), nil, project, b.Brief); f != nil {
+		writeSideRefusal(w, f)
+		return
+	}
+	if f := s.checkStart(r.Context(), b.Host, b.Kind, b.Model, project); f != nil {
+		writeSideRefusal(w, f)
+		return
+	}
 	if b.Plan != "" {
 		if p, ok := s.ledger.GetPlan(b.Plan); !ok {
 			writeJSONStatus(w, http.StatusNotFound, map[string]string{"code": "unknown_plan", "message": "no such plan"})
@@ -483,6 +494,11 @@ func (s *Server) doHandoff(ctx context.Context, b handoffBody, from string, repl
 			prev, _, _ = s.ledger.Update(prev.ID, func(e *ledger.Entry) { e.PlanID = b.Plan })
 		}
 		return http.StatusOK, map[string]any{"entry": prev, "existing": true}
+	}
+	// Checked again at the start itself: a queued step starts later, and the
+	// labels may have changed in between.
+	if f := s.checkStart(ctx, b.Host, b.Kind, b.Model, repoName); f != nil {
+		return http.StatusForbidden, map[string]string{"code": "side_crosses", "message": f.message}
 	}
 
 	prompt := strings.NewReplacer(

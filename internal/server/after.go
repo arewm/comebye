@@ -245,6 +245,9 @@ func (s *Server) handleReleaseHandoff(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusNotFound, apiErr("not_waiting", "no waiting handoff with that id"))
 		return
 	}
+	if !s.checkEntry(w, r, e) {
+		return
+	}
 	key := "queued/" + e.ID
 	s.coord.mu.Lock()
 	busy := s.coord.starting[key]
@@ -274,6 +277,9 @@ func (s *Server) handleCancelHandoff(w http.ResponseWriter, r *http.Request) {
 	e, ok := s.ledger.Get(r.PathValue("id"))
 	if !ok || e.Status != ledger.Waiting {
 		writeJSONStatus(w, http.StatusNotFound, apiErr("not_waiting", "no waiting handoff with that id"))
+		return
+	}
+	if !s.checkEntry(w, r, e) {
 		return
 	}
 	s.coord.mu.Lock()
