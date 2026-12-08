@@ -309,6 +309,16 @@ host, another model, a different command): ask the user with `comebye todo
 add`, naming the project and the side. Labels are the user's alone;
 `comebye labels propose` files them for the user to confirm.
 
+## Force-pushes and filter deletes
+
+Never grant a force-push or hand over a `kubectl delete` with `-l`,
+`--selector`, `-A` or `--all-namespaces` on your own: the hub refuses such
+a prompt, queued prompt or brief with `needs_approval`. Ask the user with a
+decision to-do (option 1 the yes) naming exactly what would run; once they
+answer ok in the app, send it again with `--approved TODO_ID`. Saying the
+rule ("never force-push") is fine. Do not reword a refused text to get past
+the check.
+
 ## Rules
 
 - **Never edit code** or files in the repositories, and never run git

@@ -613,6 +613,9 @@ type queueBody struct {
 	Agent string `json:"agent"`
 	Name  string `json:"name"`
 	Text  string `json:"text"`
+	// Approved is the to-do id of the user's approval for what the text
+	// grants (sendguard.go).
+	Approved string `json:"approved,omitempty"`
 }
 
 func (s *Server) queueOff(w http.ResponseWriter, r *http.Request) bool {
@@ -660,8 +663,9 @@ func (s *Server) handleQueueAdd(w http.ResponseWriter, r *http.Request) {
 		lookalikeRefusal(w)
 		return
 	}
-	if project, a := s.projectOfID(b.Agent); project != "" {
-		if f := s.checkSend(r.Context(), callerOf(r), a, project, b.Text); f != nil {
+	{
+		project, a := s.projectOfID(b.Agent)
+		if f := s.checkSend(r.Context(), callerOf(r), a, project, b.Text, b.Approved); f != nil {
 			writeSideRefusal(w, f)
 			return
 		}

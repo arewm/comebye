@@ -516,6 +516,22 @@ clear` turns the check off again. Like the agent role this is not a
 security boundary: it stops a well-meaning agent on a work host or model
 from touching a personal project by mistake.
 
+#### The send guard: force-pushes and filter deletes
+
+What an agent sends another agent (`comebye prompt`, `prompt --queue`, and a
+handoff's brief) may not grant a force-push (`--force`, `--force-with-lease`,
+`-f` on a `git push`, or "OK to force-push" in words) or hand over a
+`kubectl` (or `oc`) delete over a label filter (`-l`, `--selector`) or
+across all namespaces (`-A`, `--all-namespaces`), unless the user's approval
+is attached. The hub refuses it with `403 needs_approval`. The approval is
+a to-do the user answered in the app (a coordinator's relayed answer does
+not count) with `ok`, `ok 1`, `yes` or `approved`, in the last day; the
+sender passes its id with `--approved TODO_ID`. Text that states the rule
+passes: a clause that negates the wording ("never force-push", "do not use
+`--force`", "force-push is not allowed") is not a grant. The user's own
+prompts are not guarded. It runs in the same check as the side check, after
+it, with or without labels.
+
 #### Making another coordinator
 
 The user starts one coordinator per project (or per anything), each in its

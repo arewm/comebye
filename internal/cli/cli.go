@@ -1679,6 +1679,7 @@ type handoffOpts struct {
 	brief    string
 	plan     string
 	after    stringList
+	approved string
 }
 
 func (o *handoffOpts) bind(fs *flag.FlagSet) {
@@ -1696,6 +1697,7 @@ func (o *handoffOpts) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.thinking, "thinking", "", "pi's thinking level (default: pi's own)")
 	fs.StringVar(&o.brief, "brief", "", "the brief: a markdown file, or - for stdin")
 	fs.StringVar(&o.plan, "plan", "", "join this plan (from `comebye plan create`)")
+	fs.StringVar(&o.approved, "approved", "", "the to-do the user answered ok in the app to allow what the brief grants (a force-push, a kubectl delete over a label filter or all namespaces); the hub refuses such a brief without it (needs_approval)")
 	fs.Var(&o.after, "after", "wait for this earlier step of the plan (its id or branch; repeat or comma-separate) and start when it has reported")
 }
 
@@ -1712,7 +1714,7 @@ var handoffSpec = &cmdSpec{
 	},
 	placeholders: map[string]string{
 		"host": "HOST", "repo": "PATH", "branch": "BRANCH", "base": "BRANCH", "brief": "FILE|-", "plan": "ID",
-		"after": "ID|BRANCH", "loop": "TEXT", "name": "NAME", "model": "MODEL",
+		"after": "ID|BRANCH", "loop": "TEXT", "name": "NAME", "model": "MODEL", "approved": "TODO_ID",
 	},
 	examples: []string{
 		`comebye handoff --host myhost --repo /home/me/code/app --branch feat/x --brief brief.md`,
@@ -1755,6 +1757,9 @@ func cmdHandoff(e *Env, args []string) error {
 		return err
 	}
 	body := map[string]any{"host": *host, "repo": *repo, "branch": *branch, "brief": text}
+	if o.approved != "" {
+		body["approved"] = o.approved
+	}
 	if len(after) > 0 {
 		body["after"] = []string(after)
 	}
@@ -1834,20 +1839,23 @@ func purposeLabel(purpose, source string) string {
 
 // promptOpts are prompt's flags (promptSpec.flags binds them).
 type promptOpts struct {
-	asJSON bool
-	queue  bool
+	asJSON   bool
+	queue    bool
+	approved string
 }
 
 func (o *promptOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
+	fs.StringVar(&o.approved, "approved", "", "the to-do the user answered ok in the app to allow what the text grants (a force-push, a kubectl delete over a label filter or all namespaces); the hub refuses such text without it (needs_approval)")
 	fs.BoolVar(&o.queue, "queue", false, "hold the prompt on the hub and send it once the agent is idle with no question open (up to 2 hours) instead of failing; for a parked agent it is held up to 7 days and sent after it is resumed")
 }
 
 var promptSpec = &cmdSpec{
-	name:    "prompt",
-	flags:   func(fs *flag.FlagSet) { new(promptOpts).bind(fs) },
-	summary: "send an agent a message; --queue holds it until the agent can take it",
-	args:    "AGENT TEXT|-",
+	name:         "prompt",
+	flags:        func(fs *flag.FlagSet) { new(promptOpts).bind(fs) },
+	summary:      "send an agent a message; --queue holds it until the agent can take it",
+	args:         "AGENT TEXT|-",
+	placeholders: map[string]string{"approved": "TODO_ID"},
 	examples: []string{
 		`comebye prompt laharl/w1Q:p1 "rebase onto main and rerun the tests"`,
 		`comebye prompt feat-x - --queue < note.md`,
@@ -1904,16 +1912,20 @@ func cmdPrompt(e *Env, args []string) error {
 			return errors.New("refusing to prompt yourself")
 		}
 	}
-	return sendPrompt(e, c, t, text, *queue, *asJSON)
+	return sendPrompt(e, c, t, text, *queue, *asJSON, o.approved)
 }
 
 // sendPrompt delivers text to t through the normal prompt path (the host's
 // dialog guard applies), or queues it on the hub.
-func sendPrompt(e *Env, c *client, t target, text string, queue, asJSON bool) error {
+func sendPrompt(e *Env, c *client, t target, text string, queue, asJSON bool, approved string) error {
 	if queue {
-		return queuePrompt(e, c, t, text, asJSON)
+		return queuePrompt(e, c, t, text, asJSON, approved)
 	}
-	data, err := c.raw("POST", hostPath(t, "prompt"), nil, map[string]string{"text": text})
+	body := map[string]string{"text": text}
+	if approved != "" {
+		body["approved"] = approved
+	}
+	data, err := c.raw("POST", hostPath(t, "prompt"), nil, body)
 	var ae *apiError
 	if errors.As(err, &ae) && ae.code == "input_busy" {
 		// The user has text in that agent's input box: typing over it would
@@ -1922,7 +1934,7 @@ func sendPrompt(e *Env, c *client, t target, text string, queue, asJSON bool) er
 		if !asJSON {
 			fmt.Fprintf(e.Stdout, "Held: the user is typing in %s's input box.\n", t.label())
 		}
-		if qerr := queuePrompt(e, c, t, text, asJSON); qerr != nil {
+		if qerr := queuePrompt(e, c, t, text, asJSON, approved); qerr != nil {
 			return fmt.Errorf("the user is typing in %s's input box, and the prompt could not be held: %v", t.label(), qerr)
 		}
 		return nil
@@ -2148,7 +2160,7 @@ func cmdLand(e *Env, args []string) error {
 	if ahead > 0 && !*asJSON {
 		fmt.Fprintf(e.Stdout, "Queued: %d landing(s) ahead on %s. The hub tells %s when it is up.\n", ahead, *base, t.label())
 	}
-	if err := sendPrompt(e, c, t, landPrompt(*base, *deploy, strings.TrimSpace(*branch), ahead, landCmd), *queue, *asJSON); err != nil {
+	if err := sendPrompt(e, c, t, landPrompt(*base, *deploy, strings.TrimSpace(*branch), ahead, landCmd), *queue, *asJSON, ""); err != nil {
 		if _, cerr := c.raw("POST", "/api/landings", nil, map[string]any{"agent_id": t.ID, "cancel": true}); cerr != nil {
 			return fmt.Errorf("%w (and undoing the landing failed: %v; its entry still says landing)", err, cerr)
 		}
@@ -2278,8 +2290,12 @@ type apiQueued struct {
 	Held      string     `json:"held"`
 }
 
-func queuePrompt(e *Env, c *client, t target, text string, asJSON bool) error {
-	data, err := c.raw("POST", "/api/queue", nil, map[string]string{"agent": t.ID, "name": t.Name, "text": text})
+func queuePrompt(e *Env, c *client, t target, text string, asJSON bool, approved string) error {
+	body := map[string]string{"agent": t.ID, "name": t.Name, "text": text}
+	if approved != "" {
+		body["approved"] = approved
+	}
+	data, err := c.raw("POST", "/api/queue", nil, body)
 	if err != nil {
 		return err
 	}

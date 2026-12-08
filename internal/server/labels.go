@@ -524,12 +524,21 @@ func (s *Server) callerSide(ctx context.Context, l *Labels, c caller) (Side, str
 // ---- the checks ----
 
 // sideRefusal is a refused side check.
-type sideRefusal struct{ message string }
+type sideRefusal struct {
+	// code is the refusal's code: side_crosses (the side check) when empty,
+	// or needs_approval (the send guard, sendguard.go).
+	code    string
+	message string
+}
 
 const sideAsk = ". Do not look for another way to do it: ask the user (comebye todo add) whether this should happen, and whether a label should change (comebye labels shows them; changing one is the user's alone)."
 
 func writeSideRefusal(w http.ResponseWriter, f *sideRefusal) {
-	writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "side_crosses", "message": f.message})
+	code := f.code
+	if code == "" {
+		code = "side_crosses"
+	}
+	writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": code, "message": f.message})
 }
 
 // checkSend is the one check on what an agent sends to, or reads from,
@@ -537,25 +546,28 @@ func writeSideRefusal(w http.ResponseWriter, f *sideRefusal) {
 // release, cancel and loop, model switches, transcript, output, diff and file
 // reads. caller is who asks, target the agent concerned (nil when there is no
 // live one), project the project it is about, text what is sent ("" for a
-// read). Today it checks sides: an agent caller must be allowed on project.
-// The user is never refused here. Further checks on what is sent (a guard on
-// the text) belong here too, after the side check, so no route skips either.
-func (s *Server) checkSend(ctx context.Context, c caller, target *herdr.AgentInfo, project, text string) *sideRefusal {
-	_ = text // the text guard plugs in here
-	l := s.labels.get()
-	if l == nil || !c.agent() || project == "" {
+// read) and approved the to-do id of the user's approval the sender attached
+// ("" for none). It runs the side check first (an agent caller must be
+// allowed on project; off while there are no labels), then the send guard on
+// the text (sendguard.go: a force-push or a filter delete needs the user's
+// approval; it runs with or without labels), so no route skips either. The
+// user is never refused here.
+func (s *Server) checkSend(ctx context.Context, c caller, target *herdr.AgentInfo, project, text, approved string) *sideRefusal {
+	if !c.agent() {
 		return nil
 	}
-	side, why, who := s.callerSide(ctx, l, c)
-	if l.allowed(side, project) {
-		return nil
+	if l := s.labels.get(); l != nil && project != "" {
+		side, why, who := s.callerSide(ctx, l, c)
+		if !l.allowed(side, project) {
+			about := ""
+			if target != nil {
+				about = " (agent " + target.DisplayName() + " on " + target.Host + ")"
+			}
+			return &sideRefusal{message: "refused by the side check: " + who + " " + sideWords(side, why) + ", and " + l.projectWords(project) + about +
+				"; under the " + l.rule() + " rule a " + string(side) + "-side agent may not touch it" + sideAsk}
+		}
 	}
-	about := ""
-	if target != nil {
-		about = " (agent " + target.DisplayName() + " on " + target.Host + ")"
-	}
-	return &sideRefusal{message: "refused by the side check: " + who + " " + sideWords(side, why) + ", and " + l.projectWords(project) + about +
-		"; under the " + l.rule() + " rule a " + string(side) + "-side agent may not touch it" + sideAsk}
+	return s.checkText(c, text, approved)
 }
 
 func sideWords(side Side, why string) string {
@@ -597,11 +609,11 @@ func (s *Server) targetAgents(host, target string) []herdr.AgentInfo {
 func (s *Server) sideGuard(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c := callerOf(r)
-		if s.labels.get() == nil || !c.agent() {
+		if !c.agent() {
 			next(w, r)
 			return
 		}
-		text := ""
+		text, approved := "", ""
 		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/prompt") {
 			// A prompt's text goes to checkSend too; the body is put back.
 			raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -611,13 +623,26 @@ func (s *Server) sideGuard(next http.HandlerFunc) http.HandlerFunc {
 			}
 			r.Body = io.NopCloser(bytes.NewReader(raw))
 			var b struct {
-				Text string `json:"text"`
+				Text     string `json:"text"`
+				Approved string `json:"approved"`
 			}
 			_ = json.Unmarshal(raw, &b)
-			text = b.Text
+			text, approved = b.Text, b.Approved
 		}
-		for _, a := range s.targetAgents(s.hostOf(r), r.PathValue("target")) {
-			if f := s.checkSend(r.Context(), c, &a, s.agentProject(a), text); f != nil {
+		if s.labels.get() == nil && text == "" {
+			next(w, r)
+			return
+		}
+		targets := s.targetAgents(s.hostOf(r), r.PathValue("target"))
+		if len(targets) == 0 && text != "" {
+			// A target the hub does not see: the text is still guarded.
+			if f := s.checkSend(r.Context(), c, nil, "", text, approved); f != nil {
+				writeSideRefusal(w, f)
+				return
+			}
+		}
+		for _, a := range targets {
+			if f := s.checkSend(r.Context(), c, &a, s.agentProject(a), text, approved); f != nil {
 				writeSideRefusal(w, f)
 				return
 			}
@@ -629,7 +654,7 @@ func (s *Server) sideGuard(next http.HandlerFunc) http.HandlerFunc {
 // checkEntry is checkSend on a ledger entry (a handoff's release, cancel or
 // loop).
 func (s *Server) checkEntry(w http.ResponseWriter, r *http.Request, e ledger.Entry) bool {
-	if f := s.checkSend(r.Context(), callerOf(r), nil, e.RepoName, ""); f != nil {
+	if f := s.checkSend(r.Context(), callerOf(r), nil, e.RepoName, "", ""); f != nil {
 		writeSideRefusal(w, f)
 		return false
 	}

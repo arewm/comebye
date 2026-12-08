@@ -339,6 +339,9 @@ type handoffBody struct {
 	// After queues the handoff behind earlier members of the plan (their
 	// ids or branches): it starts when all of them have reported.
 	After []string `json:"after"`
+	// Approved is the to-do id of the user's approval for what the brief
+	// grants (a force-push, a filter delete: sendguard.go).
+	Approved string `json:"approved,omitempty"`
 }
 
 // requester names who asked: the body's from, else the Tailscale login.
@@ -396,7 +399,7 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 	// The side check (labels.go): the caller may touch the project, and so
 	// may the worker it asks for (its host and model).
 	project := filepath.Base(filepath.Clean(b.Repo))
-	if f := s.checkSend(r.Context(), callerOf(r), nil, project, b.Brief); f != nil {
+	if f := s.checkSend(r.Context(), callerOf(r), nil, project, b.Brief, b.Approved); f != nil {
 		writeSideRefusal(w, f)
 		return
 	}
