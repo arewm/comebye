@@ -55,6 +55,7 @@ var storeKinds = map[string]string{
 	"settings": "-a host's agent settings: read on the screen that changes them",
 	"prop":     "-park removals already proposed",
 	"seen":     "-what the hub has seen of each agent",
+	"labels":   "-the side labels: no screen shows them yet (comebye labels reads them)",
 }
 
 // keepsData reports whether a field's type keeps data on disk: a struct
