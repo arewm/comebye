@@ -797,6 +797,7 @@ Todo  (server.Todo)  One item.
   review TodoReview?
   review_of str
   relay TodoRelay?        Where the hub's own relay of the answer stands (relay.go).
+  guard TodoGuard?        Set on the to-do the send guard filed (sendguard.go): its ok approves one send of one text, and only the user gives it.
 
 TodoAgent  (server.TodoAgent)  The agent waiting on an item.
   id str
@@ -825,6 +826,13 @@ TodoApproval  (server.TodoApproval)  The public part of a kind "approval" item: 
 TodoDialog  (server.TodoDialog)  The dialog a hub-blocked item stands for: its fingerprint when filed, and Rows[i] the dialog row of the item's option i+1.
   fingerprint str
   rows [int]
+
+TodoGuard  (server.TodoGuard)  Set on the to-do the send guard files when it refuses a text: the approval it asks for is of that text, from that sender, to that target, once.
+  hash str       Binds the approval: sha256 of sender, target and the text.
+  sender str     The sending agent's fleet id (or "an agent on HOST"); Target the agent it goes to, or the handoff it is the brief of.
+  target str
+  hit str
+  used_at time?  When the approval was spent: it counts once.
 
 TodoLink  (server.TodoLink)  Points at something the item is about: a URL (PR, artifact, report) and/or a handoff entry.
   label str

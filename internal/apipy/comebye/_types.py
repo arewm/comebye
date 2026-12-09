@@ -1189,6 +1189,7 @@ class Todo(Record):
         "review": ("review", "TodoReview?"),
         "review_of": ("review_of", "str"),
         "relay": ("relay", "TodoRelay?"),
+        "guard": ("guard", "TodoGuard?"),
     }
 
 
@@ -1237,6 +1238,18 @@ class TodoDialog(Record):
     _fields = {
         "fingerprint": ("fingerprint", "str"),
         "rows": ("rows", "[int]"),
+    }
+
+
+class TodoGuard(Record):
+    "Set on the to-do the send guard files when it refuses a text: the approval it asks for is of that text, from that sender, to that target, once. (Go: server.TodoGuard)"
+    _go = "server.TodoGuard"
+    _fields = {
+        "hash": ("hash", "str"),
+        "sender": ("sender", "str"),
+        "target": ("target", "str"),
+        "hit": ("hit", "str"),
+        "used_at": ("used_at", "time?"),
     }
 
 
@@ -1520,6 +1533,7 @@ RECORDS = {
     "TodoAnswer": TodoAnswer,
     "TodoApproval": TodoApproval,
     "TodoDialog": TodoDialog,
+    "TodoGuard": TodoGuard,
     "TodoLink": TodoLink,
     "TodoNotice": TodoNotice,
     "TodoOption": TodoOption,
