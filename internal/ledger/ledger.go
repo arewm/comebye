@@ -86,7 +86,12 @@ type Entry struct {
 	Host     string `json:"host"`
 	Repo     string `json:"repo"` // the primary checkout on Host
 	RepoName string `json:"repo_name"`
-	Branch   string `json:"branch"`
+	// Origin is the repository's git origin URL, normalised
+	// (host/owner/repo; "none" when it has none): with RepoName, the
+	// project's identity (coordinator scope). Recorded at the handoff when
+	// the host tells it, else from the live worker. Empty: not known.
+	Origin string `json:"origin,omitempty"`
+	Branch string `json:"branch"`
 	// PreviousBranches are earlier names of Branch (the worker renamed it).
 	PreviousBranches []string `json:"previous_branches,omitempty"`
 	Base             string   `json:"base,omitempty"`
@@ -1237,6 +1242,10 @@ func (s *Store) Observe(agents []herdr.AgentInfo, now time.Time) []Entry {
 		a := byID[e.AgentID]
 		if a == nil {
 			continue
+		}
+		if e.Origin == "" && a.Origin != "" && (e.AgentName == "" || a.Name == e.AgentName) &&
+			(e.HostInstance == "" || a.Instance == "" || a.Instance == e.HostInstance) {
+			e.Origin, changed = a.Origin, true // the project's identity, from the live worker
 		}
 		if e.Status == Archived {
 			// Like a landed entry: new work on it starts a new round. Only

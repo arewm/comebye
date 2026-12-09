@@ -2288,6 +2288,7 @@ type apiQueued struct {
 	Tries     int        `json:"tries"`
 	SettledAt *time.Time `json:"settled_at"`
 	Held      string     `json:"held"`
+	ScopeHeld string     `json:"scope_held"`
 }
 
 func queuePrompt(e *Env, c *client, t target, text string, asJSON bool, approved string) error {
@@ -2327,15 +2328,18 @@ func queuePrompt(e *Env, c *client, t target, text string, asJSON bool, approved
 
 // queueOpts are queue's flags (queueSpec.flags binds them).
 type queueOpts struct {
-	asJSON, all bool
-	cancel      string
-	out         outOpts
+	asJSON, all     bool
+	cancel, release string
+	login           string
+	out             outOpts
 }
 
 func (o *queueOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
 	fs.BoolVar(&o.all, "all", false, "include prompts delivered, expired, dropped or withdrawn in the last day")
 	fs.StringVar(&o.cancel, "cancel", "", "withdraw the pending prompt with this id")
+	fs.StringVar(&o.release, "release", "", "send a prompt the hub holds for scope (its sender was removed, or its target left the sender's scope) anyway: the user's alone")
+	fs.StringVar(&o.login, "login", "", "--release: the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
 	o.out.bindOut(fs)
 }
 
@@ -2345,7 +2349,7 @@ var queueList = &listSpec{
 	cmd:      "queue",
 	noun:     "queued prompts",
 	defaults: []string{"id", "state", "agent_id", "name", "from", "at", "text"},
-	fields:   []string{"id", "state", "agent_id", "name", "from", "at", "text", "tries", "settled_at", "held"},
+	fields:   []string{"id", "state", "agent_id", "name", "from", "at", "text", "tries", "settled_at", "held", "scope_held"},
 	next:     []string{"`comebye queue --cancel ID` withdraws a pending prompt"},
 }
 
@@ -2355,11 +2359,11 @@ var queueSpec = &cmdSpec{
 	summary:      "prompts queued with `prompt --queue`: pending ones (for one AGENT, or all), or withdraw one",
 	args:         "[AGENT]",
 	list:         queueList,
-	placeholders: map[string]string{"cancel": "ID", "fields": "a,b|all", "limit": "N"},
+	placeholders: map[string]string{"cancel": "ID", "release": "ID", "login": "LOGIN", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
 		`comebye queue`,
-		`comebye queue feat-x --all`,
 		`comebye queue --cancel q0123456789`,
+		`comebye queue --release q0123456789 --login you@example.com`,
 	},
 }
 
@@ -2382,6 +2386,23 @@ func cmdQueue(e *Env, args []string) error {
 	o.out.asJSON = *asJSON
 	if err := o.out.check(); err != nil {
 		return err
+	}
+	if o.release != "" {
+		if len(pos) > 0 || *all || *cancel != "" {
+			return usageErr("--release takes only an id")
+		}
+		if c.user = peerLogin(e, o.login); c.user == "" {
+			return usageErr("queue --release is the user's alone: pass --login you@example.com (or set COMEBYE_LOGIN)")
+		}
+		data, err := c.raw("POST", "/api/queue/"+url.PathEscape(o.release)+"/release", nil, map[string]string{})
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return rawJSON(e, data)
+		}
+		fmt.Fprintf(e.Stdout, "Released %s: it goes when its agent is ready.\n", o.release)
+		return nil
 	}
 	if *cancel != "" {
 		if len(pos) > 0 || *all {
@@ -2445,6 +2466,9 @@ func cmdQueue(e *Env, args []string) error {
 			state := it.State
 			if it.Held != "" && it.State == "pending" {
 				state = "held (typing)"
+			}
+			if it.ScopeHeld != "" && it.State == "pending" {
+				state = "held (scope)"
 			}
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", it.ID, state, o.out.cell(strings.TrimSpace(it.Name+" "+it.Agent)), it.From, it.At.Local().Format("15:04"), text)
 		}

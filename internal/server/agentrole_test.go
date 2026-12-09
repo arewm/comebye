@@ -296,7 +296,7 @@ func TestRolesAPI(t *testing.T) {
 	if !s2.isCoordinator("desk/w2:p1", "home") {
 		t.Fatal("roles not persisted")
 	}
-	if w := do(s, "POST", "/api/roles", userHdr, `{"agent_id":"desk/w2:p1","role":""}`); w.Code != 200 || strings.Contains(w.Body.String(), "w2:p1") {
+	if w := do(s, "POST", "/api/roles", userHdr, `{"agent_id":"desk/w2:p1","role":""}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"roles":{}`) || s.isCoordinatorID("desk/w2:p1") {
 		t.Fatalf("clear = %d %s", w.Code, w.Body)
 	}
 }

@@ -60,10 +60,10 @@ func (s *Server) scopeWriteEntry(w http.ResponseWriter, r *http.Request, e ledge
 	}
 	for _, a := range s.fleet.Agents() {
 		if a.ID == e.AgentID && (e.AgentName == "" || a.Name == "" || a.Name == e.AgentName) {
-			return s.scopeWrite(w, r, &a, orDefault(e.RepoName, s.agentProject(a)))
+			return s.scopeWrite(w, r, &a, orDefault(s.entryProject(e), s.agentProject(a)))
 		}
 	}
-	return s.scopeWrite(w, r, nil, e.RepoName)
+	return s.scopeWrite(w, r, nil, s.entryProject(e))
 }
 
 // scopeWriteTodo is the check on a to-do action (the {id} in the path): the
@@ -80,6 +80,16 @@ func (s *Server) scopeWriteTodo(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if it.Waiting == nil || it.Waiting.ID == "" || it.Waiting.ID == s.replyID(c) {
+		return s.scopeWrite(w, r, nil, "")
+	}
+	if _, retired := s.roles.retiredOf(it.Waiting.ID, it.Waiting.Name); retired {
+		// An item waiting on a coordinator the user removed (held: no
+		// coordinator in its scope took it): only a coordinator whose reach
+		// contains the removed one's may act on it (scopechange.go).
+		if rs := s.readScopeOf(r); rs != nil && !rs.coordReads(it.Waiting.ID) {
+			writeSideRefusal(w, &sideRefusal{code: "out_of_scope", message: "refused by the scope check: this to-do waits on coordinator " + orDefault(it.Waiting.Name, it.Waiting.ID) + ", whose scope is not inside yours" + scopeAsk})
+			return false
+		}
 		return s.scopeWrite(w, r, nil, "")
 	}
 	project, target := s.projectOfID(it.Waiting.ID)

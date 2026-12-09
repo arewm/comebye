@@ -292,6 +292,7 @@ Entry  (server.entryView)  A ledger entry with live hints.
   host str
   repo str                        The primary checkout on Host
   repo_name str
+  origin str                      The repository's git origin URL, normalised (host/owner/repo; "none" when it has none): with RepoName, the project's identity (coordinator scope).
   branch str
   previous_branches [str]         Earlier names of Branch (the worker renamed it).
   base str
@@ -490,6 +491,7 @@ Page  (server.Page)  One published page and its kept versions.
   tagged bool
   handoff str
   project str             What the Page is about, set at its first publish from the handoff it names, else the publisher's worktree (its repository's name, as the ledger's RepoName):...
+  origin str              The git origin of the checkout Project was read from (origin.go), so a reader's check resolves the project under the current labels: a Page from a...
   created_at time
   updated_at time
   version int             The newest
@@ -570,21 +572,24 @@ QueueState  (server.queueState)  An entry's place in its landing queue, as the l
 
 QueuedPrompt  (server.QueuedPrompt)  One prompt waiting for (or settled after) delivery.
   id str
-  agent_id str       And Name identify the target as it was when queued.
+  agent_id str         And Name identify the target as it was when queued.
   name str
-  text str           The sender's text, without the stamp added at delivery.
-  from_ str          A display string; FromID is the sending agent's id ("" for the user).
+  text str             The sender's text, without the stamp added at delivery.
+  from_ str            A display string; FromID is the sending agent's id ("" for the user).
   from_id str
   at time
   state str
   tries int
-  settled_at time?   When it was delivered, expired, dropped or cancelled.
-  notice bool        Set while the sender still has to be told it was not delivered (expired or gone); the notice is fixed text.
-  held str           Says why a pending prompt is waiting although its agent is idle: the user has text in that agent's input box (typing.go).
+  settled_at time?     When it was delivered, expired, dropped or cancelled.
+  notice bool          Set while the sender still has to be told it was not delivered (expired or gone); the notice is fixed text.
+  held str             Says why a pending prompt is waiting although its agent is idle: the user has text in that agent's input box (typing.go).
   held_since time?
   held_noticed bool
-  parked bool        The target is a parked agent (its pane is closed); the prompt waits up to parkQueueTTL for it to resume, then goes to its new pane.
-  resumed_at time?   When the prompt was handed to the pane its agent resumed in; the normal wait runs from then, not from when it was queued.
+  parked bool          The target is a parked agent (its pane is closed); the prompt waits up to parkQueueTTL for it to resume, then goes to its new pane.
+  resumed_at time?     When the prompt was handed to the pane its agent resumed in; the normal wait runs from then, not from when it was queued.
+  scope_held str       Says why the prompt is held for scope (scopechange.go): its sender, a coordinator, was removed, or its target is outside the sender's scope now.
+  scope_held_at time?
+  scope_released bool
 
 Ref  (ledger.Ref)  Addresses an agent: its host-qualified id and the name it had then (a pane id can be reused by another agent after a restart).
   agent_id str

@@ -377,6 +377,8 @@ type Server struct {
 	// labels are the sides of projects, hosts and models (labels.go): the
 	// hub only; nil elsewhere.
 	labels *labelStore
+	// repoCache keeps each peer's repository origins a minute (origin.go).
+	repoCache repoOriginCache
 	// connPane finds the herdr panes of the process at the other end of a
 	// request (logingate.go); nil is procConnPane (tests replace it).
 	connPane func(r *http.Request) ([]string, int)
@@ -549,6 +551,7 @@ func New(cfg Config, client *herdr.Client, manager *state.Manager) *Server {
 			}
 			s.labels = openLabels(cfg.StateDir)
 			s.roles.needAll = func() bool { return s.labels.get() != nil }
+			s.roles.fits = func(sc *Scope) bool { return mainFits(s.labels.get(), sc) }
 			if s.askers, err = openAskers(askersPath(cfg.StateDir)); err != nil {
 				log.Printf("askers: %v (starting with none)", err)
 				s.askers = &askerStore{data: map[string]Asker{}}
@@ -614,7 +617,10 @@ func New(cfg Config, client *herdr.Client, manager *state.Manager) *Server {
 		client.OnReportedInput = s.noteGooseInput
 	}
 	if manager != nil {
-		manager.SetAnnotate(s.annotateGoose)
+		manager.SetAnnotate(func(agents []herdr.AgentInfo) {
+			s.annotateGoose(agents)
+			annotateOrigins(agents)
+		})
 	}
 	return s
 }
@@ -775,6 +781,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/queue", s.authWorker(s.handleQueueAdd))
 	s.mux.HandleFunc("GET /api/queue", s.authWorker(s.handleQueueList))
 	s.mux.HandleFunc("DELETE /api/queue/{id}", s.authWorker(s.handleQueueCancel))
+	s.mux.HandleFunc("POST /api/queue/{id}/release", s.auth(s.handleQueueRelease))
 	// The to-do list: any agent adds and reads; answering, finishing and
 	// dropping are the user's or a coordinator's (checked in the handler).
 	s.mux.HandleFunc("POST /api/todos", s.authWorker(s.handleTodoAdd))
@@ -847,6 +854,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/roles/scope", s.auth(s.handleSetScope))
 	s.mux.HandleFunc("GET /api/labels", s.authAgent(s.handleGetLabels))
 	s.mux.HandleFunc("PUT /api/labels", s.auth(s.handlePutLabels))
+	s.mux.HandleFunc("PUT /api/labels/rule", s.auth(s.handleSetRule))
 	s.mux.HandleFunc("DELETE /api/labels", s.auth(s.handleDeleteLabels))
 	s.mux.HandleFunc("POST /api/labels/propose", s.authAgent(s.handleProposeLabels))
 	s.mux.HandleFunc("POST /api/labels/confirm", s.auth(s.handleConfirmLabels))

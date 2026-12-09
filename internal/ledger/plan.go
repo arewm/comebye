@@ -235,3 +235,19 @@ func settleCallback(c *Callback, state, to string, now time.Time) {
 		c.Tries++
 	}
 }
+
+// SetPlanReplyTo changes who a plan's notices go to (a coordinator handing
+// its work over: removed, or its scope narrowed). It reports false when
+// there is no such plan.
+func (s *Store) SetPlanReplyTo(id string, to Ref) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.data.Plans {
+		if p.ID == id {
+			r := to
+			p.ReplyTo = &r
+			return true, s.save()
+		}
+	}
+	return false, nil
+}

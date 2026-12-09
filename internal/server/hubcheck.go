@@ -278,7 +278,7 @@ func (s *Server) handleHubCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rs := s.readScopeOf(r); !rs.entry(e) { // scope: read like the entry's transcript
-		s.scopeRead(w, r, nil, e.RepoName)
+		s.scopeRead(w, r, nil, s.entryProject(e))
 		return
 	}
 	if strings.TrimSpace(e.FinalReport) == "" || e.Worktree == "" {

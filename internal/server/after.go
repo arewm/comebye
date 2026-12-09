@@ -134,6 +134,10 @@ func (s *Server) releaseQueued() {
 		case "fail":
 			s.failQueued(e.ID, "skipped: "+why)
 		case "go":
+			if why := s.queuedHandoffHold(e); why != "" {
+				s.heldHandoffTodo(e, why) // held, not started (scopechange.go)
+				continue
+			}
 			limit := s.capFor(e.Host)
 			s.coord.mu.Lock()
 			key := "queued/" + e.ID

@@ -398,7 +398,8 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 	from := s.by(r, b.From)
 	// The side check (labels.go): the caller may touch the project, and so
 	// may the worker it asks for (its host and model).
-	project := filepath.Base(filepath.Clean(b.Repo))
+	origin := s.repoOrigin(r.Context(), b.Host, b.Repo)
+	project := s.projectKey(filepath.Base(filepath.Clean(b.Repo)), origin)
 	if f := s.checkSend(r.Context(), callerOf(r), nil, project, b.Brief, b.Approved, true); f != nil {
 		writeSideRefusal(w, f)
 		return
@@ -592,6 +593,7 @@ func (s *Server) doHandoff(ctx context.Context, b handoffBody, from string, repl
 	}
 	e.Status = ledger.Running
 	e.Repo, e.RepoName, e.Base, e.Kind = res.Repo, filepath.Base(res.Repo), res.Base, res.Agent.Agent
+	e.Origin = s.repoOrigin(context.Background(), e.Host, e.Repo) // the project's identity (origin.go)
 	e.AgentID, e.PaneID, e.AgentName = res.Agent.ID, res.Agent.PaneID, res.Agent.Name
 	e.WorkspaceID, e.Worktree, e.Reused = res.WorkspaceID, res.Worktree, res.Reused
 	// What the host started the agent with (a request's values or its own

@@ -167,6 +167,12 @@ type AgentInfo struct {
 	Revision         uint64            `json:"revision"`
 	InteractiveReady bool              `json:"interactive_ready"`
 	Worktree         *WorktreeInfo     `json:"worktree,omitempty"`
+	// Origin is the git origin URL of the repository the agent works in
+	// (its worktree, else its directory), normalised (host/owner/repo);
+	// "none" when the repository has no origin, "" when not known. Not from
+	// herdr: the host that owns the agent stamps it (a project's identity,
+	// coordinator scope).
+	Origin string `json:"origin,omitempty"`
 	// LastActive is when the agent last did something: the Pi session
 	// file's mtime when there is one, else when this server first saw the
 	// agent in its current status. herdr itself reports no timestamps.

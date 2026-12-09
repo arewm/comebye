@@ -5580,6 +5580,23 @@ async function toggleRole() {
   const coord = isCoordinator(a);
   const was = ledger.roles.get(id);
   const want = coord ? "" : "coordinator";
+  if (coord) {
+    // Removing a coordinator hands its work over: show what moves first.
+    let h = null;
+    try {
+      h = (await api("/api/roles", { method: "POST", body: JSON.stringify({ agent_id: id, role: "", dry_run: true }) })).handover;
+    } catch (e) {
+      toast("Could not preview the removal: " + e.message, true);
+      return;
+    }
+    if (h && (h.moved.length || h.held.length)) {
+      const line = (it) => `• ${it.what}${it.to ? " → " + it.to : ""}`;
+      const text = [`Remove ${a?.name || id} as a coordinator?`];
+      if (h.moved.length) text.push("", "Handed over:", ...h.moved.slice(0, 12).map(line));
+      if (h.held.length) text.push("", "Held (no coordinator in its scope; you get a to-do):", ...h.held.slice(0, 12).map(line));
+      if (!confirm(text.join("\n"))) return;
+    }
+  }
   const apply = () => { if (want) ledger.roles.set(id, { role: want, name: a ? a.name || "" : "", by: "app", at: new Date().toISOString() }); else ledger.roles.delete(id); };
   ledgerOpt.add("role:" + id, { apply });
   apply();

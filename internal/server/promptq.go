@@ -87,6 +87,14 @@ type QueuedPrompt struct {
 	// Resumed is when the prompt was handed to the pane its agent resumed in; the
 	// normal wait runs from then, not from when it was queued.
 	Resumed *time.Time `json:"resumed_at,omitempty"`
+	// ScopeHeld says why the prompt is held for scope (scopechange.go): its
+	// sender, a coordinator, was removed, or its target is outside the
+	// sender's scope now. It waits (up to parkQueueTTL) for the user to
+	// release it (ScopeReleased) or cancel it; it is never sent as anyone
+	// else's.
+	ScopeHeld     string     `json:"scope_held,omitempty"`
+	ScopeHeldAt   *time.Time `json:"scope_held_at,omitempty"`
+	ScopeReleased bool       `json:"scope_released,omitempty"`
 }
 
 type queueFile struct {
@@ -307,6 +315,45 @@ func (q *promptQueue) setHeld(id, why string) {
 	}
 }
 
+// setScopeHeld holds pending id for scope (why) and reports whether it was
+// newly held.
+func (q *promptQueue) setScopeHeld(id, why string) bool {
+	if q == nil {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for i := range q.data.Items {
+		it := &q.data.Items[i]
+		if it.ID != id || it.State != QueuePending || it.ScopeReleased || it.ScopeHeld != "" {
+			continue
+		}
+		now := q.now()
+		it.ScopeHeld, it.ScopeHeldAt = why, &now
+		delete(q.sending, id)
+		if err := q.save(); err != nil {
+			log.Printf("prompt queue: %v", err)
+		}
+		return true
+	}
+	return false
+}
+
+// releaseScope lets a prompt held for scope go (the user's call).
+func (q *promptQueue) releaseScope(id string) (QueuedPrompt, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for i := range q.data.Items {
+		it := &q.data.Items[i]
+		if it.ID != id || it.State != QueuePending {
+			continue
+		}
+		it.ScopeHeld, it.ScopeHeldAt, it.ScopeReleased = "", nil, true
+		return *it, q.save()
+	}
+	return QueuedPrompt{}, errQueueNoMatch
+}
+
 func (q *promptQueue) clearNotice(id string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -432,8 +479,8 @@ func (s *Server) deliverQueue(agents []herdr.AgentInfo) {
 			}
 		}
 		ttl := queueTTL
-		if parkedTarget {
-			ttl = parkQueueTTL
+		if parkedTarget || it.ScopeHeld != "" {
+			ttl = parkQueueTTL // held: it waits for a resume, or for the user
 		}
 		since := it.At
 		if it.Resumed != nil {
@@ -461,6 +508,20 @@ func (s *Server) deliverQueue(agents []herdr.AgentInfo) {
 				s.sendNotice(agents, p, now)
 			}
 			continue
+		}
+		if it.ScopeHeld != "" {
+			continue // held for scope: the user releases or cancels it
+		}
+		if a != nil {
+			if why := s.queueScopeHold(it, *a); why != "" {
+				// Checked again when it would go: its sender was removed, or
+				// the target left the sender's scope since it was queued.
+				if q.setScopeHeld(it.ID, why) {
+					it.ScopeHeld = why
+					s.heldPromptTodo(it)
+				}
+				continue
+			}
 		}
 		if headDone[it.Agent] { // FIFO: one per target per pass
 			continue

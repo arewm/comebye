@@ -34,6 +34,7 @@ func coordinatorDir(e *Env) string { return filepath.Join(StateDir(e.Getenv), "c
 // coordOpts are coordinator's flags (coordinatorSpec.flags binds them).
 type coordOpts struct {
 	hook, note, uninstall, json, refresh bool
+	dryRun, hold                         bool
 	harness, bin, login, host, dir, kind string
 	model, thinking, scope               string
 	maxBytes                             int
@@ -51,12 +52,14 @@ func (o *coordOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.uninstall, "uninstall", false, "install-hook: remove the settings file")
 	fs.BoolVar(&o.json, "json", false, "machine-readable output")
 	fs.BoolVar(&o.refresh, "refresh", false, "status: read each coordinator's context size now (the user's alone)")
-	fs.StringVar(&o.login, "login", "", "status --refresh, reset, main AGENT, new, scope: "+coordLoginUsage)
+	fs.StringVar(&o.login, "login", "", "status --refresh, reset, main AGENT, new, scope, rm: "+coordLoginUsage)
 	fs.StringVar(&o.host, "host", "", "new: the host to start it on (default: the host COMEBYE_URL talks to)")
 	fs.StringVar(&o.dir, "dir", "", "new: the directory it works in, an absolute path inside the host's launch roots (default <state>/coordinators/NAME on that host)")
 	fs.StringVar(&o.kind, "kind", "", "new: the agent kind (default: the host's default kind)")
 	fs.StringVar(&o.model, "model", "", "new: the model it starts with, as that host's agent names it (see `comebye models --host H`; default: the host's setting, else the agent's own)")
 	fs.StringVar(&o.thinking, "thinking", "", "new: pi's thinking level (default: the host's setting)")
+	fs.BoolVar(&o.dryRun, "dry-run", false, "scope, rm: only show what would be handed over to another coordinator, and what held")
+	fs.BoolVar(&o.hold, "hold", false, "scope: narrow it even when some of its work has no coordinator in scope to take it (that work is held, and the user gets a to-do)")
 	fs.StringVar(&o.scope, "scope", "", "new: what it may work on: all, work, personal, or project:NAME[,project:NAME…] (once labels exist, none is read-only; it must suit the host's and the model's side)")
 	o.out.bindOut(fs)
 }
@@ -99,8 +102,10 @@ var coordinatorSpec = &cmdSpec{
 			examples: []string{`comebye coordinator main`, `comebye coordinator main infra --login you@example.com`}},
 		{name: "new", args: "NAME", summary: "start another coordinator with its own context, notes and digest (the user's alone); --scope says what it may work on", flags: []string{"host", "dir", "kind", "model", "thinking", "scope", "json", "login"},
 			examples: []string{`comebye coordinator new infra --host myhost --scope work --login you@example.com`}},
-		{name: "scope", args: "AGENT SCOPE", summary: "set what a coordinator may work on: all, work, personal, project:NAME[,…] or read-only (the user's alone, from a shell that is not an agent's)", flags: []string{"json", "login"},
-			examples: []string{`comebye coordinator scope infra work --login you@example.com`, `comebye coordinator scope infra project:web-app --login you@example.com`}},
+		{name: "scope", args: "AGENT SCOPE", summary: "set what a coordinator may work on: all, work, personal, project:NAME[,…] or read-only (the user's alone, from a shell that is not an agent's); what a narrower scope leaves out is handed to a coordinator whose scope covers it, and narrowing is refused while some of it has none, unless --hold", flags: []string{"json", "login", "dry-run", "hold"},
+			examples: []string{`comebye coordinator scope infra work --login you@example.com`, `comebye coordinator scope infra project:web-app --dry-run --login you@example.com`}},
+		{name: "rm", args: "AGENT", summary: "remove a coordinator's role (the user's alone): its handoffs, plans and to-dos go to a coordinator whose scope covers them, its queued prompts are held, and what no coordinator in scope can take is held with a to-do for the user; its pane keeps running", flags: []string{"json", "login", "dry-run"},
+			examples: []string{`comebye coordinator rm infra --dry-run --login you@example.com`, `comebye coordinator rm infra --login you@example.com`}},
 		{name: "list", summary: "each coordinator with its host, pane, notes file and open work", flags: []string{"json", "fields", "limit", "full"}, list: coordList,
 			examples: []string{`comebye coordinator list`}},
 	},
@@ -116,7 +121,7 @@ func cmdCoordinator(e *Env, args []string) error {
 	}
 	run := map[string]func(*Env, *coordOpts, []string) error{
 		"digest": cmdCoordDigest, "install-hook": cmdCoordInstall, "status": cmdCoordStatus,
-		"reset": cmdCoordReset, "main": cmdCoordMain, "new": cmdCoordNew, "list": cmdCoordList, "scope": cmdCoordScope,
+		"reset": cmdCoordReset, "main": cmdCoordMain, "new": cmdCoordNew, "list": cmdCoordList, "scope": cmdCoordScope, "rm": cmdCoordRm,
 	}[v.name]
 	return run(e, &o, pos)
 }

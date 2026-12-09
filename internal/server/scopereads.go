@@ -70,9 +70,14 @@ type readScope struct {
 	// self is the caller's fleet id ("" when the hub does not see it): its
 	// own work is always its to read.
 	self string
-	// bare: may read things about no project.
+	// bare: may read things about no project (its reach is all).
 	bare bool
-	seen map[string]bool
+	// reach is what the reader may read (effScope): its scope cut to its
+	// side, or what its side reads.
+	reach *Scope
+	l     *Labels
+	seen  map[string]bool
+	coord map[string]bool
 }
 
 // readScopeOf is the read scope of r's caller (nil: everything).
@@ -85,16 +90,18 @@ func (s *Server) readScopeOf(r *http.Request) *readScope {
 	if l == nil {
 		return nil
 	}
-	rs := &readScope{s: s, ctx: r.Context(), c: c, seen: map[string]bool{}}
+	rs := &readScope{s: s, ctx: r.Context(), c: c, l: l, seen: map[string]bool{}, coord: map[string]bool{}}
+	side, _, _ := s.callerSide(r.Context(), l, c)
+	rs.reach = effScope(l, nil, side)
 	if a, ok := s.callerAgent(c); ok {
 		rs.self = a.ID
 		if h, ok := s.scopeOf(a); ok && !h.scope.empty() {
-			rs.bare = h.scope.all()
-			return rs
+			rs.reach = effScope(l, h.scope, side)
 		}
 	}
-	side, _, _ := s.callerSide(r.Context(), l, c)
-	rs.bare = side == SidePersonal
+	// Under the both-ways rule nobody's reach is all, so only the user reads
+	// what is about no project.
+	rs.bare = rs.reach.all()
 	return rs
 }
 
@@ -118,6 +125,30 @@ func (rs *readScope) project(p string) bool {
 	return v
 }
 
+// coordReads: the reader may read what coordinator id owns that is about no
+// one project (the to-dos it files or waits on, the prompts it sends): for a
+// live coordinator, a reader whose reach is all (as for anything about no
+// project); for one the user removed, a reader whose reach contains the
+// removed one's (scopechange.go), so what it owned is never shown to a
+// coordinator of another scope, and a coordinator later given that scope
+// picks it up.
+func (rs *readScope) coordReads(id string) bool {
+	if rs == nil || rs.mine(id) {
+		return true
+	}
+	if v, ok := rs.coord[id]; ok {
+		return v
+	}
+	v := rs.bare
+	if _, retired := rs.s.roles.retiredOf(id, ""); retired {
+		if reach, ok := rs.s.coordReach(rs.ctx, rs.l, id); ok {
+			v = rs.reach.contains(rs.l, reach)
+		}
+	}
+	rs.coord[id] = v
+	return v
+}
+
 // mine: id is the reader itself.
 func (rs *readScope) mine(id string) bool { return rs != nil && rs.self != "" && id == rs.self }
 
@@ -127,7 +158,7 @@ func (rs *readScope) idProject(id string) (string, bool) {
 	if id == "" {
 		return "", false
 	}
-	if rs.s.waitingIsCoordinator(id) {
+	if rs.s.coordLike(id) {
 		return "", true
 	}
 	p, _ := rs.s.projectOfID(id)
@@ -156,7 +187,7 @@ func (rs *readScope) entry(e ledger.Entry) bool {
 	if rs == nil || (e.AgentID != "" && rs.mine(e.AgentID)) {
 		return true
 	}
-	return rs.project(e.RepoName)
+	return rs.project(rs.s.entryProject(e))
 }
 
 // entryID: the reader may read the entry with id (an unknown id: yes, the
@@ -184,12 +215,22 @@ func (rs *readScope) todoProject(it Todo) string {
 }
 
 // todo: the reader may read a to-do: its own (filed by it or waiting on it),
-// or one about a project it reads.
+// one about a project it reads, or one of a coordinator whose reach its own
+// contains (coordReads).
 func (rs *readScope) todo(it Todo) bool {
 	if rs == nil || rs.mine(it.CreatedByID) || (it.Waiting != nil && rs.mine(it.Waiting.ID)) {
 		return true
 	}
-	return rs.project(rs.todoProject(it))
+	if p := rs.todoProject(it); p != "" {
+		return rs.project(p)
+	}
+	switch {
+	case it.Waiting != nil && it.Waiting.ID != "" && rs.s.coordLike(it.Waiting.ID):
+		return rs.coordReads(it.Waiting.ID)
+	case rs.s.coordLike(it.CreatedByID):
+		return rs.coordReads(it.CreatedByID)
+	}
+	return rs.project("")
 }
 
 // prompt: the reader may read a queued prompt: to or from it, or to an agent
@@ -204,7 +245,7 @@ func (rs *readScope) prompt(it QueuedPrompt) bool {
 	if p, coord := rs.idProject(it.FromID); !coord {
 		return rs.project(p)
 	}
-	return rs.project("")
+	return rs.coordReads(it.FromID) && rs.coordReads(it.Agent)
 }
 
 // event: the reader may read a hub event, by its subject (a handoff, a
@@ -244,7 +285,7 @@ func (rs *readScope) page(p Page) bool {
 	if rs == nil || (p.Agent != "" && rs.mine(p.Agent)) {
 		return true
 	}
-	return rs.project(p.Project)
+	return rs.project(rs.s.projectKey(p.Project, p.Origin))
 }
 
 // plan: the reader may read a plan: one it made, or one with a member it
@@ -257,7 +298,7 @@ func (rs *readScope) plan(v planView) bool {
 		return rs.project("")
 	}
 	for _, m := range v.Members {
-		if rs.project(m.RepoName) {
+		if rs.memberProject(m) {
 			return true
 		}
 	}
@@ -271,12 +312,23 @@ func (rs *readScope) planView(v planView) planView {
 	}
 	ms := []memberView{}
 	for _, m := range v.Members {
-		if (m.AgentID != "" && rs.mine(m.AgentID)) || rs.project(m.RepoName) {
+		if (m.AgentID != "" && rs.mine(m.AgentID)) || rs.memberProject(m) {
 			ms = append(ms, m)
 		}
 	}
 	v.Members = ms
 	return v
+}
+
+// memberProject: the reader reads a plan member (its entry's project,
+// resolved with the entry's origin).
+func (rs *readScope) memberProject(m memberView) bool {
+	if rs.s.ledger != nil {
+		if e, ok := rs.s.ledger.Get(m.ID); ok {
+			return rs.project(rs.s.entryProject(e))
+		}
+	}
+	return rs.project(m.RepoName)
 }
 
 func (rs *readScope) plans(vs []planView) []planView {
@@ -368,8 +420,12 @@ func (rs *readScope) slimAgents(as []browserAgent) []browserAgent {
 		return as
 	}
 	out := make([]browserAgent, 0, len(as))
+	origin := map[string]string{} // the slim view has no origin: the fleet's (origin.go)
+	for _, a := range rs.s.fleet.Agents() {
+		origin[a.ID] = a.Origin
+	}
 	for _, a := range as {
-		info := herdr.AgentInfo{ID: a.ID, Host: a.Host, PaneID: a.PaneID, Name: a.Name, CWD: a.CWD, Worktree: a.Worktree}
+		info := herdr.AgentInfo{ID: a.ID, Host: a.Host, PaneID: a.PaneID, Name: a.Name, CWD: a.CWD, Worktree: a.Worktree, Origin: origin[a.ID]}
 		switch {
 		case rs.agent(info):
 			out = append(out, a)
@@ -553,21 +609,23 @@ func (s *Server) parkedOnHost(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// pageProject is the project a Page published by r's caller is about: the
-// handoff it names, else the publishing agent's worktree ("" for the user
-// with no handoff, or an agent the hub does not see).
-func (s *Server) pageProject(r *http.Request, handoff string) string {
+// pageProject is the project a Page published by r's caller is about, by
+// name, and the origin of the checkout it was read from: the handoff it
+// names, else the publishing agent's worktree ("" for the user with no
+// handoff, or an agent the hub does not see). Both are kept on the Page and
+// resolved when it is read (origin.go).
+func (s *Server) pageProject(r *http.Request, handoff string) (string, string) {
 	if handoff != "" && s.ledger != nil {
 		if e, ok := s.ledger.Get(handoff); ok && e.RepoName != "" {
-			return e.RepoName
+			return e.RepoName, orDefault(e.Origin, s.liveOrigin(e.AgentID))
 		}
 	}
 	c := callerOf(r)
 	if !c.agent() {
-		return ""
+		return "", ""
 	}
 	if a, ok := s.callerAgent(c); ok {
-		return s.agentProject(a)
+		return agentProjectName(s, a), a.Origin
 	}
-	return ""
+	return "", ""
 }

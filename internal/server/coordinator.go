@@ -93,6 +93,13 @@ type roleStore struct {
 	// needAll says the main rule is on (labels exist): only a coordinator
 	// with scope all may be made main automatically. Nil: off.
 	needAll func() bool
+	// fits, when set, is the main rule's test of a scope (mainFits under the
+	// current labels): all under one-way, one whole side under both ways.
+	// Nil: scope all.
+	fits func(*Scope) bool
+	// retired are the coordinators the user removed, kept with their scope
+	// and side (roles-retired.json, scopechange.go); nil until read.
+	retired map[string]retiredCoord
 }
 
 // saveLocked writes the roles (s.mu held).
@@ -167,6 +174,10 @@ func (s *roleStore) set(id string, r Role) error {
 // is marked until the user names one or gives one scope all. s.mu is held.
 func (s *roleStore) ensureMainLocked() {
 	first, firstAll := "", ""
+	fit := (*Scope).all
+	if s.fits != nil {
+		fit = s.fits
+	}
 	older := func(id, than string) bool {
 		o, ok := s.data[than]
 		r := s.data[id]
@@ -186,7 +197,7 @@ func (s *roleStore) ensureMainLocked() {
 		if older(id, first) {
 			first = id
 		}
-		if r.Scope.all() && older(id, firstAll) {
+		if fit(r.Scope) && older(id, firstAll) {
 			firstAll = id
 		}
 	}
@@ -240,6 +251,7 @@ func (s *Server) liveRoles() map[string]Role {
 	// With no coordinator marked main, the first registered live one is
 	// shown as main (the same one poolRoute takes), keeping the main rule
 	// as ensureMainLocked does.
+	l := s.labels.get()
 	marked := false
 	var first, firstAll string
 	var firstAt, firstAllAt time.Time
@@ -253,14 +265,14 @@ func (s *Server) liveRoles() map[string]Role {
 		if _, seen := names[id]; seen && (first == "" || r.At.Before(firstAt) || (r.At.Equal(firstAt) && id < first)) {
 			first, firstAt = id, r.At
 		}
-		if _, seen := names[id]; seen && r.Scope.all() && (firstAll == "" || r.At.Before(firstAllAt) || (r.At.Equal(firstAllAt) && id < firstAll)) {
+		if _, seen := names[id]; seen && mainFits(l, r.Scope) && (firstAll == "" || r.At.Before(firstAllAt) || (r.At.Equal(firstAllAt) && id < firstAll)) {
 			firstAll, firstAllAt = id, r.At
 		}
 	}
 	switch {
 	case firstAll != "":
 		first = firstAll
-	case s.labels.get() != nil:
+	case l != nil:
 		first = ""
 	}
 	if !marked && first != "" {
@@ -318,6 +330,9 @@ type roleBody struct {
 	// Scope, with role "coordinator", sets its scope (scope.go: all, work,
 	// project:x, read-only); empty keeps the one it has.
 	Scope string `json:"scope,omitempty"`
+	// DryRun, with role "" on a coordinator, only says what removing it
+	// would hand over and hold (scopechange.go).
+	DryRun bool `json:"dry_run,omitempty"`
 }
 
 // handleSetRole makes an agent a coordinator or not: POST {agent_id,
@@ -356,6 +371,20 @@ func (s *Server) handleSetRole(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusNotFound, map[string]string{"code": "agent_not_found", "message": "no such agent"})
 		return
 	}
+	if cur, ok := s.roles.get(b.AgentID); b.Role == "" && ok && cur.Role == RoleCoordinator {
+		// Removing a coordinator hands its work over (scopechange.go).
+		if b.DryRun {
+			writeJSON(w, map[string]any{"handover": s.planHandover(r.Context(), b.AgentID, nil, true), "dry_run": true})
+			return
+		}
+		h, err := s.removeCoordinator(r.Context(), b.AgentID, s.by(r, ""))
+		if err != nil {
+			writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"code": "roles_error", "message": err.Error()})
+			return
+		}
+		writeJSON(w, map[string]any{"roles": s.liveRoles(), "handover": h})
+		return
+	}
 	if b.Role == RoleChat {
 		err := s.roles.set(b.AgentID, Role{Role: RoleChat, Name: name, Page: b.Page, By: s.by(r, ""), At: time.Now().UTC()})
 		if err != nil {
@@ -388,8 +417,8 @@ func (s *Server) handleSetRole(w http.ResponseWriter, r *http.Request) {
 		if scope != nil {
 			sc = scope
 		}
-		if !sc.all() {
-			writeJSONStatus(w, http.StatusConflict, map[string]string{"code": "main_needs_all", "message": "the main coordinator takes every notice nobody owns, so its scope must be all, and this one's is " + sc.String() + ": give it scope all first (comebye coordinator scope NAME all)"})
+		if l := s.labels.get(); !mainFits(l, sc) {
+			writeJSONStatus(w, http.StatusConflict, map[string]string{"code": "main_needs_all", "message": "the main coordinator takes every notice nobody owns, so its scope must be " + mainWants(l) + ", and this one's is " + sc.String() + ": give it that scope first (comebye coordinator scope NAME " + mainExample(l) + ")"})
 			return
 		}
 	}

@@ -116,7 +116,13 @@ type Page struct {
 	// name, as the ledger's RepoName): what scope filters Pages by. "" for a
 	// Page the user published, or one from before Pages had a project; only
 	// a reader with scope all reads those (scopereads.go).
-	Project string    `json:"project,omitempty"`
+	Project string `json:"project,omitempty"`
+	// Origin is the git origin of the checkout Project was read from
+	// (origin.go), so a reader's check resolves the project under the
+	// current labels: a Page from a same-named checkout of another
+	// repository is not the labelled project's. "" when not known (and on
+	// Pages from before origins: then the name alone, as before).
+	Origin  string    `json:"origin,omitempty"`
 	Created time.Time `json:"created_at"`
 	Updated time.Time `json:"updated_at"`
 	Version int       `json:"version"` // the newest
@@ -288,6 +294,7 @@ type pageIn struct {
 	ID, Key, Title, Kind, Handoff string
 	// Project is the publisher's project; it is kept from the first publish.
 	Project   string
+	Origin    string
 	Body      []byte
 	IfVersion *int
 	Session   *PageSession
@@ -376,7 +383,7 @@ func (st *pageStore) publish(in pageIn, who pageWho) (out Page, created bool, er
 		p.Handoff = in.Handoff
 	}
 	if p.Project == "" {
-		p.Project = in.Project
+		p.Project, p.Origin = in.Project, in.Origin
 	}
 	hasScript := in.Kind == "html" && pageHasScript(in.Body)
 	p.History = append(p.History, PageVersion{N: p.Version, Kind: in.Kind, Size: p.Size, At: now, Session: in.Session, Script: &hasScript})
@@ -738,7 +745,7 @@ func (s *Server) handlePageCreate(w http.ResponseWriter, r *http.Request) {
 		in.Kind = sniffKind(in.Body)
 	}
 	in.Session = s.pageSession(r)
-	in.Project = s.pageProject(r, in.Handoff)
+	in.Project, in.Origin = s.pageProject(r, in.Handoff)
 	if rs := s.readScopeOf(r); rs != nil {
 		// A new version of a Page the caller may not read: as if there were none.
 		for _, p := range s.pages.list() {

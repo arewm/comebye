@@ -383,20 +383,11 @@ func cmdCoordScope(e *Env, o *coordOpts, pos []string) error {
 	if c.user = peerLogin(e, o.login); c.user == "" {
 		return usageErr("coordinator scope needs the user's login: pass --login you@example.com (or set COMEBYE_LOGIN)")
 	}
-	cs, err := c.getCoordinators()
+	id, err := coordID(c, pos[0])
 	if err != nil {
 		return err
 	}
-	id := ""
-	for _, co := range cs {
-		if co.ID == pos[0] || co.PaneID == pos[0] || (co.Name != "" && co.Name == pos[0]) {
-			id = co.ID
-		}
-	}
-	if id == "" {
-		return usageErr("no coordinator %q: `comebye coordinator list` lists them", pos[0])
-	}
-	data, err := c.raw("POST", "/api/roles/scope", nil, map[string]any{"agent_id": id, "scope": pos[1]})
+	data, err := c.raw("POST", "/api/roles/scope", nil, map[string]any{"agent_id": id, "scope": pos[1], "dry_run": o.dryRun, "hold": o.hold})
 	if err != nil {
 		return err
 	}
@@ -410,10 +401,105 @@ func cmdCoordScope(e *Env, o *coordOpts, pos []string) error {
 				Projects []string `json:"projects"`
 			} `json:"scope"`
 		} `json:"roles"`
+		Handover apiHandover `json:"handover"`
 	}
 	_ = json.Unmarshal(data, &r)
+	if o.dryRun {
+		fmt.Fprintf(e.Stdout, "Setting %s's scope to %s would:\n", pos[0], pos[1])
+		printHandover(e, r.Handover, true)
+		return nil
+	}
 	fmt.Fprintf(e.Stdout, "%s's scope is now %s.\n", pos[0], scopeWords(r.Roles[id].Scope))
+	printHandover(e, r.Handover, false)
 	return nil
+}
+
+// coordID is the fleet id of the coordinator AGENT names (an id, a pane or
+// a name).
+func coordID(c *client, agent string) (string, error) {
+	cs, err := c.getCoordinators()
+	if err != nil {
+		return "", err
+	}
+	for _, co := range cs {
+		if co.ID == agent || co.PaneID == agent || (co.Name != "" && co.Name == agent) {
+			return co.ID, nil
+		}
+	}
+	return "", usageErr("no coordinator %q: `comebye coordinator list` lists them", agent)
+}
+
+// cmdCoordRm: `comebye coordinator rm AGENT` removes a coordinator's role
+// and hands its work over (the user's alone).
+func cmdCoordRm(e *Env, o *coordOpts, pos []string) error {
+	if len(pos) != 1 {
+		return usageErr("want one coordinator: comebye coordinator rm AGENT")
+	}
+	c, err := newClient(e)
+	if err != nil {
+		return err
+	}
+	if c.user = peerLogin(e, o.login); c.user == "" {
+		return usageErr("coordinator rm needs the user's login: pass --login you@example.com (or set COMEBYE_LOGIN)")
+	}
+	id, err := coordID(c, pos[0])
+	if err != nil {
+		return err
+	}
+	data, err := c.raw("POST", "/api/roles", nil, map[string]any{"agent_id": id, "role": "", "dry_run": o.dryRun})
+	if err != nil {
+		return err
+	}
+	if o.json {
+		return rawJSON(e, data)
+	}
+	var r struct {
+		Handover apiHandover `json:"handover"`
+	}
+	_ = json.Unmarshal(data, &r)
+	if o.dryRun {
+		fmt.Fprintf(e.Stdout, "Removing coordinator %s would:\n", pos[0])
+		printHandover(e, r.Handover, true)
+		return nil
+	}
+	fmt.Fprintf(e.Stdout, "%s is no longer a coordinator (its pane keeps running).\n", pos[0])
+	printHandover(e, r.Handover, false)
+	return nil
+}
+
+// apiHandover is what removing a coordinator, or changing its scope, hands
+// over (the hub's handover, scopechange.go).
+type apiHandover struct {
+	Coordinator string `json:"coordinator"`
+	Moved       []struct {
+		Kind, ID, What, To string
+	} `json:"moved"`
+	Held []struct {
+		Kind, ID, What string
+	} `json:"held"`
+	Todo string `json:"todo"`
+}
+
+func printHandover(e *Env, h apiHandover, dry bool) {
+	if len(h.Moved) == 0 && len(h.Held) == 0 {
+		if dry {
+			fmt.Fprintln(e.Stdout, "  hand nothing over: everything it owns stays with it.")
+		}
+		return
+	}
+	verb, hold := "Handed over", "Held (no coordinator in scope takes it)"
+	if dry {
+		verb, hold = "  hand over", "  hold (no coordinator in scope would take it)"
+	}
+	for _, it := range h.Moved {
+		fmt.Fprintf(e.Stdout, "%s %s %s: %s → %s\n", verb, it.Kind, it.ID, it.What, it.To)
+	}
+	for _, it := range h.Held {
+		fmt.Fprintf(e.Stdout, "%s: %s %s: %s\n", hold, it.Kind, it.ID, it.What)
+	}
+	if h.Todo != "" {
+		fmt.Fprintf(e.Stdout, "Filed %s for the user about what is held.\n", h.Todo)
+	}
 }
 
 // scopeWords writes a role's scope as the CLI takes it.

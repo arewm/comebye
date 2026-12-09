@@ -934,6 +934,8 @@ type repoEntry struct {
 	Path          string `json:"path"`
 	Label         string `json:"label"`
 	DefaultBranch string `json:"default_branch,omitempty"`
+	// Origin is its git origin, normalised (origin.go; "none": it has none).
+	Origin string `json:"origin,omitempty"`
 }
 
 // handleRepos lists the primary git checkouts inside the launch roots:
@@ -954,7 +956,7 @@ func (s *Server) handleRepos(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[dir] = true
 		if fi, err := os.Lstat(filepath.Join(dir, ".git")); err == nil && fi.IsDir() {
-			out = append(out, repoEntry{Name: filepath.Base(dir), Path: dir, Label: homeLabel(dir), DefaultBranch: defaultBranchFast(dir)})
+			out = append(out, repoEntry{Name: filepath.Base(dir), Path: dir, Label: homeLabel(dir), DefaultBranch: defaultBranchFast(dir), Origin: originOfDir(dir)})
 			return // nested repositories are not offered
 		}
 		if depth == 2 {

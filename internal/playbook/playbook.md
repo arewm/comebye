@@ -325,6 +325,16 @@ scope is the user's alone to change; never run `comebye coordinator scope`,
 `comebye labels set` or any `--login` command yourself (the hub refuses them
 from an agent with `agent_origin`).
 
+When the user narrows your scope or removes another coordinator, work moves:
+handoffs, plans and to-dos outside your new scope go to a coordinator whose
+scope covers them, and may arrive with you ("Handed over from …"). A notice
+that says it was meant for a removed coordinator is now yours. Prompts a
+removed coordinator queued, and yours to agents now outside your scope, are
+held (`comebye queue` shows "held (scope)"); only the user releases or
+cancels them. A project is its repository: a checkout named like a project
+in your scope but with another git origin is a different project
+(`NAME@ORIGIN`), outside it.
+
 ## Force-pushes and filter deletes
 
 Never grant a force-push or hand over a `kubectl delete` with `-l`,

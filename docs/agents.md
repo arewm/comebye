@@ -516,6 +516,43 @@ clear` turns the check off again. Like the agent role this is not a
 security boundary: it stops a well-meaning agent on a work host or model
 from touching a personal project by mistake.
 
+**A project is its repository, not its folder.** A project label can be
+pinned to the repository's git origin (`labels.json` `origins`, normalised
+to `host/owner/repo`, so `git@host:o/r.git` and `https://host/o/r` are one).
+A checkout whose origin is pinned is that project whatever its folder is
+called, so a renamed folder does not escape a label or a scope; a checkout
+with the name but another origin (or none) is a different project,
+`NAME@ORIGIN`, unlabelled, and in no scope that names `NAME`, so two
+same-named repositories cannot share one. A name that is not pinned, or a
+checkout whose origin is not known (a host running an older comebye), is
+matched by name as before. Each host stamps its agents' origin and lists its
+repositories' (`GET /api/repos`); a handoff records its repository's
+(`origin` on the ledger entry) and a Page its publisher's; they are resolved
+when checked, so a later pin applies to what is already on file.
+Existing labels are migrated by the hub: a labelled project it has seen with
+exactly one origin is pinned to it (at once when labels are written, and
+every few minutes); one seen with several is left by name and you get one
+to-do to pick. Set or change a pin with `comebye labels origin NAME URL`
+(`none` unpins it), or `comebye labels set project NAME SIDE --origin URL`.
+A pin only narrows what a label covers.
+
+**The rule's direction** is one setting, off by default: `comebye labels
+rule` shows it, `comebye labels rule both --login ...` turns on the
+both-ways rule (a personal-side agent may then touch only personal
+projects, and an unlabelled one is closed to both sides), `comebye labels
+rule one-way --login ...` turns it off. It is the user's alone. Under both
+ways no coordinator may have scope `all`, so switching is refused
+(`409 rule_conflicts`, listing them) while one would keep a scope the new
+rule does not allow, unless the same call gives it one
+(`--scope NAME=personal,OTHER=work`; `--dry-run` shows what that would hand
+over). The main coordinator then covers one whole side, and a notice about a
+project of the other side goes to the oldest coordinator whose scope covers
+it: a main per side. Things about no project are then read by nobody but
+you. Switching back to one-way needs main's scope to be `all` again, in the
+same call (`comebye labels rule one-way --scope MAIN=all`); other scopes stay
+as they are. A `PUT /api/labels` that changes the rule is checked the same
+way.
+
 #### Coordinator scope
 
 Every coordinator has a **scope**, kept with its role in `roles.json`: `all`
@@ -562,7 +599,17 @@ Page takes its project when it is first published: the handoff it names,
 else the publisher's worktree. Things about no project (a Page the user
 published, or one from before Pages had a project; a to-do about no agent; a
 hub event about several sessions) are read only with scope `all` (or, for an
-agent with no scope of its own, from the personal side).
+agent with no scope of its own, from the personal side under the one-way
+rule). So when a coordinator's scope narrows from `all`, those, and the
+to-dos about agents now outside its scope, drop out of its view: that is
+the rule, not a loss. They stay with the coordinators whose scope is `all`
+and with you, and what it filed itself, or waits on, stays its own.
+
+Two reads are left as they are, on purpose: `comebye usage` sums every
+project, so a coordinator limited to some is refused unless it names one in
+its scope (`--project NAME`); and `comebye recall --index FILE` reads a file
+on the caller's own host, never the hub, so the hub has nothing to filter
+(scope is not a boundary against an agent's own shell, see above).
 
 ```sh
 comebye coordinator new mac-work --host office-mac --scope work --login you@example.com
@@ -579,6 +626,40 @@ its scope must be `all`: `coordinator main X` and narrowing main's scope are
 `409 main_needs_all`. When main's role goes, the hub makes the oldest
 coordinator with scope `all` main; once labels exist, it makes none main
 when no coordinator has scope `all` (until you give one `all` or name one).
+
+**Removing a coordinator, or changing its scope** (both the user's alone)
+hands over what it owned, so nothing it owned becomes visible to, or
+answerable by, a coordinator of another scope:
+
+| What it owned | Removed (`comebye coordinator rm NAME`) | Scope narrowed (`coordinator scope NAME SCOPE`) |
+| --- | --- | --- |
+| Handoffs it asked for, with their loops | to the coordinator whose scope covers the project (main first, else the oldest); none: held | the ones the new scope leaves out: the same |
+| Plans it made | to one whose scope covers every member; none: held | the same |
+| Agents it prompted (their owner record) | dropped: their notices go to a coordinator in scope | the ones left out: the same |
+| To-dos waiting on it | to a coordinator whose scope contains its scope; none: held | stay with it |
+| Prompts it queued | held (never re-sent as someone else's) | the ones to agents left out: held |
+
+Held is parked, never dropped. A held handoff keeps running (a queued one is
+not started) with the removed coordinator's scope as its ceiling, and its
+notices wait for a coordinator in scope. A held to-do keeps waiting on the
+removed coordinator, read and answered only by a coordinator whose scope
+contains that one's. A held queued prompt waits up to 7 days for you:
+`comebye queue --release ID --login ...` sends it anyway, `comebye queue
+--cancel ID` drops it (`comebye queue` shows it as "held (scope)"). Whenever
+something is held you get one to-do saying what and how to let it go on;
+giving a coordinator that scope (or starting one) is usually the answer, and
+it then picks the held work up. The hub also checks a queued prompt from a
+coordinator, and a queued handoff, again when it would go: a sender that was
+removed, or a target that has left the sender's scope since, holds it the
+same way.
+
+`--dry-run` on either shows what would move and what would be held.
+Narrowing that would hold anything is refused (`409 scope_would_strand`)
+unless you pass `--hold`; removing always goes ahead. Widening is checked
+like a new start (`scope_crosses`) and moves nothing. The pane of a removed
+coordinator keeps running; it is just no longer a coordinator. The hub
+remembers removed coordinators with their scope and side
+(`roles-retired.json`).
 
 Notices follow scope: a coordinator is told about a project only when its
 scope covers it. An owner whose scope does not cover a notice's project is

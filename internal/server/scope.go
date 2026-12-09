@@ -243,8 +243,15 @@ func (s *Server) scopeOf(a herdr.AgentInfo) (scopeHolder, bool) {
 	if sc, ok := s.roleScope(a.ID, a.Name); ok {
 		return scopeHolder{scope: sc, coord: orDefault(a.Name, a.ID), self: true}, true
 	}
-	owner := s.owningCoordinator(s.ownerOfAgent(a.ID, a.Name))
+	up := s.ownerOfAgent(a.ID, a.Name)
+	owner := s.owningCoordinator(up)
 	if owner == nil {
+		// A worker of a coordinator the user removed keeps that
+		// coordinator's scope as its ceiling (scopechange.go).
+		if ref, rc, ok := s.retiredOwner(up); ok && !rc.Scope.empty() {
+			c := *rc.Scope
+			return scopeHolder{scope: &c, coord: orDefault(rc.Name, ref.AgentID) + " (removed)"}, true
+		}
 		return scopeHolder{}, false
 	}
 	sc, ok := s.roleScope(owner.AgentID, owner.Name)
@@ -371,6 +378,11 @@ type scopeBody struct {
 	AgentID string `json:"agent_id"`
 	// Scope is the CLI's text (all, work, project:x, read-only).
 	Scope string `json:"scope"`
+	// DryRun only says what the change would hand over and hold.
+	DryRun bool `json:"dry_run,omitempty"`
+	// Hold: narrow it even though some of its work has no coordinator in
+	// scope to take it (that work is held, and the user gets a to-do).
+	Hold bool `json:"hold,omitempty"`
 }
 
 // handleSetScope is POST /api/roles/scope: set a coordinator's scope. The
@@ -402,8 +414,20 @@ func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if l := s.labels.get(); l != nil && s.isMainID(b.AgentID) && !sc.all() {
-		writeJSONStatus(w, http.StatusConflict, map[string]string{"code": "main_needs_all", "message": "the main coordinator takes every notice nobody owns, so its scope is all; make another coordinator main first (comebye coordinator main NAME)"})
+	if l := s.labels.get(); l != nil && s.isMainID(b.AgentID) && !mainFits(l, sc) {
+		writeJSONStatus(w, http.StatusConflict, map[string]string{"code": "main_needs_all", "message": "the main coordinator takes every notice nobody owns, so its scope is " + mainWants(l) + "; make another coordinator main first (comebye coordinator main NAME)"})
+		return
+	}
+	// What it owned that the new scope leaves out goes to a coordinator in
+	// scope, or is held (scopechange.go).
+	h := s.planHandover(r.Context(), b.AgentID, sc, false)
+	if b.DryRun {
+		writeJSON(w, map[string]any{"handover": h, "dry_run": true})
+		return
+	}
+	if len(h.Held) > 0 && !b.Hold {
+		writeJSONStatus(w, http.StatusConflict, map[string]any{"code": "scope_would_strand", "handover": h,
+			"message": "narrowing " + h.Coordinator + " to " + sc.String() + " would leave " + itoa(len(h.Held)) + " of its items (handoffs, plans or queued prompts) with no coordinator in scope to take them: see them with --dry-run; give another coordinator that scope first, or pass --hold to hold them (the user gets a to-do)"})
 		return
 	}
 	if err := s.roles.setScope(b.AgentID, sc); err != nil {
@@ -411,7 +435,8 @@ func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("scope: %s set to %s by %s", b.AgentID, sc, s.by(r, ""))
-	writeJSON(w, map[string]any{"roles": s.liveRoles()})
+	h = s.applyHandover(h, s.by(r, ""))
+	writeJSON(w, map[string]any{"roles": s.liveRoles(), "handover": h})
 }
 
 // isMainID: id is the main coordinator (marked, or the one liveRoles shows).
@@ -444,10 +469,11 @@ func (st *roleStore) setScope(id string, sc *Scope) error {
 func (s *Server) planProject(p ledger.Plan) string {
 	project := ""
 	for _, m := range s.ledger.Members(p.ID) {
+		mp := s.entryProject(m)
 		switch {
 		case project == "":
-			project = m.RepoName
-		case m.RepoName != project:
+			project = mp
+		case mp != project:
 			return ""
 		}
 	}

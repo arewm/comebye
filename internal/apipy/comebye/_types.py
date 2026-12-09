@@ -459,6 +459,7 @@ class Entry(Record):
         "host": ("host", "str"),
         "repo": ("repo", "str"),
         "repo_name": ("repo_name", "str"),
+        "origin": ("origin", "str"),
         "branch": ("branch", "str"),
         "previous_branches": ("previous_branches", "[str]"),
         "base": ("base", "str"),
@@ -722,6 +723,7 @@ class Page(Record):
         "tagged": ("tagged", "bool"),
         "handoff": ("handoff", "str"),
         "project": ("project", "str"),
+        "origin": ("origin", "str"),
         "created_at": ("created_at", "time"),
         "updated_at": ("updated_at", "time"),
         "version": ("version", "int"),
@@ -867,6 +869,9 @@ class QueuedPrompt(Record):
         "held_noticed": ("held_noticed", "bool"),
         "parked": ("parked", "bool"),
         "resumed_at": ("resumed_at", "time?"),
+        "scope_held": ("scope_held", "str"),
+        "scope_held_at": ("scope_held_at", "time?"),
+        "scope_released": ("scope_released", "bool"),
     }
 
 

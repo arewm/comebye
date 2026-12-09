@@ -220,9 +220,14 @@ type coordRoute struct {
 // only offers coordinators whose scope does (scope.go; always, while there
 // are no labels).
 func (s *Server) routeCoordinator(owner *ledger.Ref, project string) coordRoute {
+	up := owner
 	owner = s.owningCoordinator(owner)
 	if owner == nil {
-		return s.poolRoute(project)
+		rt := s.poolRoute(project)
+		if ref, rc, ok := s.retiredOwner(up); ok && rt.Agent != nil {
+			rt.Gone = orDefault(rc.Name, ref.AgentID) // its coordinator was removed: say whose it was
+		}
+		return rt
 	}
 	if !s.coordCovers(s.labels.get(), owner.AgentID, owner.Name, project) {
 		return s.poolRoute(project)

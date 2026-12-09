@@ -75,10 +75,16 @@ type Labels struct {
 	// every pi model of the provider acme, "claude@laptop" is claude on the
 	// host laptop (claude's account is per host), "codex" is every codex
 	// model anywhere. MODEL and HOST may use * for any text.
-	Models    map[string]Side `json:"models,omitempty"`
-	Rev       int             `json:"rev"`
-	UpdatedBy string          `json:"updated_by,omitempty"`
-	UpdatedAt *time.Time      `json:"updated_at,omitempty"`
+	Models map[string]Side `json:"models,omitempty"`
+	// Origins pin a project name to its repository's git origin
+	// (normalised host/owner/repo, origin.go): a checkout with that origin
+	// is the project whatever its folder is called, and one with the name
+	// but another origin is a different, unlabelled project. A name with
+	// no pin is matched by name alone.
+	Origins   map[string]string `json:"origins,omitempty"`
+	Rev       int               `json:"rev"`
+	UpdatedBy string            `json:"updated_by,omitempty"`
+	UpdatedAt *time.Time        `json:"updated_at,omitempty"`
 }
 
 func (l *Labels) rule() string {
@@ -226,6 +232,11 @@ func (l *Labels) projectWords(project string) string {
 	if ps, ok := l.Projects[project]; ok {
 		return "project " + project + " is " + string(ps)
 	}
+	if name, origin, ok := strings.Cut(project, "@"); ok {
+		if pin, pinned := l.Origins[name]; pinned {
+			return "project " + project + " is unlabelled (a checkout named " + name + " whose origin is " + origin + ", not the labelled " + name + "'s " + pin + ")"
+		}
+	}
 	return "project " + project + " is unlabelled"
 }
 
@@ -294,6 +305,12 @@ func copyLabels(l *Labels) *Labels {
 	}
 	c := *l
 	c.Projects, c.Hosts, c.Models = copySides(l.Projects), copySides(l.Hosts), copySides(l.Models)
+	if l.Origins != nil {
+		c.Origins = make(map[string]string, len(l.Origins))
+		for k, v := range l.Origins {
+			c.Origins[k] = v
+		}
+	}
 	return &c
 }
 
@@ -326,6 +343,31 @@ func (st *labelStore) put(l Labels, by string) (*Labels, error) {
 	}
 	st.doc = copyLabels(&l)
 	return copyLabels(&l), nil
+}
+
+// update changes the labels in place with fn (which says whether it
+// changed anything) as by, bumping the rev. Nil, nil: there are no labels,
+// or fn changed nothing.
+func (st *labelStore) update(fn func(*Labels) bool, by string) (*Labels, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.doc == nil {
+		return nil, nil
+	}
+	l := copyLabels(st.doc)
+	if !fn(l) {
+		return nil, nil
+	}
+	if err := cleanLabels(l); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	l.Rev, l.UpdatedBy, l.UpdatedAt = st.doc.Rev+1, by, &now
+	if err := writeFileAtomic(st.path, l); err != nil {
+		return nil, err
+	}
+	st.doc = copyLabels(l)
+	return copyLabels(l), nil
 }
 
 // clear removes labels.json: the check is off again.
@@ -383,6 +425,28 @@ func cleanLabels(l *Labels) error {
 	}
 	if l.Models, err = check("model", l.Models, modelLabelRE, false); err != nil {
 		return err
+	}
+	if len(l.Origins) > maxLabels {
+		return fmt.Errorf("at most %d origins", maxLabels)
+	}
+	origins, used := map[string]string{}, map[string]string{}
+	for k, v := range l.Origins {
+		k = strings.TrimSpace(k)
+		if !projectLabelRE.MatchString(k) {
+			return fmt.Errorf("origin of project %q: not a valid project name", k)
+		}
+		o := normOrigin(v)
+		if !validOrigin(o) {
+			return fmt.Errorf("project %s: %q is not an origin URL (host/owner/repo)", k, v)
+		}
+		if other, ok := used[o]; ok && other != k {
+			return fmt.Errorf("projects %s and %s cannot both be origin %s: one repository is one project", other, k, o)
+		}
+		origins[k], used[o] = o, k
+	}
+	l.Origins = origins
+	if len(l.Origins) == 0 {
+		l.Origins = nil
 	}
 	return nil
 }
@@ -457,7 +521,15 @@ func (s *Server) hostDefaultsOf(ctx context.Context, host string) (hostDefaults,
 // agentProject is the project an agent works on: its worktree's repository,
 // else its ledger entry's, else what its directory says (a ~/.worktrees/REPO/
 // checkout, or the directory's own name), as comebye agents shows it.
+//
+// The name is resolved with the agent's origin (origin.go): a checkout pinned
+// by its origin is that project whatever its folder is called.
 func (s *Server) agentProject(a herdr.AgentInfo) string {
+	return s.projectKey(agentProjectName(s, a), a.Origin)
+}
+
+// agentProjectName is an agent's project by name alone.
+func agentProjectName(s *Server, a herdr.AgentInfo) string {
 	if a.Worktree != nil && a.Worktree.RepoName != "" {
 		return a.Worktree.RepoName
 	}
@@ -664,7 +736,7 @@ func (s *Server) sideGuard(next http.HandlerFunc) http.HandlerFunc {
 // checkEntry is checkSend on a ledger entry (a handoff's release, cancel or
 // loop).
 func (s *Server) checkEntry(w http.ResponseWriter, r *http.Request, e ledger.Entry) bool {
-	if f := s.checkSend(r.Context(), callerOf(r), nil, e.RepoName, "", "", true); f != nil {
+	if f := s.checkSend(r.Context(), callerOf(r), nil, s.entryProject(e), "", "", true); f != nil {
 		writeSideRefusal(w, f)
 		return false
 	}
@@ -681,7 +753,7 @@ func (s *Server) projectOfID(id string) (string, *herdr.AgentInfo) {
 	}
 	if s.ledger != nil {
 		if e, ok := s.ledger.ByAgent(id); ok {
-			return e.RepoName, nil
+			return s.entryProject(e), nil
 		}
 	}
 	return "", nil
@@ -755,6 +827,15 @@ func (s *Server) handlePutLabels(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"code": "bad_labels", "message": err.Error()})
 		return
 	}
+	if cur := s.labels.get(); cur != nil && l.rule() != cur.rule() {
+		// The rule's direction changes: the same check as PUT
+		// /api/labels/rule (scopechange.go), with no scopes given.
+		if conflicts, _, _ := s.ruleChange(r.Context(), cur, l.rule(), nil); len(conflicts) > 0 {
+			writeJSONStatus(w, http.StatusConflict, map[string]any{"code": "rule_conflicts", "conflicts": conflicts,
+				"message": "the " + l.rule() + " rule does not allow some coordinators' scopes: switch with `comebye labels rule " + l.rule() + " --scope NAME=SCOPE`"})
+			return
+		}
+	}
 	by := s.by(r, "")
 	out, err := s.labels.put(l, by)
 	switch {
@@ -766,6 +847,7 @@ func (s *Server) handlePutLabels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("labels: rev %d written by %s (%d projects, %d hosts, %d models, rule %s)", out.Rev, by, len(out.Projects), len(out.Hosts), len(out.Models), out.rule())
+	s.pinOrigins() // a newly labelled project seen with one origin is pinned to it (origin.go)
 	writeJSON(w, s.labelsView(r.Context()))
 }
 
@@ -800,5 +882,5 @@ func (s *Server) checkLaunch(ctx context.Context, host string, b launchBody) *si
 	if s.labels.get() == nil || b.Chat != "" || b.Dir == "" || (b.Coordinator && !b.NewCoordinator) {
 		return nil
 	}
-	return s.checkStart(ctx, host, b.Kind, b.Model, projectOfDir(b.Dir))
+	return s.checkStart(ctx, host, b.Kind, b.Model, s.projectKey(projectOfDir(b.Dir), s.repoOrigin(ctx, host, b.Dir)))
 }

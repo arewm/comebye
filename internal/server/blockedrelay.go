@@ -269,7 +269,7 @@ func (s *Server) relayStep(agents []herdr.AgentInfo, now time.Time) {
 			if !ok {
 				continue
 			}
-			ep = &relayEp{id: id, name: autoName(a), host: a.Host, entryID: e.ID, branch: e.Branch, repo: e.RepoName, to: *to, since: since}
+			ep = &relayEp{id: id, name: autoName(a), host: a.Host, entryID: e.ID, branch: e.Branch, repo: s.entryProject(e), to: *to, since: since}
 			r.eps[id] = ep
 		}
 		ep.outSince = nil
