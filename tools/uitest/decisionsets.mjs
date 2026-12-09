@@ -177,13 +177,15 @@ for (const dark of [false, true]) {
       const phone = w < 500, L = phone ? "#todo" : "#p-todo";
       await page.goto(base + (phone ? "/" : "/#/todo"), { waitUntil: "load" });
       await page.waitForSelector(L, { state: "attached" });
-      id = (await post(LINKSET(`Linked set ${tag} ${w}`))).id;
       // A stand-in handoff with a report, in the page only; kept across a read of the hub's own ledger (a changed{ledger}).
+      // Put in before the item is filed: the app renders a new item as soon as the hub says the list changed, and an item
+      // rendered before the report is known shows its report link as the transcript, and nothing renders it again.
       await page.evaluate(() => {
         const add = () => { if (!(ledger.entries || []).some((e) => e.id === "hfb35bacd8016")) (ledger.entries = ledger.entries || []).push({ id: "hfb35bacd8016", final_report: "## Summary\nMockup is the Page. REPORT-BODY-MARK" }); };
         add();
         if (!window.__keepRep) { window.__keepRep = true; const setLedger0 = setLedger; window.setLedger = (d) => { setLedger0(d); add(); }; }
       });
+      id = (await post(LINKSET(`Linked set ${tag} ${w}`))).id;
       if (phone) {
         await page.evaluate(() => { todos.loadedAt = 0; return loadTodos(); });
         await page.waitForSelector("#todo .td-toggle", { state: "visible" });
