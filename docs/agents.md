@@ -579,8 +579,11 @@ The hub fails closed when it cannot tell who is asking: a request made with
 the agent token that names no pane (`HERDR_PANE_ID` unset), or a pane that
 runs no agent it sees, reads only what a work-side agent reads and may only
 prompt a coordinator (anything else is `403 unknown_caller`; the steward
-stage's prompts to its coordinator still go). Run your own commands with
-`--login` from your own shell. A peer's forwarded request takes its host
+stage's prompts to its coordinator still go). That includes you at your own
+terminal: `comebye ledger`, `board`, `todo list`, `agents`, `queue` and
+`read` there use the agent token, so they show only the work side. Use the
+app for the rest, or the commands that take `--login` (labels, scopes,
+coordinators, settings). A peer's forwarded request takes its host
 from the node Tailscale Serve relayed it from, not from what it claims. If
 `roles.json` or `roles-retired.json` cannot be read, every agent is
 read-only while labels exist (`403 roles_unreadable`) until a role is saved
