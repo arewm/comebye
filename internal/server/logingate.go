@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -96,8 +97,21 @@ func (s *Server) agentOrigin(r *http.Request) string {
 // the pane it says it runs in (1 above), or the pane its process or one of
 // its parents was started in (2). "" when neither.
 func (s *Server) paneOrigin(r *http.Request) string {
+	return s.paneOriginOf(r, true)
+}
+
+// paneOriginOf is paneOrigin; scanBrowser false skips the look at the
+// process (2) for a request a browser or fetch made (Sec-Fetch-Mode): the
+// app on this host's loopback opens many connections, and the scan of every
+// process for each one costs more than a page can wait. The CLI and curl do
+// not send it; an agent that forges a browser's headers sets out to escape
+// the check, which (as above) it is not built to stop.
+func (s *Server) paneOriginOf(r *http.Request, scanBrowser bool) string {
 	if p := cleanID(r.Header.Get(HeaderAgent)); p != "" && s.localAgentPane(p) {
 		return "was made from agent pane " + p + " on " + s.fleet.LocalName()
+	}
+	if !scanBrowser && r.Header.Get("Sec-Fetch-Mode") != "" {
+		return ""
 	}
 	find := s.connPane
 	if find == nil {
@@ -125,7 +139,7 @@ func (s *Server) paneOrigin(r *http.Request) string {
 // readGate reports whether a user-role read may go ahead; it answers the
 // refusal itself.
 func (s *Server) readGate(w http.ResponseWriter, r *http.Request) bool {
-	why := s.paneOrigin(r)
+	why := s.paneOriginOf(r, false)
 	if why == "" {
 		return true
 	}
@@ -197,11 +211,70 @@ func procConnPane(r *http.Request) ([]string, int) {
 	if inode == "" {
 		return nil, 0
 	}
-	pid := socketOwner(inode)
-	if pid == 0 {
-		return nil, 0
+	if c, ok := connCache.get(inode); ok {
+		return c.panes, c.pid
 	}
-	return panesOfProcess(pid), pid
+	var c connOrigin
+	if c.pid = socketOwner(inode); c.pid != 0 {
+		c.panes = panesOfProcess(c.pid)
+	}
+	connCache.put(inode, c)
+	return c.panes, c.pid
+}
+
+// connOrigin is what procConnPane found for one socket.
+type connOrigin struct {
+	panes []string
+	pid   int
+}
+
+// connCache keeps procConnPane's answer per socket inode for a minute: a
+// kept-alive connection (the app in a browser on this host) sends many
+// requests over one socket, and the scan of every process's descriptors is
+// the costly part. An inode names one socket for as long as it is open, and
+// the processes that hold it and their environments do not change.
+var connCache = &originCache{m: map[string]cachedOrigin{}}
+
+type cachedOrigin struct {
+	connOrigin
+	at time.Time
+}
+
+type originCache struct {
+	mu sync.Mutex
+	m  map[string]cachedOrigin
+}
+
+const (
+	connOriginTTL = time.Minute
+	connOriginMax = 1024
+)
+
+func (c *originCache) get(inode string) (connOrigin, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.m[inode]
+	if !ok || time.Since(e.at) > connOriginTTL {
+		return connOrigin{}, false
+	}
+	return e.connOrigin, true
+}
+
+func (c *originCache) put(inode string, o connOrigin) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.m) >= connOriginMax {
+		now := time.Now()
+		for k, e := range c.m {
+			if now.Sub(e.at) > connOriginTTL {
+				delete(c.m, k)
+			}
+		}
+		if len(c.m) >= connOriginMax {
+			c.m = map[string]cachedOrigin{}
+		}
+	}
+	c.m[inode] = cachedOrigin{o, time.Now()}
 }
 
 // procHex is an address as /proc/net/tcp{,6} writes it: the address in host

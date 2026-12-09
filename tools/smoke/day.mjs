@@ -336,7 +336,7 @@ await check("4. the user taps \"Chat about this\"; the hub starts a read-only cl
 await check("5. the user parks the second worker (idle, answered): its pane closes, its worktree, branch and session stay", async () => {
   await until(async () => (await statusOf("two")) === "idle", "two to be idle");
   const pane = await worker2.pane();
-  const o = ok(cli(await coord.pane(), ["park", "two"]), "park");
+  const o = ok(cli(null, ["park", "two"]), "park");
   const pk = o.match(/pk_[0-9a-f]+/)[0];
   await until(async () => !(await agentNamed("two")), "the parked agent to leave the agent list");
   await rpc("agent.get", { target: pane }).then(() => { throw new Error("its pane is still open"); }, () => {});
@@ -346,7 +346,7 @@ await check("5. the user parks the second worker (idle, answered): its pane clos
   check.pk = pk;
 });
 await check("5. the user resumes it: a new pane on the same session, in the same worktree, and it is told what happened", async () => {
-  const o = ok(cli(await coord.pane(), ["resume", check.pk, "--host", "smoke"]), "resume");
+  const o = ok(cli(null, ["resume", check.pk, "--host", "smoke"]), "resume");
   must(/Resumed two as smoke\/w\d+:p1/.test(o), "resume said: " + o);
   const a = await until(() => agentNamed("two"), "the agent to be back");
   must(a.cwd === WT("feat-two") || (a.worktree?.checkout || "").endsWith("feat-two") || (a.cwd || "").endsWith("feat-two"), "not in the same worktree: " + a.cwd);
@@ -358,7 +358,7 @@ await check("5. the user resumes it: a new pane on the same session, in the same
 await check("5. the user restarts the idle worker: same pane, same name, same session and flags, and it did not lose its worktree", async () => {
   await until(async () => (await statusOf("two")) === "idle", "two to be idle");
   const pane = await worker2.pane(), before = await worker2.argv();
-  const o = ok(cli(await coord.pane(), ["restart", "two"]), "restart");
+  const o = ok(cli(null, ["restart", "two"]), "restart");
   const a = await until(() => agentNamed("two"), "the agent to be back");
   must(a.pane_id === pane, `it moved from ${pane} to ${a.pane_id}: ${o}`);
   const after = await worker2.argv();

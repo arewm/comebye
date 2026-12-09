@@ -724,6 +724,19 @@ func TestReadGateRefusesAgentPanes(t *testing.T) {
 	if w := do(s, "POST", "/api/todos", with("", ""), `{"question":"q?"}`); strings.Contains(w.Body.String(), "reads included") {
 		t.Errorf("a write went through the read gate: %d %s", w.Code, w.Body)
 	}
+	// A browser's or fetch's request (Sec-Fetch-Mode) is not scanned: the
+	// app on this host's loopback. The pane it names still counts.
+	if w := do(s, "GET", "/api/ledger", with("Sec-Fetch-Mode", "cors"), ""); w.Code != 200 {
+		t.Errorf("a browser's read was scanned and refused: %d %s", w.Code, w.Body)
+	}
+	if w := do(s, "PUT", "/api/labels", with("Sec-Fetch-Mode", "cors"), `{}`); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "pid 4242") {
+		t.Errorf("a label write with Sec-Fetch-Mode skipped the scan: %d %s", w.Code, w.Body)
+	}
+	h := with("Sec-Fetch-Mode", "cors")
+	h[HeaderAgent] = "w2:p1"
+	if w := do(s, "GET", "/api/ledger", h, ""); w.Code != http.StatusForbidden {
+		t.Errorf("a browser-looking read naming an agent pane = %d %s", w.Code, w.Body)
+	}
 	s.connPane = func(*http.Request) ([]string, int) { return nil, 0 }
 	// 3. Serve relaying the app from a work-labelled host still reads (the
 	// writes' work-host rule is not the read gate's).
