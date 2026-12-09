@@ -260,6 +260,12 @@ func socketInode(remote, local netip.AddrPort) string {
 // socketOwner is a process that holds the socket inode open (0: none seen).
 func socketOwner(inode string) int {
 	want := "socket:[" + inode + "]"
+	// The hub's own connection (a call it makes to itself, or to a peer on
+	// the same host) is no agent's: answer that before scanning every
+	// process, which never finds it (this process is skipped).
+	if holdsFD(filepath.Join(procRoot, strconv.Itoa(os.Getpid()), "fd"), want) {
+		return 0
+	}
 	procs, err := os.ReadDir(procRoot)
 	if err != nil {
 		return 0
@@ -269,18 +275,25 @@ func socketOwner(inode string) int {
 		if err != nil || pid == os.Getpid() {
 			continue
 		}
-		dir := filepath.Join(procRoot, p.Name(), "fd")
-		fds, err := os.ReadDir(dir)
-		if err != nil {
-			continue
-		}
-		for _, fd := range fds {
-			if t, err := os.Readlink(filepath.Join(dir, fd.Name())); err == nil && t == want {
-				return pid
-			}
+		if holdsFD(filepath.Join(procRoot, p.Name(), "fd"), want) {
+			return pid
 		}
 	}
 	return 0
+}
+
+// holdsFD: a file descriptor in dir (/proc/PID/fd) links to want.
+func holdsFD(dir, want string) bool {
+	fds, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, fd := range fds {
+		if t, err := os.Readlink(filepath.Join(dir, fd.Name())); err == nil && t == want {
+			return true
+		}
+	}
+	return false
 }
 
 // panesOfProcess are the HERDR_PANE_IDs of pid and its parents (at most 64
