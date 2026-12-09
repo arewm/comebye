@@ -90,6 +90,9 @@ type roleStore struct {
 	data map[string]Role
 	// onSave is told of each write, with the lock held (changed.go).
 	onSave func()
+	// needAll says the main rule is on (labels exist): only a coordinator
+	// with scope all may be made main automatically. Nil: off.
+	needAll func() bool
 }
 
 // saveLocked writes the roles (s.mu held).
@@ -158,9 +161,17 @@ func (s *roleStore) set(id string, r Role) error {
 
 // ensureMainLocked keeps exactly one coordinator marked main, durably: the
 // first one registered becomes main and stays main until its role is removed;
-// then the oldest remaining coordinator is. s.mu is held.
+// then the oldest remaining coordinator is. It keeps the main rule (scope.go):
+// a coordinator with scope all is preferred, and while labels exist
+// (needAll) only one with scope all is made main; with none, no coordinator
+// is marked until the user names one or gives one scope all. s.mu is held.
 func (s *roleStore) ensureMainLocked() {
-	first := ""
+	first, firstAll := "", ""
+	older := func(id, than string) bool {
+		o, ok := s.data[than]
+		r := s.data[id]
+		return than == "" || !ok || r.At.Before(o.At) || (r.At.Equal(o.At) && id < than)
+	}
 	for id, r := range s.data {
 		if r.Role != RoleCoordinator {
 			if r.Main {
@@ -172,9 +183,18 @@ func (s *roleStore) ensureMainLocked() {
 		if r.Main {
 			return
 		}
-		if o, ok := s.data[first]; first == "" || !ok || r.At.Before(o.At) || (r.At.Equal(o.At) && id < first) {
+		if older(id, first) {
 			first = id
 		}
+		if r.Scope.all() && older(id, firstAll) {
+			firstAll = id
+		}
+	}
+	switch {
+	case firstAll != "":
+		first = firstAll
+	case s.needAll != nil && s.needAll():
+		first = ""
 	}
 	if first != "" {
 		r := s.data[first]
@@ -218,10 +238,11 @@ func (s *Server) liveRoles() map[string]Role {
 		out[id] = r
 	}
 	// With no coordinator marked main, the first registered live one is
-	// shown as main (the same one poolRoute takes).
+	// shown as main (the same one poolRoute takes), keeping the main rule
+	// as ensureMainLocked does.
 	marked := false
-	var first string
-	var firstAt time.Time
+	var first, firstAll string
+	var firstAt, firstAllAt time.Time
 	for id, r := range out {
 		if r.Role != RoleCoordinator {
 			continue
@@ -232,6 +253,15 @@ func (s *Server) liveRoles() map[string]Role {
 		if _, seen := names[id]; seen && (first == "" || r.At.Before(firstAt) || (r.At.Equal(firstAt) && id < first)) {
 			first, firstAt = id, r.At
 		}
+		if _, seen := names[id]; seen && r.Scope.all() && (firstAll == "" || r.At.Before(firstAllAt) || (r.At.Equal(firstAllAt) && id < firstAll)) {
+			firstAll, firstAllAt = id, r.At
+		}
+	}
+	switch {
+	case firstAll != "":
+		first = firstAll
+	case s.labels.get() != nil:
+		first = ""
 	}
 	if !marked && first != "" {
 		r := out[first]

@@ -605,7 +605,7 @@ func (s *Server) mayManage(w http.ResponseWriter, r *http.Request) bool {
 		writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "coordinator_only", "message": "only the user or a coordinator can answer, finish or drop a to-do item; agents may add and list them"})
 		return false
 	}
-	return true
+	return s.scopeWriteTodo(w, r) // the waiting agent's project (scopewrites.go)
 }
 
 func todoErr(w http.ResponseWriter, err error) {
@@ -827,6 +827,9 @@ func (s *Server) handleTodoAdd(w http.ResponseWriter, r *http.Request) {
 		// coordinator may name anyone else.
 		if c.agent() && !s.callerIsCoordinator(c) && waiting != s.replyID(c) && !s.waitingIsCoordinator(waiting) {
 			writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "waiting_forbidden", "message": "an agent can have a to-do wait on itself or on the coordinator only"})
+			return
+		}
+		if !s.scopeWriteWaiting(w, r, waiting) {
 			return
 		}
 	case c.agent() && c.pane != "" && !b.NoWait && !s.callerIsCoordinator(c):

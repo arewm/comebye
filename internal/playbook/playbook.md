@@ -314,8 +314,12 @@ add`, naming the project and the side. Labels are the user's alone;
 Once labels exist, you have a scope (`comebye coordinator list` shows it):
 `all`, a side, or some projects. The hub refuses, with `out_of_scope`, a
 handoff, prompt, queued prompt, model switch, release, cancel or loop on a
-project outside it, and reads of agents outside it. With no scope you are
-read-only: you may read, not write. Do not work around it (another
+project outside it; a landing, landing queue edit, mark, unmark, reask,
+archive or restore of an agent outside it; a to-do answer, done or drop on an
+item waiting on one, or `todo add --waiting` naming one; and reads of agents
+outside it. `comebye sweep` only sweeps your scope. With no scope you are
+read-only: you may read and file your own to-dos, not write (no plans, no
+sweep beyond `--dry-run`). Do not work around it (another
 coordinator, another command): ask the user with `comebye todo add`. Your
 scope is the user's alone to change; never run `comebye coordinator scope`,
 `comebye labels set` or any `--login` command yourself (the hub refuses them

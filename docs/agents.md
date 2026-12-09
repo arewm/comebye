@@ -531,6 +531,20 @@ write is `403 out_of_scope`. A worker's ceiling is its coordinator's scope
 one. Prompting another coordinator is not about a project, so a scoped
 coordinator may.
 
+The same check covers the other writes about another agent's work: landing
+it and its landing queue (`comebye land`, `--move`, `--skip`), marking it,
+unmarking it, asking it again and letting it clean up (`comebye mark`,
+`unmark`, `reask`), archiving and restoring it, and the to-do actions
+(answer, done, drop, draft, submit, verdict, undo, keep, dismiss) on an item
+waiting on it, by its project; `comebye todo add --waiting` naming another
+agent, by that agent's project. An item that waits on nobody, on the
+coordinator itself or on another coordinator is not about a project. A new
+plan has no project until handoffs join it (each is checked then), so only a
+read-only coordinator is refused it. A scoped coordinator's `comebye sweep`
+looks only at workers in its scope and lists the rest as skipped ("outside
+your scope"); a read-only one may run `sweep --dry-run` but not mark. Filing
+its own to-do (how it asks the user) is never refused.
+
 ```sh
 comebye coordinator new mac-work --host office-mac --scope work --login you@example.com
 comebye coordinator scope mac-work project:web-app,project:api --login you@example.com
@@ -543,7 +557,9 @@ work-side coordinator can only have work projects, and asking for more is
 offers only the scopes that suit the chosen host and model, and says why the
 others are off. The **main coordinator** takes every notice nobody owns, so
 its scope must be `all`: `coordinator main X` and narrowing main's scope are
-`409 main_needs_all`.
+`409 main_needs_all`. When main's role goes, the hub makes the oldest
+coordinator with scope `all` main; once labels exist, it makes none main
+when no coordinator has scope `all` (until you give one `all` or name one).
 
 Notices follow scope: a coordinator is told about a project only when its
 scope covers it. An owner whose scope does not cover a notice's project is
@@ -560,10 +576,11 @@ gives each `all` when it is personal-side, `work` when it is work-side (a
 line `coordinator NAME SCOPE` after `ok 1` says otherwise); `comebye labels
 set` names the ones left read-only.
 
-**Labels and scopes are the user's alone, even with `--login`.** The label
-and scope writes (`PUT`/`DELETE /api/labels`, the proposal's confirm and its
-`ok 1`, `POST /api/roles`, `POST /api/roles/scope`, a coordinator launch with
-a scope) are refused with `403 agent_origin` when the request comes from an
+**Labels, scopes and settings are the user's alone, even with `--login`.**
+The label, scope and settings writes (`PUT`/`DELETE /api/labels`, the
+proposal's confirm and its `ok 1`, `POST /api/roles`, `POST /api/roles/scope`,
+a coordinator launch with a scope, `PUT /api/settings` and
+`PUT /api/hosts/{host}/settings`) are refused with `403 agent_origin` when the request comes from an
 agent: the CLI sends the herdr pane it runs in, and the hub also looks up the
 process at the other end of a loopback connection and its parents (any of
 them started in a pane that runs a live agent counts, so dropping

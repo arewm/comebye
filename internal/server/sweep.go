@@ -52,6 +52,9 @@ type sweepBody struct {
 	// user still confirms each in the removals review). Off by default: it
 	// holds unpushed commits, so it is the user's call.
 	MarkDelivered bool `json:"mark_delivered"`
+	// keep, when set, is the caller's scope (scopewrites.go): the workers
+	// it refuses are skipped, never looked at or marked.
+	keep func(project string, a *herdr.AgentInfo) bool
 }
 
 // sweepItem is one worker's outcome.
@@ -427,6 +430,12 @@ func (s *Server) sweep(ctx context.Context, b sweepBody, self, by string) sweepR
 	}
 	res := sweepResult{DryRun: b.DryRun, Ready: []sweepItem{}, NeedsLook: []sweepItem{}, Delivered: []sweepItem{}, Gone: []sweepItem{}, Skipped: []sweepItem{}}
 	cands, skipped := s.sweepCandidates(s.fleet.Agents(), idle, self, time.Now())
+	cands, skipped = filterSweep(cands, skipped, b.keep, func(c sweepCandidate) string {
+		if c.e.RepoName == "" && c.agent != nil {
+			return s.agentProject(*c.agent)
+		}
+		return c.e.RepoName
+	})
 	res.Skipped = append(res.Skipped, skipped...)
 	for i := len(res.Skipped) - 1; i >= 0; i-- {
 		switch res.Skipped[i].Class {
@@ -652,6 +661,12 @@ func (s *Server) handleSweep(w http.ResponseWriter, r *http.Request) {
 	self := ""
 	if c := callerOf(r); c.agent() {
 		self = c.agentRef()
+		// A read-only coordinator may look (a dry run) but not mark; a
+		// scoped one sweeps only its scope.
+		if !b.DryRun && !s.scopeWrite(w, r, nil, "") {
+			return
+		}
+		b.keep = s.sweepScope(r, !b.DryRun)
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
 	defer cancel()

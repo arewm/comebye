@@ -69,6 +69,9 @@ func (s *Server) handleLanding(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusNotFound, apiErr("no_handoff", "this agent has no handoff in the ledger"))
 		return
 	}
+	if !s.scopeWriteEntry(w, r, e) {
+		return
+	}
 	if b.Cancel {
 		done, err := s.ledger.CancelLanding(b.AgentID)
 		if err != nil {

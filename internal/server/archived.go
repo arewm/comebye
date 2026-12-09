@@ -801,7 +801,7 @@ func (s *Server) archiveAllowed(w http.ResponseWriter, r *http.Request, e ledger
 		writeJSONStatus(w, http.StatusForbidden, apiErr("coordinator_only", "only the user or a coordinator can archive or restore a session"))
 		return false
 	}
-	return true
+	return s.scopeWriteEntry(w, r, e)
 }
 
 // handleArchiveAdd is POST /api/archived {ref, reason}: archive a session at once.

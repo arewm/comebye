@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// The user gate on labels and scopes.
+// The user gate on labels, scopes and settings.
 //
 // Labels (labels.go) and coordinator scopes (scope.go) are what stop a
 // work-side agent, so a work-side agent must not be able to change them.
@@ -54,8 +54,17 @@ func (s *Server) userGate(w http.ResponseWriter, r *http.Request, what string) b
 		return true
 	}
 	writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "agent_origin", "message": "refused: " + what + " is the user's alone to change, and this request " + why +
-		". Agents must not change labels or scopes, even with --login: ask the user (comebye todo add). The user can run the command from a shell that is not an agent's, or use the app."})
+		". Agents must not change labels, scopes or settings, even with --login: ask the user (comebye todo add). The user can run the command from a shell that is not an agent's, or use the app."})
 	return false
+}
+
+// userGated is userGate as a route wrapper, for a user-only write of what.
+func (s *Server) userGated(what string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.userGate(w, r, what) {
+			next(w, r)
+		}
+	}
 }
 
 // agentOrigin says why a request comes from an agent ("" when it does not

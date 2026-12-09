@@ -278,7 +278,7 @@ func (s *Server) checkScope(c caller, l *Labels, target *herdr.AgentInfo, projec
 		if !write {
 			return nil
 		}
-		return &sideRefusal{code: "out_of_scope", message: "refused by the scope check: you (" + a.DisplayName() + ") are a coordinator with no scope, which is read-only: you may read, but not hand off, prompt, queue, switch models, release, cancel or loop" + scopeAsk}
+		return &sideRefusal{code: "out_of_scope", message: "refused by the scope check: you (" + a.DisplayName() + ") are a coordinator with no scope, which is read-only: you may read, but not " + scopeVerbs + scopeAsk}
 	}
 	if target != nil && target.ID != a.ID && s.isCoordinator(target.ID, target.Name) {
 		return nil // talking to another coordinator is not about a project
@@ -435,6 +435,7 @@ func (st *roleStore) setScope(id string, sc *Scope) error {
 		r.Scope = &c
 	}
 	st.data[id] = r
+	st.ensureMainLocked() // a coordinator given scope all may now be main
 	return st.saveLocked()
 }
 

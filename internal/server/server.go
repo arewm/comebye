@@ -548,6 +548,7 @@ func New(cfg Config, client *herdr.Client, manager *state.Manager) *Server {
 				s.roles = &roleStore{path: filepath.Join(cfg.StateDir, "roles.json"), data: map[string]Role{}}
 			}
 			s.labels = openLabels(cfg.StateDir)
+			s.roles.needAll = func() bool { return s.labels.get() != nil }
 			if s.askers, err = openAskers(askersPath(cfg.StateDir)); err != nil {
 				log.Printf("askers: %v (starting with none)", err)
 				s.askers = &askerStore{data: map[string]Asker{}}
@@ -687,9 +688,9 @@ func (s *Server) routes() {
 	// Host settings: read by the user, a coordinator (any host) and a tagged
 	// node (its own host); written by the user alone.
 	s.mux.HandleFunc("GET /api/settings", s.authWorker(s.settingsGuard(s.handleGetSettings)))
-	s.mux.HandleFunc("PUT /api/settings", s.auth(s.handlePutSettings))
+	s.mux.HandleFunc("PUT /api/settings", s.auth(s.userGated("a host's settings", s.handlePutSettings)))
 	s.mux.HandleFunc("GET /api/hosts/{host}/settings", s.authWorker(s.settingsGuard(s.onHostLaunch("settings", s.handleGetSettings))))
-	s.mux.HandleFunc("PUT /api/hosts/{host}/settings", s.auth(s.onHostLaunch("settings-set", s.handlePutSettings)))
+	s.mux.HandleFunc("PUT /api/hosts/{host}/settings", s.auth(s.userGated("a host's settings", s.onHostLaunch("settings-set", s.handlePutSettings))))
 	s.mux.HandleFunc("GET /api/hosts/{host}/models", s.authAgent(s.onHostLaunch("models", s.handleModels)))
 	s.mux.HandleFunc("POST /api/launch", s.auth(s.handleLocalLaunch))
 	s.mux.HandleFunc("GET /api/hosts/{host}/launch/options", s.auth(s.onHostLaunch("launch-options", s.handleLaunchOptions)))

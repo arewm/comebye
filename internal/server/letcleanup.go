@@ -204,6 +204,9 @@ func (s *Server) handleLetCleanup(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusNotFound, map[string]string{"code": "not_marked", "message": "that session is not marked ready to remove"})
 		return
 	}
+	if !s.scopeWriteAgent(w, r, it.ID, it.Repo) {
+		return
+	}
 	if err := s.letCleanup(r.Context(), it); err != nil {
 		var re *errReask
 		if errors.As(err, &re) {

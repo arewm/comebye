@@ -126,6 +126,11 @@ func (s *Server) handleCreatePlan(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"code": "bad_size", "message": fmt.Sprintf("size is how many workers the plan has (1 to %d)", maxPlanSize)})
 		return
 	}
+	// A plan has no project until handoffs join it (each is checked then):
+	// only a read-only coordinator is refused here.
+	if !s.scopeWrite(w, r, nil, "") {
+		return
+	}
 	p, err := s.ledger.AddPlan(ledger.Plan{Title: title, Size: b.Size, By: s.by(r, ""), ReplyTo: s.replyRef(r)})
 	if err != nil {
 		writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"code": "ledger_error", "message": err.Error()})

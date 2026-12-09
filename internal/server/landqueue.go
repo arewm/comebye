@@ -158,7 +158,7 @@ func (s *Server) handleLandQueueEdit(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusConflict, apiErr("self", "an agent cannot reorder its own landing"))
 		return
 	}
-	if !s.landerOK(w, r) {
+	if !s.landerOK(w, r) || !s.scopeWriteAgent(w, r, b.AgentID, "") {
 		return
 	}
 	switch strings.TrimSpace(b.Action) {

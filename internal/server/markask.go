@@ -458,6 +458,9 @@ func (s *Server) handleReask(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusNotFound, map[string]string{"code": "not_marked", "message": "that session is not marked ready to remove"})
 		return
 	}
+	if !s.scopeWriteAgent(w, r, it.ID, it.Repo) {
+		return
+	}
 	focus := ""
 	if a := it.Mark.Ask; a != nil && b.Item >= 1 && b.Item <= len(a.Items) {
 		item := a.Items[b.Item-1]

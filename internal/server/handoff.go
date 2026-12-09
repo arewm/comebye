@@ -889,6 +889,13 @@ func (s *Server) handleMark(w http.ResponseWriter, r *http.Request) {
 			writeJSONStatus(w, http.StatusConflict, map[string]string{"code": "coordinator", "message": "agents cannot mark a coordinator; only the user can remove one"})
 			return
 		}
+		project := entry0.RepoName
+		if agent != nil {
+			project = s.agentProject(*agent)
+		}
+		if !s.scopeWrite(w, r, agent, project) {
+			return
+		}
 	}
 	m, entry, err := s.applyMark(m, agent, !b.NoAsk)
 	if err != nil {
@@ -938,6 +945,9 @@ func (s *Server) handleUnmark(w http.ResponseWriter, r *http.Request) {
 	var b markBody
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&b); err != nil || b.AgentID == "" {
 		http.Error(w, "invalid body", http.StatusBadRequest)
+		return
+	}
+	if !s.scopeWriteAgent(w, r, b.AgentID, "") {
 		return
 	}
 	found, err := s.ledger.ClearMark(b.AgentID)
