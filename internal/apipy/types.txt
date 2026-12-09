@@ -217,7 +217,7 @@ AutoVerdictView  (server.autoVerdictView)  The automatic removal's verdict on on
   reask bool  An old SAFE answer would be asked again.
 
 BlockedOn  (server.blockedOn)  What a blocked agent is blocked on, as the list shows it.
-  kind str   Permission, question, choice, confirm, or unknown (a dialog the app does not recognise, or none readable).
+  kind str   Permission, question, safeguard (Claude Code's safeguards stopped the agent and it asks which model to go on with), choice, confirm, or unknown (a dialog...
   label str  The card's words: "permission prompt (git push origin x)".
 
 CI  (ledger.CI)  The CI state of a landed commit (gh run list --commit).

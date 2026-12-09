@@ -15172,6 +15172,10 @@ function dialogHints(d) {
       h.cancel = "Esc · Tell Claude what to do instead";
       h.pad = "Press an option's number, or ↑/↓ then Enter; Esc cancels.";
       break;
+    case "claude_safeguard":
+      h.cancel = "Esc · Stop here, on the same model";
+      h.pad = "Press an option's number, or ↑/↓ then Enter; Esc stops the turn without switching.";
+      break;
     case "claude_question":
       h.cancel = d.multi ? "Esc · Cancel the question (discards answers on every tab)" : "Esc · Cancel";
       h.chat = "ends the question to talk it over; not an answer";

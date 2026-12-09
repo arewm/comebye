@@ -83,8 +83,10 @@ const (
 
 // blockedOn is what a blocked agent is blocked on, as the list shows it.
 type blockedOn struct {
-	// Kind: permission, question, choice, confirm, or unknown (a dialog the
-	// app does not recognise, or none readable).
+	// Kind: permission, question, safeguard (Claude Code's safeguards
+	// stopped the agent and it asks which model to go on with), choice,
+	// confirm, or unknown (a dialog the app does not recognise, or none
+	// readable).
 	Kind string `json:"kind"`
 	// Label is the card's words: "permission prompt (git push origin x)".
 	Label string `json:"label"`
@@ -421,7 +423,12 @@ func (s *Server) relayDeliver(byID map[string]herdr.AgentInfo, now time.Time) {
 		if !ep.openSent {
 			// A blocked agent is an event first; the coordinator gets a
 			// message only when it stays blocked with nobody told the user.
+			// A safeguard stop is told at once: the worker's turn is over
+			// until the user picks a model, and nothing else says why.
 			due := ep.since.Add(r.escalate)
+			if ep.info.Kind == "safeguard" {
+				due = ep.since.Add(r.delay)
+			}
 			if now.Before(due) {
 				continue
 			}
@@ -530,6 +537,12 @@ func (s *Server) relayText(ep *relayEp, now time.Time, clearing bool, link strin
 		fmt.Fprintf(&b, "Comebye (hub notice): your worker %s is no longer blocked. It was waiting on the user at a dialog from %s for %s, and the dialog has cleared (answered, or the agent went on) with no to-do filed for it. ",
 			who, ep.since.Local().Format("15:04:05"), roundSeconds(end.Sub(ep.since)))
 		b.WriteString("Nothing to do unless you told the user it was blocked: tell them it has cleared.")
+	} else if ep.info.Kind == "safeguard" {
+		fmt.Fprintf(&b, "Comebye (hub notice): your worker %s was stopped by Claude Code's safeguards and has been waiting since %s for the user to choose how to go on (switch model, or edit and retry). ",
+			who, ep.since.Local().Format("15:04:05"))
+		fmt.Fprintf(&b, "The choice is the user's: do NOT answer it, send it keys, or prompt the worker to continue. "+
+			"Unless somebody has the worker open, the hub files a to-do for the user with the dialog's own options within %s of the stop (choosing one there answers the dialog), so do not file another; tell the user in one line if you are talking to them. "+
+			"You will get one more notice when the dialog clears.", roundSeconds(autoSafeguardBlocked))
 	} else {
 		fmt.Fprintf(&b, "Comebye (hub notice): your worker %s has been waiting on the user at a dialog for %s (since %s). ",
 			who, roundSeconds(now.Sub(ep.since)), ep.since.Local().Format("15:04:05"))
@@ -586,6 +599,15 @@ func describeBlocked(d *dialog.Dialog, err error) (blockedOn, string) {
 		info = blockedOn{Kind: "question", Label: "question"}
 		if x := first(d.Question, d.Header, d.Title); x != "" {
 			info.Label += " (" + x + ")"
+		}
+	case dialog.KindClaudeSafeguard:
+		info = blockedOn{Kind: "safeguard", Label: "safeguard stop"}
+		var labels []string
+		for _, o := range d.Options {
+			labels = append(labels, o.Label)
+		}
+		if x := strings.Join(labels, " / "); x != "" {
+			info.Label += " (" + oneLine(x, 70) + ")"
 		}
 	case dialog.KindConfirm:
 		info = blockedOn{Kind: "confirm", Label: "confirmation"}

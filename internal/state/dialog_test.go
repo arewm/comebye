@@ -9,18 +9,32 @@ import (
 	"github.com/jhjaggars/comebye/internal/herdr"
 )
 
-// herdr reports Pi's "Trust project folder?" startup prompt as idle; the
-// screen says otherwise, so the list shows the agent as blocked.
-func TestIdlePiAtDialogIsBlocked(t *testing.T) {
-	screen, err := os.ReadFile("../dialog/testdata/pi_trust_initial.txt")
-	if err != nil {
-		t.Fatal(err)
+// herdr reports a dialog it does not know as idle: Pi's "Trust project
+// folder?" startup prompt, Claude Code's safeguard stop ("Session paused")
+// when herdr's footer rule misses it, a numbered choice no detector reads.
+// The screen says otherwise, so the list shows the agent as blocked. A
+// Claude agent at its prompt, under a reply that ends in a numbered list,
+// stays idle.
+func TestIdleAgentAtDialogIsBlocked(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile("../dialog/testdata/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
 	}
 	fh, client := startFakeHerdr(t)
-	fh.screen = string(screen)
+	fh.screens = map[string]string{
+		"wS:p1": read("pi_trust_initial.txt"),
+		"wS:p2": claudeIdleAfterList,
+		"wS:p3": read("claude_safeguard_paused.txt"),
+		"wS:p4": unknownChoice,
+	}
 	fh.set(
 		herdr.AgentInfo{Name: "pi1", Agent: "pi", PaneID: "wS:p1", Status: herdr.StatusIdle},
 		herdr.AgentInfo{Name: "cl1", Agent: "claude", PaneID: "wS:p2", Status: herdr.StatusIdle},
+		herdr.AgentInfo{Name: "sg1", Agent: "claude", PaneID: "wS:p3", Status: herdr.StatusDone},
+		herdr.AgentInfo{Name: "cx1", Agent: "codex", PaneID: "wS:p4", Status: herdr.StatusIdle},
 	)
 	m := New(client, nil)
 	m.SetHost("h")
@@ -31,20 +45,50 @@ func TestIdlePiAtDialogIsBlocked(t *testing.T) {
 	for _, a := range m.Agents() {
 		got[a.Name] = a.Status
 	}
-	if got["pi1"] != herdr.StatusBlocked || got["cl1"] != herdr.StatusIdle {
-		t.Fatalf("statuses = %v", got)
+	want := map[string]herdr.AgentStatus{"pi1": herdr.StatusBlocked, "cl1": herdr.StatusIdle, "sg1": herdr.StatusBlocked, "cx1": herdr.StatusBlocked}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("%s: %v, want %v (all: %v)", k, got[k], v, got)
+		}
 	}
 	// Once the prompt is gone the agent reads as herdr says: idle.
 	fh.mu.Lock()
+	fh.screens = nil
 	fh.screen = " all done\n\n > \n"
 	fh.mu.Unlock()
 	if err := m.refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if st := m.Agents()[0].Status; st != herdr.StatusIdle {
-		t.Fatalf("after answering: %v", st)
+	for _, a := range m.Agents() {
+		if a.Status == herdr.StatusBlocked {
+			t.Fatalf("after answering: %s is %v", a.Name, a.Status)
+		}
 	}
 }
+
+// claudeIdleAfterList is Claude Code at its prompt under a reply that ends
+// in a numbered list: not a choice.
+const claudeIdleAfterList = `● Two ways to go:
+
+  1. Keep the cache
+  2. Drop it
+
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ? for shortcuts
+`
+
+// unknownChoice is a numbered choice in no layout the parsers know (an
+// agent marking the highlight with "›", numbers with ")").
+const unknownChoice = `Update available: 0.9 -> 1.0
+
+› 1) Update now
+  2) Skip
+  3) Skip until next version
+
+  Press enter to continue
+`
 
 // herdr decides "blocked" from text anywhere in the recent screen, so a busy
 // agent whose command output contains a dialog phrase is called blocked

@@ -599,6 +599,14 @@ func detectNumbered(lines []string, i, c int, agentKind string) *Dialog {
 			d.Answerable = hasNext && allCheck
 		}
 	case "claude":
+		if promptBoxList(lines, start, end) {
+			// Numbered lines typed into the prompt box ("❯ 1. fix the
+			// test" and an indented "2. …" under it), not a dialog.
+			return nil
+		}
+		if sg := claudeSafeguard(lines, start, d); sg != nil {
+			return sg
+		}
 		if hasOther || hasCheck || hasNext || tabBar || containsAny(below, "Tab/Arrow keys", "Enter to select") {
 			d.Kind = KindClaudeQuestion
 			if hasCheck || hasNext {
@@ -635,6 +643,109 @@ func detectNumbered(lines []string, i, c int, agentKind string) *Dialog {
 		}
 	}
 	return d
+}
+
+// promptBoxList reports a list that sits inside Claude Code's prompt box: a
+// rule right above its first row and right below its last. Claude's
+// dialogs have a heading or question above the rows and a blank line and a
+// footer below.
+func promptBoxList(lines []string, start, end int) bool {
+	return start > 0 && isRule(lines[start-1]) && end < len(lines) && isRule(lines[end])
+}
+
+// safeguardOptionRe matches the options of Claude Code's safeguard dialogs:
+// "Switch to Opus 4.8", "Edit prompt and retry with Opus 5.5" (2.1.340,
+// captured) and the first-flag prompt's "Continue on … now, and …" and
+// "Stop here without switching" (2.1.340 bundle text, not seen rendered).
+var safeguardOptionRe = regexp.MustCompile(`(?i)^(switch to |continue on |edit prompt and retry|stop here without switching)`)
+
+// claudeSafeguard recognizes Claude Code's safeguard-stop dialog in the
+// numbered list d was built from (rows start at line start): the text
+// between the dialog's top rule and the rows mentions the model's
+// safeguards, and an option is one of the safeguard choices. It returns nil
+// for any other list. The body is unwrapped into paragraphs, so the
+// question and the fingerprint do not depend on the pane's width.
+func claudeSafeguard(lines []string, start int, d *Dialog) *Dialog {
+	top := start - 1
+	for top >= 0 && top >= start-contextAbove && !isRule(lines[top]) {
+		top--
+	}
+	block := window(lines, top+1, start)
+	if !containsAny(block, "safeguards") {
+		return nil
+	}
+	hit := false
+	for _, o := range d.Options {
+		if safeguardOptionRe.MatchString(o.Label) {
+			hit = true
+		}
+	}
+	if !hit {
+		return nil
+	}
+	var paras []string
+	var cur []string
+	flush := func() {
+		if len(cur) > 0 {
+			paras = append(paras, strings.Join(cur, " "))
+			cur = nil
+		}
+	}
+	for _, l := range block {
+		if t := strings.TrimSpace(l); t != "" {
+			cur = append(cur, t)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	sg := &Dialog{Kind: KindClaudeSafeguard, Source: "screen", Selected: d.Selected, Keys: KeysDigits, Answerable: true, CancelLabel: "Stop", Title: "Safeguards stopped the response"}
+	// A short first paragraph with no sentence in it is the heading
+	// ("Session paused").
+	if len(paras) > 0 && !strings.ContainsAny(paras[0], ".?!") && len([]rune(paras[0])) <= 40 {
+		sg.Title = paras[0]
+		paras = paras[1:]
+	}
+	// The question is a paragraph that asks one ("Switch to … and keep
+	// going whenever this happens?"), else the first sentence about the
+	// safeguards ("Opus 5.5's safeguards flagged this session.").
+	qi := -1
+	for k, p := range paras {
+		if strings.Contains(p, "?") {
+			qi = k
+			break
+		}
+	}
+	if qi >= 0 {
+		sg.Question = paras[qi]
+		paras = append(paras[:qi:qi], paras[qi+1:]...)
+	} else if len(paras) > 0 {
+		q, rest := firstSentence(paras[0])
+		sg.Question = q
+		if rest == "" {
+			paras = paras[1:]
+		} else {
+			paras[0] = rest
+		}
+	}
+	sg.Detail = strings.Join(paras, "\n\n")
+	for _, o := range d.Options {
+		label := o.Label
+		if o.Description != "" {
+			label += " " + o.Description // a wrapped label
+		}
+		sg.Options = append(sg.Options, Option{Label: label, num: o.num})
+	}
+	return sg
+}
+
+// firstSentence splits p after its first ". " (a sentence end followed by
+// more text); the whole of p when there is none.
+func firstSentence(p string) (string, string) {
+	if i := strings.Index(p, ". "); i >= 0 {
+		return p[:i+1], strings.TrimSpace(p[i+2:])
+	}
+	return p, ""
 }
 
 // splitAutoBlockNote finds Claude Code's auto-mode warning above the
@@ -735,4 +846,51 @@ func detectConfirm(lines []string) *Dialog {
 		Kind: KindConfirm, Source: "screen", Question: last, Keys: KeysYN, Answerable: true, Selected: -1,
 		Options: []Option{{Label: "Yes"}, {Label: "No"}},
 	}
+}
+
+var (
+	// choiceRowRe is a numbered choice row in any agent's style, highlighted
+	// ("❯ 1. Yes", "› 2) No", "> 3. Skip") or not ("  2. No").
+	choiceRowRe = regexp.MustCompile(`^\s*(?:([❯›>▶▸→●])\s*)?\(?\d{1,2}[.)]\s+\S`)
+	// choiceFooterWords are the words a selection footer uses.
+	choiceFooterWords = []string{"enter", "esc", "navigate", "select", "confirm", "cancel", "↑", "↓"}
+)
+
+// LooksLikeChoice reports a numbered list of choices at the very bottom of
+// the screen, under nothing but a selection footer ("Enter to confirm · Esc
+// to cancel") and blank lines, with a highlighted row or a footer. It is
+// the fallback for a choice no detector here recognises: the agent waits on
+// the user, and the answer has to be given in the terminal. A reply that
+// ends in a numbered list does not match: an agent's prompt box (a rule, an
+// input line) sits under it.
+func LooksLikeChoice(screen string) bool {
+	lines := normalizeScreen(screen)
+	i := len(lines) - 1
+	footer := false
+	for ; i >= 0 && len(lines)-1-i < 4; i-- {
+		t := strings.TrimSpace(lines[i])
+		if t == "" {
+			continue
+		}
+		if choiceRowRe.MatchString(lines[i]) || isRule(lines[i]) || !containsAny([]string{t}, choiceFooterWords...) {
+			break
+		}
+		footer = true
+	}
+	rows, marked := 0, false
+	for ; i >= 0; i-- {
+		l := lines[i]
+		if strings.TrimSpace(l) == "" && rows == 0 {
+			continue
+		}
+		m := choiceRowRe.FindStringSubmatch(l)
+		if m == nil {
+			break
+		}
+		rows++
+		if m[1] != "" {
+			marked = true
+		}
+	}
+	return rows >= 2 && (footer || marked)
 }

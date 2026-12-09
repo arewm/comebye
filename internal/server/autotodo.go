@@ -61,6 +61,13 @@ const (
 	// before the hub files an item.
 	DefaultAutoBlocked = 10 * time.Minute
 
+	// autoSafeguardBlocked is the blocked threshold for Claude Code's
+	// safeguard stop (when shorter than the configured one): the agent's
+	// turn is over until the user picks a model, and the user often hears
+	// of it only from this item. A minute lets a user at the terminal
+	// answer it first.
+	autoSafeguardBlocked = time.Minute
+
 	autoMaxActive   = 20 // active auto items, all agents
 	autoMaxPerAgent = 8  // room for question.MaxItems suggestions and a dialog item
 	autoTick        = 30 * time.Second
@@ -176,7 +183,7 @@ func (s *Server) autoNextDue(agents []herdr.AgentInfo, now time.Time) time.Durat
 		after := time.Duration(0)
 		switch a.Status {
 		case herdr.StatusBlocked:
-			after = au.cfg.Blocked
+			after = s.autoBlockedAfter(a)
 		case herdr.StatusIdle, herdr.StatusDone:
 			after = au.cfg.Question
 		}
@@ -189,6 +196,21 @@ func (s *Server) autoNextDue(agents []herdr.AgentInfo, now time.Time) time.Durat
 		}
 	}
 	return next
+}
+
+// autoBlockedAfter is how long a blocked agent waits before the hub files
+// an item for it: the configured threshold, or autoSafeguardBlocked when its
+// dialog (as the blocked relay last read it, so no screen is read here) is
+// a safeguard stop. 0 when blocked items are off.
+func (s *Server) autoBlockedAfter(a herdr.AgentInfo) time.Duration {
+	after := s.auto.cfg.Blocked
+	if after <= 0 {
+		return 0
+	}
+	if b := s.blockedOnOf(a); b != nil && b.Kind == "safeguard" && autoSafeguardBlocked < after {
+		return autoSafeguardBlocked
+	}
+	return after
 }
 
 // autoSince is when the agent's current status began, as far as known.
@@ -278,7 +300,7 @@ func (s *Server) autoTodoStep(ctx context.Context, agents []herdr.AgentInfo, now
 			continue
 		}
 		since := autoSince(a)
-		if since == nil || now.Sub(*since) < au.cfg.Blocked {
+		if since == nil || now.Sub(*since) < s.autoBlockedAfter(a) {
 			continue
 		}
 		id := state.AgentKey(&a)
@@ -368,12 +390,17 @@ func (s *Server) autoBlockedItem(ctx context.Context, a herdr.AgentInfo, since, 
 			}
 		}
 	}
+	question, kind := name+" is blocked at a dialog and waiting for you", "action"
+	if err == nil && d != nil && d.Kind == dialog.KindClaudeSafeguard {
+		// Claude Code's safeguards stopped it: the user picks the model.
+		question, kind = name+" was stopped by Claude's safeguards: how should it go on?", "decision"
+	}
 	it := Todo{
-		Question:  oneLine(name+" is blocked at a dialog and waiting for you", todoMaxQuestion),
+		Question:  oneLine(question, todoMaxQuestion),
 		Context:   block(b.String(), todoMaxContext),
 		Options:   opts,
 		Dialog:    bind,
-		Kind:      "action",
+		Kind:      kind,
 		Links:     []TodoLink{{Label: "Open " + oneLine(name, 60), URL: s.autoAgentLink(a)}},
 		Waiting:   &TodoAgent{ID: state.AgentKey(&a), Name: a.Name, Instance: s.hostInstance(a.Host)},
 		CreatedBy: AutoCreator,

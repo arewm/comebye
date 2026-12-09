@@ -1,0 +1,14 @@
+∷ Opus 5.5's safeguards stopped the response above · continuing once with that noted
+
+────────────────────────────────────────────────────────────────────────────────
+  Opus 5.5's safeguards flagged this message. This sometimes happens with safe,
+  normal conversations.
+
+  Switch to Opus 4.8 and keep going whenever this happens? You can change this
+  later in /config.
+
+  ❯ 1. Continue on Opus 4.8 now, and switch without asking from now on
+    2. Continue on Opus 4.8 now, and ask me each time a message is flagged
+    3. Stop here without switching
+
+  Enter to confirm · Esc to cancel

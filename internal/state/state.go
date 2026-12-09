@@ -250,18 +250,24 @@ func (m *Manager) refresh(ctx context.Context) error {
 	return nil
 }
 
-// surfaceDialogs marks an idle Pi agent as blocked when its screen shows a
-// dialog. herdr classifies Pi by its own heuristics and reports a startup
-// prompt ("Trust project folder?") as idle, so the list and the
-// notifications would never surface it; the screen parser (the one the
-// handoff guard uses) is the authority. Only idle Pi panes are read, and
-// a read that fails leaves herdr's status alone.
+// surfaceDialogs marks an idle agent as blocked when its screen shows a
+// dialog. herdr classifies agents by its own screen rules and reports a
+// dialog it does not know as idle: Pi's startup prompt ("Trust project
+// folder?"), Claude Code's safeguard stop ("Session paused", when its
+// footer or layout changes), any new prompt. The list, the notifications,
+// the auto to-do and the coordinator notice would then never surface it,
+// and the user finds out only at the terminal. The screen parser (the one
+// the handoff guard uses) is the authority; a numbered choice at the bottom
+// of the screen that no detector recognises (dialog.LooksLikeChoice) counts
+// too, and shows as blocked on a dialog the app cannot read, to be answered
+// in the terminal. Only idle (or done) panes are read, and a read that fails
+// leaves herdr's status alone.
 func (m *Manager) surfaceDialogs(ctx context.Context, agents []herdr.AgentInfo) {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	for i := range agents {
 		a := &agents[i]
-		if a.Agent != "pi" || a.Status != herdr.StatusIdle || a.PaneID == "" {
+		if (a.Status != herdr.StatusIdle && a.Status != herdr.StatusDone) || a.PaneID == "" || a.Agent == "" {
 			continue
 		}
 		wg.Add(1)
@@ -276,6 +282,8 @@ func (m *Manager) surfaceDialogs(ctx context.Context, agents []herdr.AgentInfo) 
 				return
 			}
 			if d := dialog.Detect(read.Text, a.Agent); d != nil && d.Kind != dialog.KindConfirm {
+				a.Status = herdr.StatusBlocked
+			} else if d == nil && dialog.LooksLikeChoice(read.Text) {
 				a.Status = herdr.StatusBlocked
 			}
 		}()

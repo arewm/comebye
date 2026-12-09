@@ -87,6 +87,8 @@ type fakeHerdr struct {
 	mu     sync.Mutex
 	agents []herdr.AgentInfo
 	screen string // answer to pane.read
+	// screens, when set, answers pane.read per pane id (screen otherwise).
+	screens map[string]string
 	// subscribes records the size of each events.subscribe request's
 	// subscription set. The fake answers a subscribe and hangs up, so the
 	// stream resyncs right away, again and again.
@@ -135,6 +137,7 @@ func startFakeHerdr(t *testing.T) (*fakeHerdr, *herdr.Client) {
 					ID, Method string
 					Params     struct {
 						Subscriptions []json.RawMessage `json:"subscriptions"`
+						PaneID        string            `json:"pane_id"`
 					} `json:"params"`
 				}
 				_ = json.Unmarshal(line, &req)
@@ -151,7 +154,11 @@ func startFakeHerdr(t *testing.T) (*fakeHerdr, *herdr.Client) {
 					f.mu.Unlock()
 				case "pane.read":
 					f.mu.Lock()
-					result = map[string]any{"type": "pane_read", "read": map[string]any{"text": f.screen}}
+					text, ok := f.screens[req.Params.PaneID]
+					if !ok {
+						text = f.screen
+					}
+					result = map[string]any{"type": "pane_read", "read": map[string]any{"text": text}}
 					f.mu.Unlock()
 				default:
 					result = map[string]any{"snapshot": map[string]any{"workspaces": []any{}}}

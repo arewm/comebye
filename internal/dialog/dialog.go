@@ -39,6 +39,13 @@ const (
 	// dialog: unnumbered "❯ " rows ("No, exit" is the default), arrows +
 	// Enter, Esc exits Claude.
 	KindClaudeTrust = "claude_trust"
+	// KindClaudeSafeguard is Claude Code's "Session paused" dialog: the
+	// model's safeguards stopped a response twice in a row (the first stop
+	// continues on its own) and, with "Switch models when a message is
+	// flagged" set to "Ask each time", Claude asks what to do: "1. Switch
+	// to <fallback model>", "2. Edit prompt and retry with <model>". Digit
+	// shortcuts; Esc stops the turn on the same model.
+	KindClaudeSafeguard = "claude_safeguard"
 	// KindSelect is a numbered "❯ 1." list from any other agent.
 	KindSelect = "select"
 	// KindConfirm is a generic line prompt ending in [y/N], (y/n), ….
