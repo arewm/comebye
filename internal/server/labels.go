@@ -592,7 +592,7 @@ func (s *Server) callerSide(ctx context.Context, l *Labels, c caller) (Side, str
 	// An agent-role caller the hub cannot match to a live agent (no pane
 	// header, or a pane that runs none it sees) is not given its host's side:
 	// it reads as a work-side agent (fail closed, scope.go).
-	return SideWork, "the hub cannot tell which agent made the request, so it counts as work-side", "this caller (an agent on " + dashIf(c.host) + " the hub does not see)"
+	return SideWork, "the hub cannot tell which agent made the request, so it counts as work-side", "you (an agent on " + dashIf(c.host) + " that the hub does not see)"
 }
 
 // ---- the checks ----

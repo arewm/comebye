@@ -419,7 +419,7 @@ func (s *Server) checkUnknownCaller(ctx context.Context, c caller, l *Labels, ta
 		return s.coordTargetCheck(ctx, l, effScope(l, nil, SideWork), *target, false)
 	}
 	return &sideRefusal{code: "unknown_caller", message: "refused by the scope check: this request was made with the agent token by " + who +
-		", so the hub cannot tell whose scope applies: it may read what a work-side agent reads and prompt a coordinator, nothing else. Run it from your agent's own pane, or, if you are the user, from your own shell with --login" + scopeAsk}
+		", so the hub cannot tell whose scope applies: it may read what a work-side agent reads and prompt a coordinator, nothing else. Run it from your agent's own pane; if you are the user, use the app" + scopeAsk}
 }
 
 // checkScopeStart checks a scope for a coordinator of kind/model on host:
