@@ -548,7 +548,9 @@ rule does not allow, unless the same call gives it one
 over). The main coordinator then covers one whole side, and a notice about a
 project of the other side goes to the oldest coordinator whose scope covers
 it: a main per side. Things about no project are then read by nobody but
-you. Switching back to one-way needs main's scope to be `all` again, in the
+you, in the app: the CLI reads with the agent token, so `comebye todo list`
+or `comebye pages` from your own terminal counts as an agent of that
+host's side and leaves them out too. Switching back to one-way needs main's scope to be `all` again, in the
 same call (`comebye labels rule one-way --scope MAIN=all`); other scopes stay
 as they are. A `PUT /api/labels` that changes the rule is checked the same
 way.
