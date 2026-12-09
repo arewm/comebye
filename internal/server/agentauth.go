@@ -60,6 +60,10 @@ const (
 	// HeaderForwarded marks a request a peer forwarded for one of its
 	// agents.
 	HeaderForwarded = "X-Comebye-Forwarded"
+	// HeaderWorkSideOnly marks a read answered for an agent-role caller the
+	// hub cannot match to a live agent: it saw only the work side (the
+	// user's own terminal without --login).
+	HeaderWorkSideOnly = "X-Comebye-Work-Side-Only"
 )
 
 type role int
@@ -224,9 +228,26 @@ func (s *Server) guard(a access, next http.HandlerFunc) http.HandlerFunc {
 				s.forwardToHub(w, r, c)
 				return
 			}
+			// A read by an agent-role caller the hub cannot match to a live
+			// agent (the user's own terminal, paneless) sees only the work
+			// side while labels are on: say so, so the CLI can point the
+			// user at --login.
+			if isRead(r) && !c.tagged && s.labels.get() != nil {
+				if _, ok := s.callerAgent(c); !ok {
+					h.Set(HeaderWorkSideOnly, "1")
+				}
+			}
+		} else if isRead(r) && !s.readGate(w, r) {
+			return // a read as the user from an agent's pane (logingate.go)
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
 	}
+}
+
+// isRead: r reads and changes nothing: a GET or HEAD, or the recall query
+// (a POST for its body).
+func isRead(r *http.Request) bool {
+	return r.Method == http.MethodGet || r.Method == http.MethodHead || (r.Method == http.MethodPost && r.URL.Path == "/api/recall/query")
 }
 
 // auth admits the user only.

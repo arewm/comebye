@@ -537,6 +537,7 @@ func human(n int64) string {
 type recallOpts struct {
 	json, local bool
 	index       string
+	login       string
 	f           archive.Filter
 	text        int
 	// out: the lists' --fields and --full; --limit is the index's own
@@ -548,6 +549,7 @@ func (o *recallOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.json, "json", false, "machine-readable output")
 	fs.StringVar(&o.index, "index", "", "read this index file instead of asking the hub (default: $COMEBYE_RECALL_INDEX when set)")
 	fs.BoolVar(&o.local, "local", false, "read this host's own index (~/.local/state/comebye/recall/index.db) instead of asking the hub")
+	fs.StringVar(&o.login, "login", "", "asking the hub: "+readLoginUsage)
 	fs.StringVar(&o.f.Since, "since", "", "sessions active on or after this date (2026-10-01)")
 	fs.StringVar(&o.f.Until, "until", "", "sessions started before this date (2026-11-01)")
 	fs.StringVar(&o.f.Host, "host", "", "only this host, by its exact name; a worker's bare name finds every VM that had it")
@@ -628,12 +630,12 @@ var recallSpec = &cmdSpec{
 	name:         "recall",
 	summary:      "answer \"we worked on something like this once, what was the outcome?\": finds the piece of work and shows how it ended (commits on main, PRs, report, deploy), its sessions, and the conversation behind a commit",
 	flags:        func(fs *flag.FlagSet) { new(recallOpts).bind(fs) },
-	common:       []string{"json", "index", "local"},
+	common:       []string{"json", "index", "local", "login"},
 	enums:        map[string]enum{"kind": oneOf(park.Kinds...)},
-	placeholders: map[string]string{"since": "DATE", "until": "DATE", "index": "FILE", "ledger": "ID", "text": "N", "limit": "N"},
+	placeholders: map[string]string{"since": "DATE", "until": "DATE", "index": "FILE", "ledger": "ID", "text": "N", "limit": "N", "login": "LOGIN"},
 	examples: []string{
 		`comebye recall ask "the steward that posted PR comments twice"`,
-		`comebye recall search spot price --since 2026-11-01`,
+		`comebye recall search spot price --since 2026-11-01 --login you@example.com`,
 		`comebye recall commit 69a1ce6`,
 	},
 	verbs: []verbSpec{
@@ -710,6 +712,8 @@ func cmdRecall(e *Env, args []string) error {
 		if err != nil {
 			return err
 		}
+		c.readAs(e, o.login)
+		defer c.workSideNote(e)
 		a = &archive.RecallAnswer{}
 		if err := c.call("POST", "/api/recall/query", nil, q, a); err != nil {
 			var ae *apiError

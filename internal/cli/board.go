@@ -56,19 +56,23 @@ func getBoard(c *client) ([]boardLane, error) {
 // boardOpts are board's flags (boardSpec.flags binds them).
 type boardOpts struct {
 	asJSON bool
+	login  string
 }
 
 func (o *boardOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output (the hub's /api/board answer, with total, the items in every lane, and help)")
+	fs.StringVar(&o.login, "login", "", readLoginUsage)
 }
 
 var boardSpec = &cmdSpec{
-	name:    "board",
-	flags:   func(fs *flag.FlagSet) { new(boardOpts).bind(fs) },
-	summary: "the hub's board as plain text: needs you, running, waiting, landing, landed (recent) and what the hub did, one short line per item with its status and age; the coordinator may read it",
+	name:         "board",
+	flags:        func(fs *flag.FlagSet) { new(boardOpts).bind(fs) },
+	summary:      "the hub's board as plain text: needs you, running, waiting, landing, landed (recent) and what the hub did, one short line per item with its status and age; the coordinator may read it",
+	placeholders: map[string]string{"login": "LOGIN"},
 	examples: []string{
 		`comebye board`,
 		`comebye board --json`,
+		`comebye board --login you@example.com`,
 	},
 }
 
@@ -88,6 +92,8 @@ func cmdBoard(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	c.readAs(e, o.login)
+	defer c.workSideNote(e)
 	var v struct {
 		Lanes []boardLane `json:"lanes"`
 	}

@@ -77,6 +77,25 @@ func (s *Server) agentOrigin(r *http.Request) string {
 	if c.agent() {
 		return "was made with the agent token"
 	}
+	if why := s.paneOrigin(r); why != "" {
+		return why
+	}
+	host, bad := s.serveSource(r)
+	if bad != "" {
+		return bad
+	}
+	if host != "" {
+		if l := s.labels.get(); l != nil && l.Hosts[host] == SideWork {
+			return "was relayed from host " + host + ", which is labelled work"
+		}
+	}
+	return ""
+}
+
+// paneOrigin says why a request comes from an agent's pane on this host:
+// the pane it says it runs in (1 above), or the pane its process or one of
+// its parents was started in (2). "" when neither.
+func (s *Server) paneOrigin(r *http.Request) string {
 	if p := cleanID(r.Header.Get(HeaderAgent)); p != "" && s.localAgentPane(p) {
 		return "was made from agent pane " + p + " on " + s.fleet.LocalName()
 	}
@@ -90,16 +109,29 @@ func (s *Server) agentOrigin(r *http.Request) string {
 			return fmt.Sprintf("comes from a process (pid %d) started in agent pane %s on %s", pid, p, s.fleet.LocalName())
 		}
 	}
-	host, bad := s.serveSource(r)
-	if bad != "" {
-		return bad
-	}
-	if host != "" {
-		if l := s.labels.get(); l != nil && l.Hosts[host] == SideWork {
-			return "was relayed from host " + host + ", which is labelled work"
-		}
-	}
 	return ""
+}
+
+// The user's reads. With the agent token a paneless CLI call (the user's own
+// terminal) is an unknown caller and sees only the work side (scope.go), so
+// the read commands take --login: they read as the user and see everything.
+// The user role is the Tailscale login header, which any local process can
+// send, so a read made as the user from an agent's pane, or by a process
+// started in one, is refused (agent_origin), as userGate refuses writes: an
+// agent must not get the user's reach by adding --login. Unlike userGate it
+// does not refuse what Serve relays from a work-labelled host: that is the
+// user's app on that device, which reads as before.
+//
+// readGate reports whether a user-role read may go ahead; it answers the
+// refusal itself.
+func (s *Server) readGate(w http.ResponseWriter, r *http.Request) bool {
+	why := s.paneOrigin(r)
+	if why == "" {
+		return true
+	}
+	writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "agent_origin", "message": "refused: reading as the user (--login) is the user's alone, and this request " + why +
+		". Agents read with their own token and see what their scope allows; drop --login. The user can read from a shell that is not an agent's, or in the app."})
+	return false
 }
 
 // localAgentPane: pane runs a live agent on this host.
@@ -211,6 +243,12 @@ func socketInode(remote, local netip.AddrPort) string {
 			}
 			for _, fm := range forms {
 				if fs[1] == fm[0] && fs[2] == fm[1] && fs[9] != "0" {
+					// Another user's socket (tailscaled relaying the app,
+					// root): its process cannot be seen, so it is not an
+					// agent's, and the scan of every process is skipped.
+					if uid, err := strconv.Atoi(fs[7]); err == nil && uid != os.Getuid() {
+						return ""
+					}
 					return fs[9]
 				}
 			}

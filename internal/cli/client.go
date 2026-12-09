@@ -23,6 +23,9 @@ const (
 	headerToken     = "X-Comebye-Agent-Token"
 	headerAgent     = "X-Comebye-Agent"
 	headerAgentHost = "X-Comebye-Agent-Host"
+	// headerWorkSideOnly: the hub answered a read for a caller it cannot
+	// match to an agent, with the work side only.
+	headerWorkSideOnly = "X-Comebye-Work-Side-Only"
 )
 
 // DefaultURL is the local Comebye's address.
@@ -85,6 +88,13 @@ type client struct {
 	// user, when set, makes requests as the user (the Tailscale login
 	// header, no agent token): for the registry's user-only routes.
 	user string
+	// userImplicit: user came from COMEBYE_LOGIN, not --login, for a read
+	// (readAs); a read the hub refuses as an agent's (agent_origin) is made
+	// again with the agent token.
+	userImplicit bool
+	// workSideOnly: a read was answered for a caller the hub cannot match to
+	// an agent, so it saw only the work side (workSideNote).
+	workSideOnly bool
 	// sleep is the wait between tries through a restart (tests replace it).
 	sleep func(time.Duration)
 
@@ -145,8 +155,53 @@ func (c *client) call(method, path string, query url.Values, body, out any) erro
 	return nil
 }
 
+// readLogin is the login a read command reads as: --login, else
+// COMEBYE_LOGIN when the CLI runs in no herdr pane (the user's own
+// terminal; implicit). "" reads with the agent token.
+func readLogin(e *Env, flagVal string) (login string, implicit bool) {
+	if v := strings.TrimSpace(flagVal); v != "" {
+		return v, false
+	}
+	if e.Getenv("HERDR_PANE_ID") != "" {
+		return "", false
+	}
+	if v := strings.TrimSpace(e.Getenv("COMEBYE_LOGIN")); v != "" {
+		return v, true
+	}
+	return "", false
+}
+
+// readAs makes c's reads as the user when readLogin names one. The hub
+// refuses a read as the user from an agent's pane or its processes
+// (agent_origin): with --login that is the answer; from COMEBYE_LOGIN the
+// read is made again with the agent token (raw).
+func (c *client) readAs(e *Env, flagVal string) {
+	c.user, c.userImplicit = readLogin(e, flagVal)
+}
+
+// readLoginUsage is the read commands' --login help.
+const readLoginUsage = "read as the user, to see both sides (from your own terminal, not an agent's pane; default $COMEBYE_LOGIN outside a herdr pane)"
+
+// workSideNote tells the user, on stderr, that a read saw only the work
+// side because it was made with the agent token from no agent's pane.
+func (c *client) workSideNote(e *Env) {
+	if c.workSideOnly && c.user == "" {
+		fmt.Fprintln(e.Stderr, "note: read with the agent token from no agent's pane, so this shows only the work side. If you are the user, pass --login you@example.com (or set COMEBYE_LOGIN) to see everything.")
+	}
+}
+
 // raw makes the request and returns the 2xx body.
 func (c *client) raw(method, path string, query url.Values, body any) ([]byte, error) {
+	data, err := c.raw1(method, path, query, body)
+	var ae *apiError
+	if err != nil && c.userImplicit && errors.As(err, &ae) && ae.status == http.StatusForbidden && ae.code == "agent_origin" {
+		c.user, c.userImplicit = "", false
+		return c.raw1(method, path, query, body)
+	}
+	return data, err
+}
+
+func (c *client) raw1(method, path string, query url.Values, body any) ([]byte, error) {
 	if c.user == "" && c.tokenErr != nil {
 		if errors.Is(c.tokenErr, os.ErrNotExist) {
 			return nil, fmt.Errorf("no agent token at %s: is Comebye running on this host? It creates the token at startup in its state directory (set COMEBYE_STATE_DIR if it uses another one)", c.tokenPath)
@@ -177,6 +232,9 @@ func (c *client) raw(method, path string, query url.Values, body any) ([]byte, e
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return nil, err
+	}
+	if resp.Header.Get(headerWorkSideOnly) != "" {
+		c.workSideOnly = true
 	}
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return data, nil

@@ -468,6 +468,7 @@ func worktreeParts(cwd string) (repo, branch string, ok bool) {
 // agentsOpts are agents's flags (agentsSpec.flags binds them).
 type agentsOpts struct {
 	outOpts
+	login string
 	hostF string
 	long  bool
 	overF string
@@ -478,6 +479,7 @@ func (o *agentsOpts) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.hostF, "host", "", "only this host's agents")
 	fs.BoolVar(&o.long, "long", false, "only workers that have run longer than --over, with their latest progress note and its age")
 	fs.StringVar(&o.overF, "over", "2h", "with --long, how long a worker must have run (a duration such as 90m or 2h)")
+	fs.StringVar(&o.login, "login", "", readLoginUsage)
 	o.bindOut(fs)
 }
 
@@ -498,10 +500,10 @@ var agentsSpec = &cmdSpec{
 	flags:        func(fs *flag.FlagSet) { new(agentsOpts).bind(fs) },
 	summary:      "every agent on every host: project, branch, status, role; --long lists only workers running longer than --over, with their latest progress note and its age",
 	list:         agentsList,
-	placeholders: map[string]string{"host": "HOST", "over": "DURATION", "fields": "a,b|all", "limit": "N"},
+	placeholders: map[string]string{"host": "HOST", "over": "DURATION", "login": "LOGIN", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
 		`comebye agents`,
-		`comebye agents --host myhost --json`,
+		`comebye agents --host myhost --json --login you@example.com`,
 		`comebye agents --long --over 90m`,
 	},
 }
@@ -529,6 +531,8 @@ func cmdAgents(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	c.readAs(e, o.login)
+	defer c.workSideNote(e)
 	ar, err := c.getAgents()
 	if err != nil {
 		return err
@@ -787,6 +791,7 @@ func knownHost(ar *agentsResp, host string) error {
 // ledgerOpts are ledger's flags (ledgerSpec.flags binds them).
 type ledgerOpts struct {
 	outOpts
+	login        string
 	active       bool
 	archivedOnly bool
 }
@@ -795,6 +800,7 @@ func (o *ledgerOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
 	fs.BoolVar(&o.active, "active", false, "hide removed and failed handoffs")
 	fs.BoolVar(&o.archivedOnly, "archived", false, "show only the archived handoffs (`comebye archived` lists them with what they hold)")
+	fs.StringVar(&o.login, "login", "", readLoginUsage)
 	o.bindOut(fs)
 }
 
@@ -820,9 +826,9 @@ var ledgerSpec = &cmdSpec{
 	flags:        func(fs *flag.FlagSet) { new(ledgerOpts).bind(fs) },
 	summary:      "the hub's handoffs: status, branch, worker, report, marks, hints; --archived shows only the archived ones",
 	list:         ledgerList,
-	placeholders: map[string]string{"fields": "a,b|all", "limit": "N"},
+	placeholders: map[string]string{"login": "LOGIN", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
-		`comebye ledger --active`,
+		`comebye ledger --active --login you@example.com`,
 		`comebye ledger --json --fields id,status,final_report --limit 5`,
 		`comebye ledger --archived --json --fields all --full`,
 	},
@@ -846,6 +852,8 @@ func cmdLedger(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	c.readAs(e, o.login)
+	defer c.workSideNote(e)
 	data, err := c.raw("GET", "/api/ledger", nil, nil)
 	if err != nil {
 		return err
@@ -1027,6 +1035,7 @@ type apiMessage struct {
 
 // readOpts are read's flags (readSpec.flags binds them).
 type readOpts struct {
+	login   string
 	asJSON  bool
 	lines   int
 	report  bool
@@ -1038,6 +1047,7 @@ func (o *readOpts) bind(fs *flag.FlagSet) {
 	fs.IntVar(&o.lines, "lines", 20, "how many recent messages (raw terminal: lines)")
 	fs.BoolVar(&o.report, "report", false, "print a worker's final report from the ledger (any other agent: its last reply)")
 	fs.BoolVar(&o.summary, "summary", false, "with --report: only the report's Summary and Decisions for the user, and a list of the other sections (the full report is one command away)")
+	fs.StringVar(&o.login, "login", "", readLoginUsage)
 }
 
 var readSpec = &cmdSpec{
@@ -1045,10 +1055,11 @@ var readSpec = &cmdSpec{
 	flags:        func(fs *flag.FlagSet) { new(readOpts).bind(fs) },
 	summary:      "an agent's recent messages, or its final report (--summary: just its Summary and Decisions for the user)",
 	args:         "AGENT",
-	placeholders: map[string]string{"lines": "N"},
+	placeholders: map[string]string{"lines": "N", "login": "LOGIN"},
 	examples: []string{
 		`comebye read laharl/w1Q:p1 --lines 50`,
 		`comebye read feat-x --report --summary`,
+		`comebye read feat-x --report --login you@example.com`,
 	},
 }
 
@@ -1071,6 +1082,8 @@ func cmdRead(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	c.readAs(e, o.login)
+	defer c.workSideNote(e)
 	if *summary && !*report {
 		return usageErr("--summary goes with --report")
 	}
@@ -2339,7 +2352,7 @@ func (o *queueOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.all, "all", false, "include prompts delivered, expired, dropped or withdrawn in the last day")
 	fs.StringVar(&o.cancel, "cancel", "", "withdraw the pending prompt with this id")
 	fs.StringVar(&o.release, "release", "", "send a prompt the hub holds for scope (its sender was removed, or its target left the sender's scope) anyway: the user's alone")
-	fs.StringVar(&o.login, "login", "", "--release: the Tailscale login to act as (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN)")
+	fs.StringVar(&o.login, "login", "", "the Tailscale login to act as: with --release (default $COMEBYE_LOGIN, else the first of $COMEBYE_TS_ALLOW_LOGIN), or to list as the user and see both sides (from your own terminal, not an agent's pane; default $COMEBYE_LOGIN outside a herdr pane)")
 	o.out.bindOut(fs)
 }
 
@@ -2361,7 +2374,7 @@ var queueSpec = &cmdSpec{
 	list:         queueList,
 	placeholders: map[string]string{"cancel": "ID", "release": "ID", "login": "LOGIN", "fields": "a,b|all", "limit": "N"},
 	examples: []string{
-		`comebye queue`,
+		`comebye queue --login you@example.com`,
 		`comebye queue --cancel q0123456789`,
 		`comebye queue --release q0123456789 --login you@example.com`,
 	},
@@ -2418,6 +2431,8 @@ func cmdQueue(e *Env, args []string) error {
 		fmt.Fprintf(e.Stdout, "Withdrew %s.\n", *cancel)
 		return nil
 	}
+	c.readAs(e, o.login)
+	defer c.workSideNote(e)
 	q := url.Values{}
 	l := listOut[apiQueued]{searched: "are pending"}
 	if len(pos) == 1 {

@@ -208,7 +208,7 @@ func printOpen(e *Env, c *client, id string) {
 type todoOpts struct {
 	json, noWait, all, skipOffline                         bool
 	kind, version, commit, ctxFile, waiting, pageRef, note string
-	noteKind, state, reason, from                          string
+	noteKind, state, reason, from, login                   string
 	links, handoffs, options, recommends                   listFlag
 	// out: list's --fields, --limit and --full (asJSON is json).
 	out outOpts
@@ -234,6 +234,7 @@ func (o *todoOpts) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.reason, "reason", "", "drop: why")
 	fs.BoolVar(&o.skipOffline, "skip-offline", false, "done, on a release item: close it although offline hosts still run an older version (named on the item; a rollout that skipped them upgrades them when they are back)")
 	fs.StringVar(&o.from, "from", "", "set create: the set as JSON: a file, or - for stdin")
+	fs.StringVar(&o.login, "login", "", "list, show: "+readLoginUsage)
 	o.out.bindOut(fs)
 }
 
@@ -288,7 +289,7 @@ var todoSpec = &cmdSpec{
 		"state":     oneOf(vocab.TodoStates...),
 		"note-kind": oneOf(vocab.ReviewNoteKinds...),
 	},
-	placeholders: map[string]string{"fields": "a,b|all", "limit": "N", "context": "FILE|-", "from": "FILE|-", "page": "pg_ID[@vN]", "version": "vX.Y.Z", "commit": "REV", "option": `"LABEL[|DETAIL]"`, "recommend": "N[,N]", "link": "[LABEL=]URL", "handoff": "ID", "waiting": "AGENT"},
+	placeholders: map[string]string{"fields": "a,b|all", "limit": "N", "context": "FILE|-", "from": "FILE|-", "page": "pg_ID[@vN]", "version": "vX.Y.Z", "commit": "REV", "option": `"LABEL[|DETAIL]"`, "recommend": "N[,N]", "link": "[LABEL=]URL", "handoff": "ID", "waiting": "AGENT", "login": "LOGIN"},
 	examples: []string{
 		`comebye todo add "Ship v0.6 today?" --option "yes|tag it now" --option "no|wait for the fix" --recommend 1`,
 		`comebye todo list --state answered`,
@@ -308,11 +309,11 @@ var todoSpec = &cmdSpec{
 			schema:   todoSetSchema},
 		{name: "from-last", args: "[AGENT]", summary: "file one item per question in an agent's last message: yours by default",
 			examples: []string{`comebye todo from-last`, `comebye todo from-last myhost/w3:p1`}},
-		{name: "list", summary: "the open items (or --all, or one --state)", flags: []string{"all", "state", "fields", "limit", "full"},
+		{name: "list", summary: "the open items (or --all, or one --state)", flags: []string{"all", "state", "fields", "limit", "full", "login"},
 			list:     todoList,
-			examples: []string{`comebye todo list`, `comebye todo list --all --json --fields id,state,question,answer`}},
-		{name: "show", args: "ID", summary: "one item: question, context, links, answer and relay",
-			examples: []string{`comebye todo show t0123456789`}},
+			examples: []string{`comebye todo list`, `comebye todo list --all --json --fields id,state,question,answer`, `comebye todo list --login you@example.com`}},
+		{name: "show", args: "ID", summary: "one item: question, context, links, answer and relay", flags: []string{"login"},
+			examples: []string{`comebye todo show t0123456789`, `comebye todo show t0123456789 --login you@example.com`}},
 		{name: "link", args: "ID", summary: "print one item's full URL, nothing else",
 			examples: []string{`comebye todo link t0123456789`}},
 		{name: "answer", args: "ID TEXT|-", summary: "(coordinator) record the user's answer, then relay it",
@@ -567,6 +568,8 @@ func cmdTodo(e *Env, args []string) error {
 		if len(pos) != 0 {
 			return usageErr("todo list takes flags only")
 		}
+		c.readAs(e, o.login)
+		defer c.workSideNote(e)
 		o.out.asJSON = o.json
 		if err := o.out.check(); err != nil {
 			return err
@@ -661,6 +664,8 @@ func cmdTodo(e *Env, args []string) error {
 		if err != nil {
 			return err
 		}
+		c.readAs(e, o.login)
+		defer c.workSideNote(e)
 		data, err := c.raw("GET", "/api/todos/"+url.PathEscape(id), nil, nil)
 		if err != nil {
 			return err

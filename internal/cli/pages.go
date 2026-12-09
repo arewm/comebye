@@ -281,7 +281,7 @@ func fileReview(e *Env, c *client, id string, version int, slice, tryText string
 // pagesOpts are pages' flags (pagesSpec.flags binds them).
 type pagesOpts struct {
 	json, mine, body, text, backfill, all, dryRun bool
-	handoff, typ, title, ctxFile                  string
+	handoff, typ, title, ctxFile, login           string
 	version                                       int
 	out                                           outOpts
 }
@@ -299,6 +299,7 @@ func (o *pagesOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.all, "all", false, "thumbs --backfill: every page")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "thumbs --backfill: list what would be done, render nothing")
 	fs.StringVar(&o.ctxFile, "context", "", "note: the finding's details: - for stdin, else the text itself (never a file path)")
+	fs.StringVar(&o.login, "login", "", "list, show, link: "+readLoginUsage)
 	o.out.bindOut(fs)
 }
 
@@ -318,18 +319,18 @@ var pagesSpec = &cmdSpec{
 	summary:      "the published pages: list them, show one (with its source, or --body --text as plain text), print its link, or delete one of yours; thumbs --backfill makes the gallery thumbnails of pages that have none (run by the user or a coordinator for any page; another agent only for its own); guide prints how to make a good page (the comebye-pages skill), new prints a starter page built on the Comebye page template",
 	flags:        func(fs *flag.FlagSet) { new(pagesOpts).bind(fs) },
 	enums:        map[string]enum{"type": oneOf(pageskit.Types...)},
-	placeholders: map[string]string{"context": "TEXT|-", "handoff": "ID", "version": "N", "fields": "a,b|all", "limit": "N"},
+	placeholders: map[string]string{"context": "TEXT|-", "handoff": "ID", "version": "N", "fields": "a,b|all", "limit": "N", "login": "LOGIN"},
 	examples: []string{
 		`comebye pages list --mine`,
 		`comebye pages show pg_0123456789 --body --text`,
 		`comebye pages new --type mockup --title "Login screen" > page.html`,
 	},
 	verbs: []verbSpec{
-		{name: "list", aliases: []string{"ls"}, summary: "the published pages, newest first", flags: []string{"mine", "handoff", "json", "fields", "limit", "full"}, list: pagesList,
-			examples: []string{`comebye pages list`, `comebye pages list --handoff h0123 --json`}},
-		{name: "show", args: "ID", summary: "one page's details and link; --body adds its source, --body --text its text", flags: []string{"body", "text", "version", "json"},
+		{name: "list", aliases: []string{"ls"}, summary: "the published pages, newest first", flags: []string{"mine", "handoff", "json", "fields", "limit", "full", "login"}, list: pagesList,
+			examples: []string{`comebye pages list`, `comebye pages list --handoff h0123 --json`, `comebye pages list --login you@example.com`}},
+		{name: "show", args: "ID", summary: "one page's details and link; --body adds its source, --body --text its text", flags: []string{"body", "text", "version", "json", "login"},
 			examples: []string{`comebye pages show pg_0123456789`, `comebye pages show pg_0123456789 --body --text --version 2`}},
-		{name: "link", args: "ID", summary: "print a page's link, nothing else", flags: []string{"json"},
+		{name: "link", args: "ID", summary: "print a page's link, nothing else", flags: []string{"json", "login"},
 			examples: []string{`comebye pages link pg_0123456789`}},
 		{name: "note", args: "ID FINDING", summary: "hand back one finding about a page as a follow-up to-do that waits on nobody", flags: []string{"context", "json"},
 			examples: []string{`comebye pages note pg_0123456789 "the legend hides the last bar"`, `comebye pages note pg_0123456789 "numbers disagree" --context - < details.md`}},
@@ -393,6 +394,8 @@ func cmdPages(e *Env, args []string) error {
 		if len(pos) != 0 {
 			return usageErr("pages list takes flags only")
 		}
+		c.readAs(e, o.login)
+		defer c.workSideNote(e)
 		o.out.asJSON = o.json
 		if err := o.out.check(); err != nil {
 			return err
@@ -455,6 +458,8 @@ func cmdPages(e *Env, args []string) error {
 		if err != nil {
 			return err
 		}
+		c.readAs(e, o.login)
+		defer c.workSideNote(e)
 		q := url.Values{}
 		if sub == "show" && o.text && !o.body {
 			return usageErr("--text goes with --body: pages show ID --body --text")

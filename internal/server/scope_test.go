@@ -673,3 +673,97 @@ func TestScopeHelperProcess(t *testing.T) {
 		}
 	}
 }
+
+// ---- the read gate (a read as the user from an agent's pane) ----
+
+func TestReadGateRefusesAgentPanes(t *testing.T) {
+	s := scopeServer(t, "all", true)
+	with := func(k, v string) map[string]string {
+		h := map[string]string{"Tailscale-User-Login": "me@example.com"}
+		if k != "" {
+			h[k] = v
+		}
+		return h
+	}
+	reads := [][2]string{{"GET", "/api/ledger"}, {"GET", "/api/board"}, {"GET", "/api/todos"}, {"GET", "/api/agents"},
+		{"GET", "/api/queue"}, {"GET", "/api/pages"}, {"HEAD", "/api/ledger"}, {"POST", "/api/recall/query"}}
+	read := func(m, p string, hdr map[string]string) *httptest.ResponseRecorder {
+		body := ""
+		if m == "POST" {
+			body = `{"op":"list"}`
+		}
+		return do(s, m, p, hdr, body)
+	}
+	isOrigin := func(w *httptest.ResponseRecorder) bool {
+		return w.Code == http.StatusForbidden && (w.Body.Len() == 0 || strings.Contains(w.Body.String(), "agent_origin"))
+	}
+	for _, rd := range reads {
+		// 1. The CLI's word: --login from an agent's pane.
+		if w := read(rd[0], rd[1], with(HeaderAgent, "w2:p1")); !isOrigin(w) {
+			t.Errorf("%s %s as the user from agent pane w2:p1 = %d %s", rd[0], rd[1], w.Code, w.Body)
+		} else if rd[0] == "GET" && !strings.Contains(w.Body.String(), "drop --login") {
+			t.Errorf("%s %s refusal does not say what to do: %s", rd[0], rd[1], w.Body)
+		}
+		// The user's own shell (a pane with no agent, or none) reads.
+		for _, h := range []map[string]string{with(HeaderAgent, "w8:p8"), with("", "")} {
+			if w := read(rd[0], rd[1], h); w.Code == http.StatusForbidden {
+				t.Errorf("%s %s as the user from a plain shell = %d %s", rd[0], rd[1], w.Code, w.Body)
+			}
+		}
+	}
+	// 2. The hub's own look at the connecting process: an agent's child
+	// that dropped HERDR_PANE_ID.
+	s.connPane = func(*http.Request) ([]string, int) { return []string{"w8:p8", "w1:p1"}, 4242 }
+	for _, rd := range reads {
+		if w := read(rd[0], rd[1], with("", "")); !isOrigin(w) || (rd[0] == "GET" && !strings.Contains(w.Body.String(), "pid 4242")) {
+			t.Errorf("%s %s as the user from an agent's process = %d %s", rd[0], rd[1], w.Code, w.Body)
+		}
+	}
+	// A write that is not a read is not the read gate's (agentOrigin and
+	// the route's own rules decide).
+	if w := do(s, "POST", "/api/todos", with("", ""), `{"question":"q?"}`); strings.Contains(w.Body.String(), "reading as the user") {
+		t.Errorf("a write went through the read gate: %d %s", w.Code, w.Body)
+	}
+	s.connPane = func(*http.Request) ([]string, int) { return nil, 0 }
+	// 3. Serve relaying the app from a work-labelled host still reads (the
+	// writes' work-host rule is not the read gate's).
+	who := &fakeWhoIs{}
+	who.set("workbox.tail.example.ts.net")
+	s.cfg.WhoIs = who
+	l := s.labels.get()
+	l.Hosts["workbox"] = SideWork
+	if _, err := s.labels.put(*l, "me"); err != nil {
+		t.Fatal(err)
+	}
+	if w := do(s, "GET", "/api/ledger", with("X-Forwarded-For", "100.64.0.9"), ""); w.Code != 200 {
+		t.Fatalf("the app from a work host reads = %d %s", w.Code, w.Body)
+	}
+	// The agent role is untouched by it: the agent's own read.
+	if w := do(s, "GET", "/api/ledger", agentHdr("w2:p1"), ""); w.Code != 200 {
+		t.Fatalf("an agent's own read = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestWorkSideOnlyHeader(t *testing.T) {
+	s := scopeServer(t, "all", true)
+	for name, c := range map[string]struct {
+		hdr  map[string]string
+		want bool
+	}{
+		"paneless agent token":         {agentHdr(""), true},
+		"a pane that runs no agent":    {agentHdr("w8:p8"), true},
+		"a live agent":                 {agentHdr("w2:p1"), false},
+		"the user":                     {userHdr, false},
+		"the coordinator (a live one)": {agentHdr("w1:p1"), false},
+	} {
+		w := do(s, "GET", "/api/ledger", c.hdr, "")
+		if got := w.Header().Get(HeaderWorkSideOnly) == "1"; got != c.want || w.Code != 200 {
+			t.Errorf("%s: header %v (want %v), code %d", name, got, c.want, w.Code)
+		}
+	}
+	// No labels: nothing is cut, so nothing is said.
+	s2 := scopeServer(t, "", false)
+	if w := do(s2, "GET", "/api/ledger", agentHdr(""), ""); w.Header().Get(HeaderWorkSideOnly) != "" {
+		t.Errorf("without labels the header is set")
+	}
+}

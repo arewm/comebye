@@ -580,10 +580,17 @@ the agent token that names no pane (`HERDR_PANE_ID` unset), or a pane that
 runs no agent it sees, reads only what a work-side agent reads and may only
 prompt a coordinator (anything else is `403 unknown_caller`; the steward
 stage's prompts to its coordinator still go). That includes you at your own
-terminal: `comebye ledger`, `board`, `todo list`, `agents`, `queue` and
-`read` there use the agent token, so they show only the work side. Use the
-app for the rest, or the commands that take `--login` (labels, scopes,
-coordinators, settings). A peer's forwarded request takes its host
+terminal: without a login, `comebye ledger`, `board`, `todo list`/`show`,
+`agents`, `queue`, `read`, `pages list`/`show` and `recall` there use the
+agent token, show only the work side, and say so on stderr. Give them
+`--login you@example.com` to read as you and see everything; with
+`COMEBYE_LOGIN` set they do that by themselves when the shell is in no herdr
+pane (`HERDR_PANE_ID` unset). A read as the user from an agent's pane, or by
+a process started in one, is refused (`403 agent_origin`, as for the writes
+below), so an agent cannot widen its view with `--login`; when the login only
+came from `COMEBYE_LOGIN`, the command reads again with the agent token
+instead. The rest is in the app, or in the commands that take `--login`
+(labels, scopes, coordinators, settings). A peer's forwarded request takes its host
 from the node Tailscale Serve relayed it from, not from what it claims. If
 `roles.json` or `roles-retired.json` cannot be read, every agent is
 read-only while labels exist (`403 roles_unreadable`) until a role is saved
