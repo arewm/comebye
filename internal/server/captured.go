@@ -57,6 +57,9 @@ func (s *Server) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		writeDeliveryErr(w, http.StatusForbidden, "not_yours", "an agent records the delivery of its own work; only the user or a coordinator records another's")
 		return
 	}
+	if c.agent() && b.AgentID != c.agentRef() && !s.scopeWriteAgent(w, r, b.AgentID, "") {
+		return // another agent's work: scope and side apply
+	}
 	if len(b.Pages) == 0 || len(b.Pages) > maxDelivered {
 		writeDeliveryErr(w, http.StatusBadRequest, "bad_pages", "name the pages that hold the work (pg_…), at most 20")
 		return

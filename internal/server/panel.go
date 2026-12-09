@@ -237,6 +237,11 @@ func (s *Server) handleShow(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusNotFound, map[string]string{"code": "unknown_agent", "message": "no such agent"})
 		return
 	}
+	// Another agent's pin is a write about its project (and setting one
+	// probes its worktree): scope and side apply.
+	if c.agent() && b.AgentID != c.agentRef() && !s.scopeWriteAgent(w, r, b.AgentID, "") {
+		return
+	}
 	if b.Clear {
 		if err := s.pins.set(b.AgentID, docPin{}); err != nil {
 			writeJSONStatus(w, http.StatusInternalServerError, map[string]string{"code": "store_error", "message": err.Error()})

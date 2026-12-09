@@ -827,12 +827,40 @@ func (s *Server) handleQueueCancel(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "worker_forbidden", "message": "a tagged worker can only withdraw what its own host queued"})
 		return
 	}
+	if !s.queueCancelScope(w, r, r.PathValue("id")) {
+		return
+	}
 	p, err := s.pq.settle(r.PathValue("id"), QueueCancelled, false)
 	if err != nil {
 		queueErr(w, err)
 		return
 	}
 	writeJSON(w, map[string]any{"queued": p})
+}
+
+// queueCancelScope checks an agent's cancel of queued prompt id: a prompt
+// the caller may not read answers as if it did not exist, and one it did
+// not send is cancelled only by a caller that may write to its target
+// (scope and side), as sending it would need.
+func (s *Server) queueCancelScope(w http.ResponseWriter, r *http.Request, id string) bool {
+	c := callerOf(r)
+	if !c.agent() {
+		return true
+	}
+	for _, it := range s.pq.list("", true) {
+		if it.ID != id {
+			continue
+		}
+		if rs := s.readScopeOf(r); rs != nil && !rs.prompt(it) {
+			queueErr(w, errQueueNoMatch)
+			return false
+		}
+		if it.FromID != "" && it.FromID == s.replyID(c) {
+			return true // its sender withdraws it
+		}
+		return s.scopeWriteAgent(w, r, it.Agent, "")
+	}
+	return true // the handler answers an unknown id
 }
 
 func queuePath(dir string) string { return filepath.Join(dir, "queue.json") }

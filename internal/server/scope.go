@@ -32,11 +32,17 @@ import (
 //     labelled with it (an unlabelled project is out of scope until the user
 //     labels it).
 //   - A worker's ceiling is the scope of the coordinator that owns it (the
-//     chain of requesters up to a coordinator, as notices find it), when
-//     that coordinator has one. A worker of an unscoped coordinator, or of
-//     none, is not checked for scope (the side check still is).
+//     chain of requesters up to a coordinator, as notices find it); a
+//     worker of a read-only coordinator is held to its own handoff's project
+//     (read-only with none). A worker of no coordinator is not checked for
+//     scope (the side check still is). A removed coordinator, and its
+//     workers, keep the scope it had (scopeOf).
 //   - Prompting another coordinator is not about a project: a scoped
-//     coordinator may (a read-only one may not: it is a write).
+//     coordinator may (a read-only one may not: it is a write). Reading
+//     another coordinator, or any other write on it, needs a reach that
+//     contains that coordinator's.
+//   - An agent-role caller the hub cannot match to a live agent reads as a
+//     work-side agent and may only prompt a coordinator (unknown_caller).
 //
 // A scope must suit the coordinator's own side (its host and its model): a
 // work-side coordinator can only have work projects (scope_crosses). The
@@ -328,6 +334,9 @@ func (s *Server) checkScope(ctx context.Context, c caller, l *Labels, target *he
 	if l == nil || !c.agent() {
 		return nil
 	}
+	if write && s.roles.unreadable() {
+		return &sideRefusal{code: "roles_unreadable", message: "refused by the scope check: the hub could not read its roles (roles.json or roles-retired.json), so it cannot tell whose scope applies: every agent is read-only until the user fixes the file. Ask the user (comebye todo add)."}
+	}
 	toCoord := target != nil && s.isCoordinator(target.ID, target.Name)
 	a, ok := s.callerAgent(c)
 	if !ok {
@@ -444,7 +453,10 @@ func (s *Server) checkScopeAgent(ctx context.Context, a herdr.AgentInfo, sc *Sco
 // ---- notices ----
 
 // coordCovers: the coordinator's scope covers project (always true while
-// scope is off, and for a notice about no project).
+// scope is off, and for a notice about no project sent to the coordinator
+// that owns it: the pool takes such a notice only with scope all, see
+// poolRoute). project may be several joined with projectSep (a plan over
+// several projects): it must cover each.
 func (s *Server) coordCovers(l *Labels, id, name, project string) bool {
 	if l == nil || project == "" {
 		return true
@@ -453,15 +465,43 @@ func (s *Server) coordCovers(l *Labels, id, name, project string) bool {
 	if !ok {
 		return false
 	}
-	return sc.covers(l, project)
+	for _, p := range strings.Split(project, projectSep) {
+		if !sc.covers(l, p) {
+			return false
+		}
+	}
+	return true
+}
+
+// projectSep joins the projects of a notice about several (a plan's
+// members) into the one project string routing takes.
+const projectSep = "\x00"
+
+// projectsWords is a project string for the user (several joined by ", ").
+func projectsWords(project string) string {
+	return strings.ReplaceAll(project, projectSep, ", ")
 }
 
 // noScopeTodo files (once) the to-do that says a notice about project waits
 // because no coordinator's scope covers it.
 func (s *Server) noScopeTodo(project string) {
-	if s.todos == nil || project == "" {
+	if s.todos == nil {
 		return
 	}
+	if project == "" {
+		it := Todo{
+			Question:    "No coordinator has scope all: notices about no single project (a sweep, a plan over several projects, a removed coordinator's to-do) wait. Give one scope all?",
+			Context:     "The hub sends a notice that is about no single project, when its owner is gone, only to a coordinator whose scope is all, as only such a coordinator reads what is about no project. None is running. Under the both-ways rule nobody has scope all: these are yours to read in the app.\n\n1. **Give a coordinator scope all**: `comebye coordinator scope NAME all --login …`\n2. **Leave it**: read them in the app\n\nMy recommendation: ok 1",
+			Kind:        "action",
+			CreatedBy:   "hub",
+			CreatedByID: "hub:scope",
+		}
+		if _, dup, err := s.todos.add(it); err == nil && !dup {
+			s.Changed(state.ChangedTodos)
+		}
+		return
+	}
+	project = projectsWords(project)
 	it := Todo{
 		Question:    "No coordinator's scope covers project " + project + ": its notices wait. Give a coordinator that scope?",
 		Context:     "The hub routes a notice (a finished worker, a to-do, a blocked prompt) only to a coordinator whose scope covers its project, and the main coordinator's does not cover " + project + ". The notices wait until one does.\n\n1. **Widen a scope**: `comebye coordinator scope NAME SCOPE --login …` (e.g. scope all for the main coordinator)\n2. **Start a coordinator for it**: `comebye coordinator new NAME --scope project:" + project + " --login …`\n\nMy recommendation: ok 1",
@@ -573,20 +613,23 @@ func (st *roleStore) setScope(id string, sc *Scope) error {
 	return st.saveLocked()
 }
 
-// planProject is the one project a plan's members share ("" when they span
-// several, or there are none): a plan notice routes by it.
+// planProject is what a plan's notice is about, for routing: the members'
+// projects, joined with projectSep when there are several ("" when there
+// are none, or a member has none: then only a coordinator with scope all
+// takes it from the pool). A coordinator must cover every one of them.
 func (s *Server) planProject(p ledger.Plan) string {
-	project := ""
+	var projects []string
 	for _, m := range s.ledger.Members(p.ID) {
 		mp := s.entryProject(m)
-		switch {
-		case project == "":
-			project = mp
-		case mp != project:
+		if mp == "" {
 			return ""
 		}
+		if !slices.Contains(projects, mp) {
+			projects = append(projects, mp)
+		}
 	}
-	return project
+	sort.Strings(projects)
+	return strings.Join(projects, projectSep)
 }
 
 // scopeView is a coordinator's scope and side for the API.

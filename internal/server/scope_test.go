@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -432,9 +433,10 @@ func TestRouteNoticesStayInScope(t *testing.T) {
 	if rt := route(nil, "work-proj"); rt.Agent == nil || rt.Agent.ID != refB.AgentID || rt.Gone == "" {
 		t.Fatalf("work fallback = %+v", rt)
 	}
-	// A notice about no project still goes to the pool as before.
-	if rt := route(nil, ""); rt.Agent == nil || rt.Agent.ID != refB.AgentID {
-		t.Fatalf("no project = %+v", rt)
+	// A notice about no project goes from the pool only to a coordinator
+	// with scope all: not to B (work), so it waits while main (A) is away.
+	if rt := route(nil, ""); rt.Agent != nil {
+		t.Fatalf("no project = %+v, want it to wait", rt)
 	}
 }
 
@@ -558,6 +560,17 @@ func TestUserGateRefusesAgentPanes(t *testing.T) {
 	}
 	if w := put(with("X-Forwarded-For", "100.64.0.9")); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "host workbox, which is labelled work") {
 		t.Fatalf("from a work host = %d %s", w.Code, w.Body)
+	}
+	// M6: a work host's request with an X-Forwarded-For Serve did not write
+	// (two addresses) is refused, not let through as "no source".
+	if w := put(with("X-Forwarded-For", "10.0.0.1, 100.64.0.9")); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "Tailscale Serve did not write") {
+		t.Fatalf("two X-Forwarded-For addresses = %d %s", w.Code, w.Body)
+	}
+	who.mu.Lock()
+	who.err = errors.New("whois down")
+	who.mu.Unlock()
+	if w := put(with("X-Forwarded-For", "100.64.0.9")); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "cannot identify") {
+		t.Fatalf("WhoIs fails = %d %s", w.Code, w.Body)
 	}
 	who.set("laptop.tail.example.ts.net")
 	if w := put(with("X-Forwarded-For", "100.64.0.9")); w.Code != 200 {

@@ -566,9 +566,25 @@ switch the model of, release, cancel or loop only work on projects in its
 scope, and read only those agents' transcripts, output, diffs and files. A
 read-only coordinator may read what its side allows and nothing else; every
 write is `403 out_of_scope`. A worker's ceiling is its coordinator's scope
-(the chain of requesters up to a coordinator), when that coordinator has
-one. Prompting another coordinator is not about a project, so a scoped
-coordinator may.
+(the chain of requesters up to a coordinator); a worker of a read-only
+coordinator is held to its own handoff's project (with no handoff of its
+own, it is read-only), so narrowing a coordinator never lifts its workers'
+ceiling. Prompting another coordinator is not about a project, so a scoped
+coordinator may; but reading another coordinator (its output, transcript or
+git state) or any other write on it covers everything that coordinator
+works on, so it needs a scope that contains the other's (`out_of_scope`
+otherwise: a coordinator scoped `work` does not read the main one).
+
+The hub fails closed when it cannot tell who is asking: a request made with
+the agent token that names no pane (`HERDR_PANE_ID` unset), or a pane that
+runs no agent it sees, reads only what a work-side agent reads and may only
+prompt a coordinator (anything else is `403 unknown_caller`; the steward
+stage's prompts to its coordinator still go). Run your own commands with
+`--login` from your own shell. A peer's forwarded request takes its host
+from the node Tailscale Serve relayed it from, not from what it claims. If
+`roles.json` or `roles-retired.json` cannot be read, every agent is
+read-only while labels exist (`403 roles_unreadable`) until a role is saved
+again.
 
 The same check covers the other writes about another agent's work: landing
 it and its landing queue (`comebye land`, `--move`, `--skip`), marking it,
@@ -576,8 +592,13 @@ unmarking it, asking it again and letting it clean up (`comebye mark`,
 `unmark`, `reask`), archiving and restoring it, and the to-do actions
 (answer, done, drop, draft, submit, verdict, undo, keep, dismiss) on an item
 waiting on it, by its project; `comebye todo add --waiting` naming another
-agent, by that agent's project. An item that waits on nobody, on the
-coordinator itself or on another coordinator is not about a project. A new
+agent, by that agent's project; cancelling a queued prompt (one you may not
+read answers as not found; one you did not send needs a scope that covers
+its target), `comebye show` and `comebye deliver` on another agent, by its
+project. An item that waits on nobody or on the coordinator itself is not
+about a project; one that waits on another coordinator needs a scope that
+contains that coordinator's. A Page filed onto a handoff (`--handoff`)
+needs that handoff to be one you may read. A new
 plan has no project until handoffs join it (each is checked then), so only a
 read-only coordinator is refused it. A scoped coordinator's `comebye sweep`
 looks only at workers in its scope and lists the rest as skipped ("outside
@@ -659,8 +680,11 @@ same way.
 Narrowing that would hold anything is refused (`409 scope_would_strand`)
 unless you pass `--hold`; removing always goes ahead. Widening is checked
 like a new start (`scope_crosses`) and moves nothing. The pane of a removed
-coordinator keeps running; it is just no longer a coordinator. The hub
-remembers removed coordinators with their scope and side
+coordinator keeps running; it is no longer a coordinator, but it keeps the
+scope it had as its own ceiling (none: read-only) while the pane runs the
+same session: removing a role never widens what the running agent may do.
+Give the pane a role again, or start a new session in it, to change that.
+The hub remembers removed coordinators with their scope, side and session
 (`roles-retired.json`).
 
 Notices follow scope: a coordinator is told about a project only when its
@@ -668,8 +692,14 @@ scope covers it. An owner whose scope does not cover a notice's project is
 passed over; the fallbacks (main, else the oldest live coordinator whose
 scope covers it, and the "any idle coordinator" pool) skip coordinators out
 of scope. When none covers it, the notice waits and the hub files one to-do
-for you ("No coordinator's scope covers project X"). A notice about no
-project goes to main as before.
+for you ("No coordinator's scope covers project X"). A notice about a held
+handoff does not go straight to the coordinator that asked for it when that
+one was removed or its scope no longer covers the project: it is routed like
+an unowned one. A plan's notice is about every member's project, so its
+owner, and any fallback, must cover each. A notice about no project (a
+sweep summary, a removed coordinator's to-do) goes to its owner, else only to
+a coordinator with scope `all` (main, under one-way); when none runs it waits
+and you get a to-do.
 
 Scope is **off while there are no labels**, like the side check. Once labels
 exist, a coordinator started before scopes existed is read-only until it is
@@ -687,7 +717,9 @@ agent: the CLI sends the herdr pane it runs in, and the hub also looks up the
 process at the other end of a loopback connection and its parents (any of
 them started in a pane that runs a live agent counts, so dropping
 `HERDR_PANE_ID` does not help); a request Tailscale Serve relayed from a host
-labelled work is refused too. Run these from your own shell (a herdr pane
+labelled work is refused too, and so is one whose `X-Forwarded-For` Serve
+did not write (Serve replaces whatever a client sends with the one real
+source address) or whose source WhoIs cannot name. Run these from your own shell (a herdr pane
 with no agent in it is fine) or the app. Like the rest, this stops a
 well-meaning agent, not one that sets out to escape it.
 

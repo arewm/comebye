@@ -546,8 +546,8 @@ func New(cfg Config, client *herdr.Client, manager *state.Manager) *Server {
 				s.resets = &resetStore{path: filepath.Join(cfg.StateDir, "coordinator-reset.json"), busy: map[string]bool{}}
 			}
 			if s.roles, err = openRoles(filepath.Join(cfg.StateDir, "roles.json")); err != nil {
-				log.Printf("roles: %v (starting with none)", err)
-				s.roles = &roleStore{path: filepath.Join(cfg.StateDir, "roles.json"), data: map[string]Role{}}
+				log.Printf("roles: %v (starting with none; agents are read-only while labels exist, until a role is saved)", err)
+				s.roles = &roleStore{path: filepath.Join(cfg.StateDir, "roles.json"), data: map[string]Role{}, broken: true}
 			}
 			s.labels = openLabels(cfg.StateDir)
 			s.roles.needAll = func() bool { return s.labels.get() != nil }

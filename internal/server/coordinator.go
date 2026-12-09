@@ -100,6 +100,11 @@ type roleStore struct {
 	// retired are the coordinators the user removed, kept with their scope
 	// and side (roles-retired.json, scopechange.go); nil until read.
 	retired map[string]retiredCoord
+	// broken: roles.json or roles-retired.json could not be read, so who is
+	// a coordinator, and what scope it has, is not known: while labels
+	// exist every agent caller is read-only (scope.go) until a role write
+	// saves the file again or the hub restarts with a good one.
+	broken bool
 }
 
 // saveLocked writes the roles (s.mu held).
@@ -107,7 +112,22 @@ func (s *roleStore) saveLocked() error {
 	if s.onSave != nil {
 		defer s.onSave()
 	}
-	return writeFileAtomic(s.path, s.data)
+	err := writeFileAtomic(s.path, s.data)
+	if err == nil {
+		s.broken = false
+	}
+	return err
+}
+
+// unreadable: the roles could not be read (see broken).
+func (s *roleStore) unreadable() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadRetiredLocked()
+	return s.broken
 }
 
 func openRoles(path string) (*roleStore, error) {

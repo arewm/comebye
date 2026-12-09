@@ -746,6 +746,12 @@ func (s *Server) handlePageCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Session = s.pageSession(r)
 	in.Project, in.Origin = s.pageProject(r, in.Handoff)
+	if rs := s.readScopeOf(r); rs != nil && in.Handoff != "" && !rs.entryID(in.Handoff) {
+		// A Page filed onto a handoff the caller may not read would show on
+		// that handoff's card in another project.
+		writeSideRefusal(w, &sideRefusal{code: "out_of_scope", message: "refused by the scope check: handoff " + in.Handoff + " is outside what you may read, so you may not file a Page onto it" + scopeAsk})
+		return
+	}
 	if rs := s.readScopeOf(r); rs != nil {
 		// A new version of a Page the caller may not read: as if there were none.
 		for _, p := range s.pages.list() {

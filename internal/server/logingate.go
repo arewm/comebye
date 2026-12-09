@@ -38,7 +38,10 @@ import (
 //     relaying the app) is not an agent's.
 //  3. A request Tailscale Serve relayed from another node (X-Forwarded-For,
 //     resolved with WhoIs) is refused when that node's host is labelled
-//     work: a work machine does not relabel the fleet.
+//     work: a work machine does not relabel the fleet. Serve writes exactly
+//     one address there (it drops what the client sent), so a request with
+//     any other X-Forwarded-For, or one WhoIs cannot name, is refused too.
+//     An unlabelled node (the user's phone or laptop running the app) may.
 //
 // Refusals are 403 agent_origin. As everywhere in the agent role
 // (agentauth.go), this stops a well-meaning agent, not a hostile one: a
@@ -87,7 +90,11 @@ func (s *Server) agentOrigin(r *http.Request) string {
 			return fmt.Sprintf("comes from a process (pid %d) started in agent pane %s on %s", pid, p, s.fleet.LocalName())
 		}
 	}
-	if host := s.serveSource(r); host != "" {
+	host, bad := s.serveSource(r)
+	if bad != "" {
+		return bad
+	}
+	if host != "" {
 		if l := s.labels.get(); l != nil && l.Hosts[host] == SideWork {
 			return "was relayed from host " + host + ", which is labelled work"
 		}
@@ -107,21 +114,28 @@ func (s *Server) localAgentPane(pane string) bool {
 }
 
 // serveSource is the host (the first label of the node's MagicDNS name) of a
-// request Tailscale Serve relayed from another node, "" when there is none or
-// it cannot be told.
-func (s *Server) serveSource(r *http.Request) string {
+// request Tailscale Serve relayed from another node ("" when there is none,
+// or the hub has no WhoIs to tell), and why the request must be refused when
+// its source cannot be told: Serve replaces any X-Forwarded-For a client
+// sends with exactly one address, the real source (ipnlocal's reverse proxy
+// strips the client's copy), so anything else did not come from Serve, and
+// a source WhoIs cannot name is not trusted to change labels.
+func (s *Server) serveSource(r *http.Request) (host, bad string) {
 	src := r.Header.Values("X-Forwarded-For")
-	if s.cfg.WhoIs == nil || len(src) != 1 || !validAddr(src[0]) {
-		return ""
+	if s.cfg.WhoIs == nil || len(src) == 0 {
+		return "", ""
+	}
+	if len(src) != 1 || !validAddr(src[0]) {
+		return "", "carries an X-Forwarded-For that Tailscale Serve did not write"
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	id, err := s.cfg.WhoIs.WhoIs(ctx, src[0])
 	if err != nil || id.Node == "" {
-		return ""
+		return "", "was relayed from a node the hub cannot identify (WhoIs " + src[0] + ")"
 	}
-	host, _, _ := strings.Cut(id.Node, ".")
-	return strings.ToLower(host)
+	host, _, _ = strings.Cut(id.Node, ".")
+	return strings.ToLower(host), ""
 }
 
 // ---- the connecting process (Linux) ----

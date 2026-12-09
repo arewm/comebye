@@ -267,6 +267,23 @@ func (s *Server) routeCoordinator(owner *ledger.Ref, project string) coordRoute 
 	return rt
 }
 
+// directOK: a notice about project may go straight to ref, the agent that
+// asked. Not when ref is a coordinator the user removed, or one whose scope
+// no longer covers project (its work is held, scopechange.go): then it is
+// routed (routeCoordinator) to a coordinator in scope, or waits.
+func (s *Server) directOK(ref *ledger.Ref, project string) bool {
+	if ref == nil || s.roles == nil {
+		return true
+	}
+	if _, retired := s.roles.retiredOf(ref.AgentID, ref.Name); retired {
+		return false
+	}
+	if s.isCoordinatorID(ref.AgentID) {
+		return s.coordCovers(s.labels.get(), ref.AgentID, ref.Name, project)
+	}
+	return true
+}
+
 // goneNote is the sentence a notice that fell back to the pool gains.
 func goneNote(gone string) string {
 	if gone == "" {
@@ -423,14 +440,23 @@ func (s *Server) poolRoute(project string) coordRoute {
 	if mainID == "" && len(live) > 0 {
 		mainID, mainName = live[0].a.ID, live[0].a.Name
 	}
-	if l != nil && project != "" {
+	// A notice about no project goes from the pool only to a coordinator
+	// with scope all (only such a one reads what is about no project).
+	covers := func(id, name string) bool {
+		if project == "" {
+			sc, ok := s.roleScope(id, name)
+			return ok && sc.all()
+		}
+		return s.coordCovers(l, id, name, project)
+	}
+	if l != nil {
 		covered := live[:0:0]
 		for _, c := range live {
-			if s.coordCovers(l, c.a.ID, c.a.Name, project) {
+			if covers(c.a.ID, c.a.Name) {
 				covered = append(covered, c)
 			}
 		}
-		if mainID != "" && !s.coordCovers(l, mainID, mainName, project) {
+		if mainID != "" && !covers(mainID, mainName) {
 			// Main's scope does not cover it: the oldest live one whose does.
 			sort.SliceStable(covered, func(i, j int) bool {
 				if !covered[i].at.Equal(covered[j].at) {
@@ -448,7 +474,7 @@ func (s *Server) poolRoute(project string) coordRoute {
 				return coordRoute{Why: routeBusy}
 			}
 			for id, r := range roles {
-				if r.Role == RoleCoordinator && !seen[id] && id != mainID && s.coordCovers(l, id, r.Name, project) {
+				if r.Role == RoleCoordinator && !seen[id] && id != mainID && covers(id, r.Name) {
 					return coordRoute{Why: routeUnknown} // one that covers it may be on a host that is down
 				}
 			}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -175,5 +176,153 @@ func TestHardenH5ForwardedHost(t *testing.T) {
 	}
 	if got := s.forwardedHost(req()); got != "desk" {
 		t.Errorf("loopback (no X-Forwarded-For): host = %q", got)
+	}
+}
+
+// M2: a held handoff's notices do not go straight to its narrowed (or
+// removed) coordinator: they go to one in scope.
+func TestHardenM2HeldNoticesRouted(t *testing.T) {
+	rg := newChangeRig(t, "all", "work")
+	if !rg.s.directOK(refB, "work-proj") {
+		t.Fatal("before: B covers work-proj")
+	}
+	// Narrowed without moving its work (as --hold leaves it).
+	if err := rg.s.roles.setScope(refB.AgentID, &Scope{Projects: []string{"home-proj"}}); err != nil {
+		t.Fatal(err)
+	}
+	if rg.s.directOK(refB, "work-proj") {
+		t.Fatal("narrowed B still a direct target for work-proj")
+	}
+	to, err := rg.s.loopNotifyRequester(t.Context(), rg.work, "Comebye (hub notice): test")
+	if err != nil || to == refB.AgentID || to != refA.AgentID {
+		t.Fatalf("loop notice went to %q (%v), want A", to, err)
+	}
+	// Removed: the same.
+	if _, err := rg.s.removeCoordinator(t.Context(), refB.AgentID, "me"); err != nil {
+		t.Fatal(err)
+	}
+	if rg.s.directOK(refB, "home-proj") {
+		t.Fatal("a removed coordinator is still a direct target")
+	}
+}
+
+// M3: a notice about no project goes from the pool only to a coordinator
+// with scope all; a plan over several projects goes to its owner only when
+// its scope covers each.
+func TestHardenM3NoProjectNotices(t *testing.T) {
+	r := scopeRig(t, "all", "work")
+	// Main (A, all) away: the pool must not hand a no-project notice to B (work).
+	if err := r.s.roles.setScope(refA.AgentID, &Scope{Sides: []Side{SidePersonal}}); err != nil {
+		t.Fatal(err)
+	}
+	if rt := r.s.poolRoute(""); rt.Agent != nil {
+		t.Fatalf("no-project notice went to %s with nobody at scope all", rt.Agent.ID)
+	}
+	found := false
+	for _, it := range r.s.todos.list("") {
+		found = found || strings.Contains(it.Question, "No coordinator has scope all")
+	}
+	if !found {
+		t.Error("no to-do for the waiting no-project notices")
+	}
+	if err := r.s.roles.setScope(refA.AgentID, ScopeAll()); err != nil {
+		t.Fatal(err)
+	}
+	if rt := r.s.poolRoute(""); rt.Agent == nil || rt.Agent.ID != refA.AgentID {
+		t.Fatalf("scope all main = %+v", rt)
+	}
+	// A plan over home-proj and work-proj: B (work) does not cover it.
+	both := "home-proj" + projectSep + "work-proj"
+	if r.s.coordCovers(r.s.labels.get(), refB.AgentID, refB.Name, both) || r.s.directOK(refB, both) {
+		t.Error("B (work) covers a plan over a personal and a work project")
+	}
+	if rt := r.s.routeCoordinator(refB, both); rt.Agent != nil && rt.Agent.ID == refB.AgentID {
+		t.Error("plan notice routed to B")
+	}
+	if !r.s.coordCovers(r.s.labels.get(), refB.AgentID, refB.Name, "work-proj") {
+		t.Error("B does not cover work-proj")
+	}
+}
+
+// M4: cancelling a queued prompt is checked like reading and sending it.
+func TestHardenM4QueueCancelScope(t *testing.T) {
+	s := scopeServer(t, "work", true)
+	w := do(s, "POST", "/api/queue", userHdr, `{"agent":"desk/w2:p1","text":"personal note"}`)
+	var v struct {
+		Queued QueuedPrompt `json:"queued"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || v.Queued.ID == "" {
+		t.Fatalf("queue = %d %s", w.Code, w.Body)
+	}
+	w = do(s, "DELETE", "/api/queue/"+v.Queued.ID, agentHdr("w1:p1"), "")
+	if w.Code != 404 || strings.Contains(w.Body.String(), "personal note") {
+		t.Fatalf("out-of-scope cancel = %d %s", w.Code, w.Body)
+	}
+	if w := do(s, "DELETE", "/api/queue/"+v.Queued.ID, userHdr, ""); w.Code != 200 {
+		t.Fatalf("the user's cancel = %d %s", w.Code, w.Body)
+	}
+}
+
+// M5: show (pin or clear) and deliveries on an agent out of scope are refused.
+func TestHardenM5ShowDeliverScope(t *testing.T) {
+	s := scopeServer(t, "work", true)
+	if w := do(s, "POST", "/api/show", agentHdr("w1:p1"), `{"agent_id":"desk/w2:p1","clear":true}`); !refusedFor(w.Code, w.Body.String(), "out_of_scope") {
+		t.Errorf("show clear out of scope = %d %s", w.Code, w.Body)
+	}
+	if w := do(s, "POST", "/api/show", agentHdr("w1:p1"), `{"agent_id":"desk/w2:p1","path":"README.md"}`); !refusedFor(w.Code, w.Body.String(), "out_of_scope") {
+		t.Errorf("show pin out of scope = %d %s", w.Code, w.Body)
+	}
+	if w := do(s, "POST", "/api/deliveries", agentHdr("w1:p1"), `{"agent_id":"desk/w2:p1","pages":["pg_0123456789"]}`); !refusedFor(w.Code, w.Body.String(), "out_of_scope") {
+		t.Errorf("deliver out of scope = %d %s", w.Code, w.Body)
+	}
+	// Its own pin is its own.
+	if w := do(s, "POST", "/api/show", agentHdr("w1:p1"), `{"agent_id":"desk/w1:p1","clear":true}`); w.Code != 200 {
+		t.Errorf("own show clear = %d %s", w.Code, w.Body)
+	}
+}
+
+// L4: unreadable roles fail closed: while labels exist every agent is
+// read-only, until a role write saves the file again.
+func TestHardenL4RolesUnreadable(t *testing.T) {
+	s := scopeServer(t, "all", true)
+	if code, body := sideRoutes(s)["prompt"](); refusedFor(code, body, "roles_unreadable") {
+		t.Fatalf("before: %s", body)
+	}
+	s.roles.mu.Lock()
+	s.roles.broken = true
+	s.roles.mu.Unlock()
+	if code, body := sideRoutes(s)["prompt"](); !refusedFor(code, body, "roles_unreadable") {
+		t.Errorf("broken roles: prompt = %d %s", code, body)
+	}
+	if code, body := sideRoutes(s)["output"](); refusedFor(code, body, "roles_unreadable") {
+		t.Errorf("broken roles: a read refused: %s", body)
+	}
+	if err := s.roles.setScope("desk/w1:p1", ScopeAll()); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := sideRoutes(s)["prompt"](); refusedFor(code, body, "roles_unreadable") {
+		t.Errorf("after a save: %s", body)
+	}
+	// A roles-retired.json that does not parse sets it too.
+	dir := t.TempDir()
+	st := &roleStore{path: dir + "/roles.json", data: map[string]Role{}}
+	if err := os.WriteFile(dir+"/roles-retired.json", []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !st.unreadable() {
+		t.Error("a broken roles-retired.json is not unreadable")
+	}
+}
+
+// L2: a Page cannot be filed onto a handoff the caller may not read.
+func TestHardenL2PageOnOtherHandoff(t *testing.T) {
+	s := scopeServer(t, "work", true)
+	e, err := s.ledger.Add(ledger.Entry{Host: "desk", RepoName: "home-proj", Branch: "feat/h", AgentID: "desk/w2:p1", PaneID: "w2:p1", Status: ledger.Running})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := do(s, "POST", "/api/pages", agentHdr("w1:p1"), `{"title":"x","body":"# x","kind":"md","handoff":"`+e.ID+`"}`)
+	if !refusedFor(w.Code, w.Body.String(), "out_of_scope") {
+		t.Errorf("page onto an out-of-scope handoff = %d %s", w.Code, w.Body)
 	}
 }

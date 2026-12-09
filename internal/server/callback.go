@@ -129,7 +129,17 @@ func (s *Server) deliverCallbacks(agents []herdr.AgentInfo) {
 		if !j.ready {
 			continue
 		}
-		target, standIn, gone := callbackTarget(j.replyTo, j.cb, agents, now, func(o *ledger.Ref) coordRoute { return s.routeCoordinator(o, j.project) })
+		var target *herdr.AgentInfo
+		var standIn bool
+		var gone string
+		if s.directOK(j.replyTo, j.project) {
+			target, standIn, gone = callbackTarget(j.replyTo, j.cb, agents, now, func(o *ledger.Ref) coordRoute { return s.routeCoordinator(o, j.project) })
+		} else {
+			// Held work: its coordinator was removed or no longer covers it,
+			// so the notice goes to one in scope, or waits.
+			rt := s.routeCoordinator(j.replyTo, j.project)
+			target, standIn, gone = rt.Agent, rt.Agent != nil, rt.Gone
+		}
 		if target == nil {
 			continue
 		}

@@ -68,8 +68,10 @@ func (s *Server) scopeWriteEntry(w http.ResponseWriter, r *http.Request, e ledge
 
 // scopeWriteTodo is the check on a to-do action (the {id} in the path): the
 // project of the agent the item waits on. An item that waits on nobody, or
-// on a coordinator, is not about a project (a read-only coordinator is still
-// refused: it is a write). An unknown id passes (the handler answers it).
+// on the caller itself, is not about a project (a read-only coordinator is
+// still refused: it is a write); one that waits on another coordinator needs
+// a reach that contains that coordinator's (checkScope). An unknown id
+// passes (the handler answers it).
 func (s *Server) scopeWriteTodo(w http.ResponseWriter, r *http.Request) bool {
 	c := callerOf(r)
 	if !c.agent() || s.todos == nil {

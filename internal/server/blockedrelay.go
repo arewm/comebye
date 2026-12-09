@@ -449,8 +449,9 @@ func (s *Server) relayDeliver(byID map[string]herdr.AgentInfo, now time.Time) {
 			continue
 		}
 		var target *herdr.AgentInfo
+		direct := s.directOK(&ep.to, ep.repo)
 		for _, a := range byID {
-			if a.ID == ep.to.AgentID && (ep.to.Name == "" || a.Name == "" || a.Name == ep.to.Name) {
+			if direct && a.ID == ep.to.AgentID && (ep.to.Name == "" || a.Name == "" || a.Name == ep.to.Name) {
 				a := a
 				target = &a
 			}

@@ -217,7 +217,7 @@ func (s *Server) loopNotifyRequester(ctx context.Context, e ledger.Entry, text s
 	}
 	var target *herdr.AgentInfo
 	found := false
-	if to != nil {
+	if to != nil && s.directOK(to, s.entryProject(e)) {
 		for i := range agents {
 			a := agents[i]
 			if a.ID == to.AgentID && (to.Name == "" || a.Name == "" || a.Name == to.Name) {

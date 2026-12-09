@@ -92,13 +92,15 @@ func (s *roleStore) loadRetiredLocked() {
 	b, err := os.ReadFile(retiredPath(s.path))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("roles: %v", err)
+			log.Printf("roles: %v (agents are read-only while labels exist)", err)
+			s.broken = true
 		}
 		return
 	}
 	if err := json.Unmarshal(b, &s.retired); err != nil || s.retired == nil {
-		log.Printf("roles: parse %s: %v", retiredPath(s.path), err)
+		log.Printf("roles: parse %s: %v (agents are read-only while labels exist, until a role is saved)", retiredPath(s.path), err)
 		s.retired = map[string]retiredCoord{}
+		s.broken = true
 	}
 }
 
