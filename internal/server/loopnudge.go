@@ -493,6 +493,8 @@ func (s *Server) handleSetLoop(w http.ResponseWriter, r *http.Request) {
 		Loop  string `json:"loop"`
 		Every string `json:"every"`
 		Clear bool   `json:"clear"`
+		// Approved is the send guard's to-do for the loop text (sendguard.go).
+		Approved string `json:"approved"`
 	}
 	if !decodeBody(w, r, &b) {
 		return
@@ -504,6 +506,14 @@ func (s *Server) handleSetLoop(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.checkEntry(w, r, e) {
 		return
+	}
+	// The hub types the loop text into the worker on a timer: it is a
+	// prompt, so the send guard reads it.
+	if t := cleanLoop(b.Loop); !b.Clear && t != "" {
+		if f := s.checkText(callerOf(r), e.AgentID, orDefault(e.AgentName, e.AgentID)+" (loop text)", t, b.Approved); f != nil {
+			writeSideRefusal(w, f)
+			return
+		}
 	}
 	text, every := "", time.Duration(0)
 	if !b.Clear {

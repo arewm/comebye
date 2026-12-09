@@ -650,7 +650,11 @@ func (s *Server) checkSend(ctx context.Context, c caller, target *herdr.AgentInf
 				"; under the " + l.rule() + " rule a " + string(side) + "-side agent may not touch it" + sideAsk}
 		}
 	}
-	return s.checkText(c, text, approved)
+	to, toName := "handoff in "+dashIf(project), "a new worker (handoff) in "+dashIf(project)
+	if target != nil {
+		to, toName = target.ID, target.DisplayName()+" on "+target.Host
+	}
+	return s.checkText(c, to, toName, text, approved)
 }
 
 func sideWords(side Side, why string) string {
@@ -719,8 +723,11 @@ func (s *Server) sideGuard(next http.HandlerFunc) http.HandlerFunc {
 		}
 		targets := s.targetAgents(s.hostOf(r), r.PathValue("target"))
 		if len(targets) == 0 && text != "" {
-			// A target the hub does not see: the text is still guarded.
-			if f := s.checkSend(r.Context(), c, nil, "", text, approved, true); f != nil {
+			// A target the hub does not see: the text is still guarded (and
+			// an approval is bound to the target named).
+			unseen := herdr.AgentInfo{Host: s.hostOf(r), PaneID: r.PathValue("target")}
+			unseen.ID = unseen.Host + "/" + unseen.PaneID
+			if f := s.checkSend(r.Context(), c, &unseen, "", text, approved, true); f != nil {
 				writeSideRefusal(w, f)
 				return
 			}

@@ -693,19 +693,31 @@ well-meaning agent, not one that sets out to escape it.
 
 #### The send guard: force-pushes and filter deletes
 
-What an agent sends another agent (`comebye prompt`, `prompt --queue`, and a
-handoff's brief) may not grant a force-push (`--force`, `--force-with-lease`,
-`-f` on a `git push`, or "OK to force-push" in words) or hand over a
-`kubectl` (or `oc`) delete over a label filter (`-l`, `--selector`) or
-across all namespaces (`-A`, `--all-namespaces`), unless the user's approval
-is attached. The hub refuses it with `403 needs_approval`. The approval is
-a to-do the user answered in the app (a coordinator's relayed answer does
-not count) with `ok`, `ok 1`, `yes` or `approved`, in the last day; the
-sender passes its id with `--approved TODO_ID`. Text that states the rule
-passes: a clause that negates the wording ("never force-push", "do not use
-`--force`", "force-push is not allowed") is not a grant. The user's own
-prompts are not guarded. It runs in the same check as the side check, after
-it, with or without labels.
+What an agent sends another agent (`comebye prompt`, `prompt --queue`, a
+handoff's brief and `--loop` text, and `comebye loop set --text`) may not
+grant a force-push or a push that deletes remote history (`--force`,
+`--force-with-lease`, `-f` or `-fu` on a `git push`, a `+` refspec,
+`--mirror`, `--delete`, a `:branch` refspec, or "OK to force-push" in words)
+or hand over a `kubectl` (or `oc`) delete over a filter (`-l`, `--selector`,
+`--field-selector`), of all objects (`--all`), across all namespaces (`-A`,
+`--all-namespaces`), of a whole namespace (`delete ns`), or fed from a pipe
+(`… | xargs kubectl delete`), unless the user's approval is attached. The
+hub refuses it with `403 needs_approval` and files a decision to-do for the
+user that shows the exact text. Once the user answers that to-do ok in the
+app, the sender sends the same text to the same target again with
+`--approved TODO_ID`: the approval counts once, for that text, from that
+sender, to that target, within a day. Any other to-do does not count, and
+only the user answers it: an agent's answer (a coordinator relaying, or
+`--login` from an agent's pane) is refused.
+
+The rule is meant to be predictable rather than clever: lines ending in `\`
+are joined, each clause is read alone, and a clause passes only when the
+wording is negated right next to it (a negation among the five words before
+it, back to the nearest comma or "so", "then", "if", "but"; or "… is not
+allowed" after it). So "never force-push" and "do not use `--force`" pass,
+and "if the push is not a fast-forward, force-push it" does not. The user's
+own prompts are not guarded. It runs in the same check as the side check,
+after it, with or without labels.
 
 #### Making another coordinator
 

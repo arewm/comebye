@@ -1697,7 +1697,7 @@ func (o *handoffOpts) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.thinking, "thinking", "", "pi's thinking level (default: pi's own)")
 	fs.StringVar(&o.brief, "brief", "", "the brief: a markdown file, or - for stdin")
 	fs.StringVar(&o.plan, "plan", "", "join this plan (from `comebye plan create`)")
-	fs.StringVar(&o.approved, "approved", "", "the to-do the user answered ok in the app to allow what the brief grants (a force-push, a kubectl delete over a label filter or all namespaces); the hub refuses such a brief without it (needs_approval)")
+	fs.StringVar(&o.approved, "approved", "", "the to-do the hub filed when it refused this brief (needs_approval: it grants a force-push, or a kubectl delete over a label filter or all namespaces), once the user answered it ok in the app; it allows this exact brief once")
 	fs.Var(&o.after, "after", "wait for this earlier step of the plan (its id or branch; repeat or comma-separate) and start when it has reported")
 }
 
@@ -1846,7 +1846,7 @@ type promptOpts struct {
 
 func (o *promptOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
-	fs.StringVar(&o.approved, "approved", "", "the to-do the user answered ok in the app to allow what the text grants (a force-push, a kubectl delete over a label filter or all namespaces); the hub refuses such text without it (needs_approval)")
+	fs.StringVar(&o.approved, "approved", "", "the to-do the hub filed when it refused this text (needs_approval: it grants a force-push, or a kubectl delete over a label filter or all namespaces), once the user answered it ok in the app; it allows this exact text to this agent once")
 	fs.BoolVar(&o.queue, "queue", false, "hold the prompt on the hub and send it once the agent is idle with no question open (up to 2 hours) instead of failing; for a parked agent it is held up to 7 days and sent after it is resumed")
 }
 
@@ -3103,14 +3103,15 @@ func loopNote(e *Env, en apiEntry) string {
 }
 
 type loopOpts struct {
-	json        bool
-	every, text string
+	json                  bool
+	every, text, approved string
 }
 
 func (o *loopOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.json, "json", false, "machine-readable output")
 	fs.StringVar(&o.every, "every", "", "set: how often the hub sends it a pass, e.g. 1h or 90m (1m to 168h), counted from the end of the last pass; left out, no passes, only the default loop nudge (10 minutes idle)")
 	fs.StringVar(&o.text, "text", "", "set: what one pass does, sent as the pass prompt (left out, its handoff's --loop text, else a generic line)")
+	fs.StringVar(&o.approved, "approved", "", "set: the to-do the hub filed when it refused this text (needs_approval: it grants a force-push, or a kubectl delete over a filter), once the user answered it ok in the app")
 }
 
 var loopSpec = &cmdSpec{
@@ -3118,13 +3119,13 @@ var loopSpec = &cmdSpec{
 	summary:      "register a running worker (handoff id, worker name or branch) as a standing loop that runs a pass every D (e.g. an hourly steward): the hub sends it the loop text as a prompt each time a pass is due, D after the last pass ended (never while one runs or is still queued), so the worker schedules nothing itself (no ScheduleWakeup or cron; pi workers can loop too). Its pass ends are \"between passes\", not finished, so no finished notice goes out and the sweep leaves it alone. clear takes the loop off and stops the passes",
 	flags:        func(fs *flag.FlagSet) { new(loopOpts).bind(fs) },
 	common:       []string{"json"},
-	placeholders: map[string]string{"every": "DURATION", "text": "TEXT"},
+	placeholders: map[string]string{"every": "DURATION", "text": "TEXT", "approved": "TODO_ID"},
 	examples: []string{
 		`comebye loop set steward --every 1h --text "run a steward pass"`,
 		`comebye loop clear hd0123456789`,
 	},
 	verbs: []verbSpec{
-		{name: "set", args: "WORKER", summary: "make the worker (a handoff id, worker name or branch; see `comebye ledger`) a loop worker", flags: []string{"every", "text"},
+		{name: "set", args: "WORKER", summary: "make the worker (a handoff id, worker name or branch; see `comebye ledger`) a loop worker", flags: []string{"every", "text", "approved"},
 			examples: []string{`comebye loop set steward --every 1h --text "run a steward pass"`, `comebye loop set feat/watch-pr`}},
 		{name: "clear", args: "WORKER", summary: "take the loop off: its next pass end finishes it as usual",
 			examples: []string{`comebye loop clear steward`}},
@@ -3154,6 +3155,9 @@ func cmdLoop(e *Env, args []string) error {
 			}
 		}
 		body["every"], body["loop"] = *every, *text
+		if o.approved != "" {
+			body["approved"] = o.approved
+		}
 	}
 	c, err := newClient(e)
 	if err != nil {

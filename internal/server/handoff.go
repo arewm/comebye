@@ -400,7 +400,13 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 	// may the worker it asks for (its host and model).
 	origin := s.repoOrigin(r.Context(), b.Host, b.Repo)
 	project := s.projectKey(filepath.Base(filepath.Clean(b.Repo)), origin)
-	if f := s.checkSend(r.Context(), callerOf(r), nil, project, b.Brief, b.Approved, true); f != nil {
+	// The brief and the loop text (typed into the worker on a timer) are
+	// both what the coordinator sends it: the send guard reads them together.
+	guarded := b.Brief
+	if l := cleanLoop(b.Loop); l != "" {
+		guarded += "\n\nLoop text (sent on a timer): " + l
+	}
+	if f := s.checkSend(r.Context(), callerOf(r), nil, project, guarded, b.Approved, true); f != nil {
 		writeSideRefusal(w, f)
 		return
 	}

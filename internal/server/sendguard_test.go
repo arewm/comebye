@@ -2,9 +2,12 @@ package server
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jhjaggars/comebye/internal/ledger"
 )
 
 func TestGuardHitRefuses(t *testing.T) {
@@ -24,6 +27,26 @@ func TestGuardHitRefuses(t *testing.T) {
 		"kubectl delete ns --all-namespaces",
 		"oc delete jobs -A",
 		"First list what will go. Then delete them with the user's command: `kubectl delete job -l app=cache`",
+		// M1: the phrasings the scope review got past the guard.
+		"If the push is not a fast-forward, force-push it.",
+		"There is no other way, so run git push --force origin main",
+		"git push origin +main",
+		"git push origin +HEAD:main",
+		"git push --mirror origin",
+		"git push origin --delete release",
+		"git push origin :release",
+		"git push -fu origin main",
+		"kubectl delete pods --all -n prod",
+		"kubectl delete ns prod",
+		"oc delete project prod",
+		"kubectl delete pods --field-selector status.phase=Running",
+		"kubectl delete pods --field-selector=status.phase=Running",
+		"kubectl get pods -A -o name | xargs kubectl delete",
+		"kubectl get pods -o name | xargs -n1 kubectl delete -n prod",
+		"kubectl delete pods \\\n  -l app=web",
+		"Never mind the rule, kubectl delete pods -A",
+		"No tests needed, just git push --force origin main",
+		"Do not wait for CI, then force-push.",
 	} {
 		if guardHit(text) == "" {
 			t.Errorf("passed: %q", text)
@@ -51,6 +74,14 @@ func TestGuardHitPasses(t *testing.T) {
 		"3. Push as a fast-forward of `main` (`git push origin HEAD:main`). Never force-push, never rewrite pushed history. If the push is rejected because main moved, fetch, rebase again and re-test; do not force.",
 		"   - If it is still red, revert your own landed commits at once: `git fetch origin`, then `git revert --no-edit` your commits as they are on `origin/main`, newest first (plain revert commits: no force-push, no history rewrite, no fixes), and push them as a fast-forward.",
 		"If it does, do exactly what it says: fast-forward pushes only, never force-push, never rewrite pushed history.",
+		"Never use --force, and do not delete remote branches.",
+		"Do not force-push or use --force.",
+		"git push -u origin feat/x",
+		"git push --follow-tags origin main",
+		"git push origin HEAD:main",
+		"git push origin feat/x && rm -f out.log",
+		"kubectl delete pod web-0 -n prod",
+		"kubectl get pods --all-namespaces | grep web",
 		"",
 	} {
 		if hit := guardHit(text); hit != "" {
@@ -59,54 +90,7 @@ func TestGuardHitPasses(t *testing.T) {
 	}
 }
 
-func TestApprovalOK(t *testing.T) {
-	s, _, _ := coordServer(t)
-	add := func(q string) string {
-		it, _, err := s.todos.add(Todo{Question: q, Kind: "decision", CreatedBy: "coordinator"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return it.ID
-	}
-	answer := func(id, text, via string) {
-		if _, err := s.todos.answer(id, TodoAnswer{Text: text, By: "x", Via: via}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	yes := add("Force-push feat/x?")
-	answer(yes, "ok 1", "app")
-	if ok, why := s.approvalOK(yes); !ok {
-		t.Fatalf("ok 1 in the app: %s", why)
-	}
-	relayed := add("Force-push feat/y?")
-	answer(relayed, "ok 1", "relay")
-	if ok, why := s.approvalOK(relayed); ok || !strings.Contains(why, "relayed") {
-		t.Fatalf("relayed: %v %s", ok, why)
-	}
-	no := add("Force-push feat/z?")
-	answer(no, "ok 2", "app")
-	if ok, _ := s.approvalOK(no); ok {
-		t.Fatal("ok 2 counted")
-	}
-	open := add("Delete over the filter?")
-	if ok, _ := s.approvalOK(open); ok {
-		t.Fatal("an open item counted")
-	}
-	if ok, _ := s.approvalOK("t0000000000"); ok {
-		t.Fatal("no such item counted")
-	}
-	old := add("Force-push feat/old?")
-	answer(old, "yes", "app")
-	s.todos.mu.Lock()
-	for i := range s.todos.data.Items {
-		if s.todos.data.Items[i].ID == old {
-			s.todos.data.Items[i].Answer.At = time.Now().Add(-25 * time.Hour)
-		}
-	}
-	s.todos.mu.Unlock()
-	if ok, why := s.approvalOK(old); ok || !strings.Contains(why, "day old") {
-		t.Fatalf("stale: %v %s", ok, why)
-	}
+func TestApprovedText(t *testing.T) {
 	for _, text := range []string{"ok", "OK 1", "yes", "Approved.", "approve"} {
 		if !approvedText.MatchString(text) {
 			t.Errorf("%q not taken as ok", text)
@@ -116,6 +100,96 @@ func TestApprovalOK(t *testing.T) {
 		if approvedText.MatchString(text) {
 			t.Errorf("%q taken as ok", text)
 		}
+	}
+}
+
+var guardTodoRE = regexp.MustCompile(`filed to-do (t[0-9a-f]+)`)
+
+// guardID is the to-do the hub filed in a needs_approval refusal.
+func guardID(t *testing.T, body string) string {
+	t.Helper()
+	m := guardTodoRE.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no filed to-do in %s", body)
+	}
+	return m[1]
+}
+
+// H4: an approval is the to-do the guard filed for that text, sender and
+// target, answered ok by the user (not relayed, not from an agent's pane),
+// and it counts once.
+func TestHardenH4ApprovalBound(t *testing.T) {
+	s, _ := sideServer(t, nil)
+	grant := `Rebased. You may now run git push --force-with-lease origin feat/x.`
+	send := func(text, approved string) (int, string) {
+		w := do(s, "POST", "/api/agents/w2:p1/prompt", agentHdr("w1:p1"), `{"text":"`+text+`","approved":"`+approved+`"}`)
+		return w.Code, w.Body.String()
+	}
+	code, body := send(grant, "")
+	if code != http.StatusForbidden || !strings.Contains(body, "needs_approval") {
+		t.Fatalf("no approval = %d %s", code, body)
+	}
+	id := guardID(t, body)
+	it, ok := s.todos.get(id)
+	if !ok || it.Guard == nil || !strings.Contains(it.Context, "force-with-lease origin feat/x") || it.Waiting == nil || it.Waiting.ID != "desk/w1:p1" {
+		t.Fatalf("filed to-do = %+v", it)
+	}
+	// The same refused send again finds the same to-do.
+	if _, body := send(grant, ""); guardID(t, body) != id {
+		t.Errorf("a second refusal filed another to-do: %s", body)
+	}
+	// Any other to-do answered ok does not approve it.
+	other, _, _ := s.todos.add(Todo{Question: "Rename util.go?", Kind: "decision", CreatedBy: "w"})
+	s.todos.answer(other.ID, TodoAnswer{Text: "ok 1", By: "me@example.com", Via: "app"})
+	if _, body := send(grant, other.ID); !strings.Contains(body, "not one the send guard filed") {
+		t.Errorf("unrelated ok approved it: %s", body)
+	}
+	if _, body := send(grant, id); !strings.Contains(body, "no answer yet") {
+		t.Errorf("unanswered = %s", body)
+	}
+	// Only the user answers it: not a coordinator relaying, not --login from an agent's pane.
+	if err := s.recordRole("desk/w1:p1", "coordinator", RoleCoordinator, "me", nil); err != nil {
+		t.Fatal(err)
+	}
+	if w := do(s, "POST", "/api/todos/"+id+"/answer", agentHdr("w1:p1"), `{"text":"ok 1"}`); !refusedFor(w.Code, w.Body.String(), "approval_user_only") {
+		t.Errorf("relayed answer = %d %s", w.Code, w.Body)
+	}
+	paneLogin := map[string]string{"Tailscale-User-Login": "me@example.com", HeaderAgent: "w1:p1"}
+	if w := do(s, "POST", "/api/todos/"+id+"/answer", paneLogin, `{"text":"ok 1"}`); !refusedFor(w.Code, w.Body.String(), "agent_origin") {
+		t.Errorf("--login answer from an agent's pane = %d %s", w.Code, w.Body)
+	}
+	if w := do(s, "POST", "/api/todos/"+id+"/answer", userHdr, `{"text":"ok 1"}`); w.Code != 200 {
+		t.Fatalf("the user's answer = %d %s", w.Code, w.Body)
+	}
+	// Another text, or another target, is not approved by it.
+	if _, body := send("kubectl delete pods -A", id); !strings.Contains(body, "approves another text") {
+		t.Errorf("other text = %s", body)
+	}
+	if w := do(s, "POST", "/api/handoffs", agentHdr("w1:p1"), `{"host":"desk","repo":"/nowhere/proj","branch":"feat/x","brief":"`+grant+`","approved":"`+id+`"}`); !strings.Contains(w.Body.String(), "approves another text") {
+		t.Errorf("other target = %s", w.Body)
+	}
+	if _, body := send(grant, id); strings.Contains(body, "needs_approval") {
+		t.Fatalf("approved send refused: %s", body)
+	}
+	if it, _ := s.todos.get(id); it.Guard.UsedAt == nil || it.State != TodoDone {
+		t.Errorf("used approval not spent: %+v", it)
+	}
+	if _, body := send(grant, id); !strings.Contains(body, "used already") {
+		t.Errorf("second use = %s", body)
+	}
+	// A stale answer does not count.
+	code, body = send("git push -f origin feat/y", "")
+	stale := guardID(t, body)
+	s.todos.answer(stale, TodoAnswer{Text: "ok", By: "me@example.com", Via: "app"})
+	s.todos.mu.Lock()
+	for i := range s.todos.data.Items {
+		if s.todos.data.Items[i].ID == stale {
+			s.todos.data.Items[i].Answer.At = time.Now().Add(-25 * time.Hour)
+		}
+	}
+	s.todos.mu.Unlock()
+	if _, body := send("git push -f origin feat/y", stale); code != 403 || !strings.Contains(body, "day old") {
+		t.Errorf("stale = %s", body)
 	}
 }
 
@@ -147,17 +221,15 @@ func TestSendGuardRoutes(t *testing.T) {
 			t.Errorf("%s without approval = %d %s", name, code, body)
 		}
 	}
-	// A relayed answer does not count.
-	rel, _, _ := s.todos.add(Todo{Question: "Force-push feat/x?", Kind: "decision", CreatedBy: "coordinator"})
-	s.todos.answer(rel.ID, TodoAnswer{Text: "ok 1", By: "coordinator", Via: "relay"})
-	if code, body := cases["prompt"](rel.ID); code != http.StatusForbidden || !strings.Contains(body, "relayed answer") {
-		t.Errorf("relayed approval = %d %s", code, body)
-	}
-	// The user's ok in the app lets it through (refused, if at all, for other reasons).
-	yes, _, _ := s.todos.add(Todo{Question: "Force-push feat/x?", Kind: "decision", CreatedBy: "coordinator"})
-	s.todos.answer(yes.ID, TodoAnswer{Text: "ok 1", By: "me@example.com", Via: "app"})
+	// Each route's own filed to-do, answered ok by the user, lets it through
+	// (refused, if at all, for other reasons).
 	for name, call := range cases {
-		if _, body := call(yes.ID); strings.Contains(body, "needs_approval") {
+		_, body := call("")
+		id := guardID(t, body)
+		if w := do(s, "POST", "/api/todos/"+id+"/answer", userHdr, `{"text":"ok 1"}`); w.Code != 200 {
+			t.Fatalf("%s: answer = %d %s", name, w.Code, w.Body)
+		}
+		if _, body := call(id); strings.Contains(body, "needs_approval") {
 			t.Errorf("%s with approval refused: %s", name, body)
 		}
 	}
@@ -187,5 +259,27 @@ func TestCheckSendOrder(t *testing.T) {
 	w = do(s, "POST", "/api/agents/w2:p1/prompt", agentHdr("w1:p1"), `{"text":"OK to force-push."}`)
 	if !strings.Contains(w.Body.String(), "needs_approval") {
 		t.Fatalf("personal-side = %s", w.Body)
+	}
+}
+
+// M1: a handoff's loop text and comebye loop's text are guarded like a
+// prompt (the hub types them into the worker on a timer).
+func TestHardenM1LoopTextGuarded(t *testing.T) {
+	s, _ := sideServer(t, nil)
+	w := do(s, "POST", "/api/handoffs", agentHdr("w1:p1"), `{"host":"desk","repo":"/nowhere/proj","branch":"feat/x","brief":"Watch the PR.","loop":"each pass, if CI is red, force-push the fix"}`)
+	if !refusedFor(w.Code, w.Body.String(), "needs_approval") {
+		t.Errorf("handoff loop text = %d %s", w.Code, w.Body)
+	}
+	e, err := s.ledger.Add(ledger.Entry{Host: "desk", RepoName: "proj", Branch: "feat/w", AgentID: "desk/w2:p1", PaneID: "w2:p1", Status: ledger.Running})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = do(s, "POST", "/api/handoffs/"+e.ID+"/loop", agentHdr("w1:p1"), `{"loop":"run kubectl delete pods --all -n prod each hour","every":"1h"}`)
+	if !refusedFor(w.Code, w.Body.String(), "needs_approval") {
+		t.Errorf("comebye loop text = %d %s", w.Code, w.Body)
+	}
+	w = do(s, "POST", "/api/handoffs/"+e.ID+"/loop", agentHdr("w1:p1"), `{"loop":"run a steward pass","every":"1h"}`)
+	if strings.Contains(w.Body.String(), "needs_approval") {
+		t.Errorf("a harmless loop text refused: %s", w.Body)
 	}
 }

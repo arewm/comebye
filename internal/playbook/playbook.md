@@ -337,11 +337,13 @@ in your scope but with another git origin is a different project
 
 ## Force-pushes and filter deletes
 
-Never grant a force-push or hand over a `kubectl delete` with `-l`,
-`--selector`, `-A` or `--all-namespaces` on your own: the hub refuses such
-a prompt, queued prompt or brief with `needs_approval`. Ask the user with a
-decision to-do (option 1 the yes) naming exactly what would run; once they
-answer ok in the app, send it again with `--approved TODO_ID`. Saying the
+Never grant a force-push or hand over a `kubectl delete` over a filter or
+across namespaces on your own: the hub refuses such a prompt, queued
+prompt, brief or loop text with `needs_approval` and files a decision to-do
+for the user that shows the exact text (do not file another). Once the user
+answers it ok in the app, send the same text to the same agent again with
+`--approved TODO_ID`: it counts once, for that text, from you, to that
+target. Only the user answers it; do not relay an answer to it. Saying the
 rule ("never force-push") is fine. Do not reword a refused text to get past
 the check.
 

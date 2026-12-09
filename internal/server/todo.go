@@ -176,6 +176,9 @@ type Todo struct {
 	ReviewOf string      `json:"review_of,omitempty"`
 	// Relay is where the hub's own relay of the answer stands (relay.go).
 	Relay *TodoRelay `json:"relay,omitempty"`
+	// Guard is set on the to-do the send guard filed (sendguard.go): its
+	// ok approves one send of one text, and only the user gives it.
+	Guard *TodoGuard `json:"guard,omitempty"`
 }
 
 // earlyPending: an open set with a decision settled ahead of Submit whose
@@ -948,6 +951,9 @@ func (s *Server) handleTodoAnswer(w http.ResponseWriter, r *http.Request) {
 	via := "app"
 	if callerOf(r).agent() {
 		via = "relay"
+	}
+	if it, ok := s.todos.get(r.PathValue("id")); ok && it.Guard != nil && !s.guardAnswerOK(w, r) {
+		return
 	}
 	if s.answerLabelsTodo(w, r, text) { // the labels proposal (labelpropose.go)
 		return
