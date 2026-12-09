@@ -129,8 +129,8 @@ func (s *Server) readGate(w http.ResponseWriter, r *http.Request) bool {
 	if why == "" {
 		return true
 	}
-	writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "agent_origin", "message": "refused: reading as the user (--login) is the user's alone, and this request " + why +
-		". Agents read with their own token and see what their scope allows; drop --login. The user can read from a shell that is not an agent's, or in the app."})
+	writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "agent_origin", "message": "refused: acting as the user (--login) is the user's alone, reads included, and this request " + why +
+		". Agents read with their own token (drop --login) and must not change labels, scopes or settings: ask the user (comebye todo add). The user can run the command from a shell that is not an agent's, or use the app."})
 	return false
 }
 

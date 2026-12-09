@@ -721,7 +721,7 @@ func TestReadGateRefusesAgentPanes(t *testing.T) {
 	}
 	// A write that is not a read is not the read gate's (agentOrigin and
 	// the route's own rules decide).
-	if w := do(s, "POST", "/api/todos", with("", ""), `{"question":"q?"}`); strings.Contains(w.Body.String(), "reading as the user") {
+	if w := do(s, "POST", "/api/todos", with("", ""), `{"question":"q?"}`); strings.Contains(w.Body.String(), "reads included") {
 		t.Errorf("a write went through the read gate: %d %s", w.Code, w.Body)
 	}
 	s.connPane = func(*http.Request) ([]string, int) { return nil, 0 }

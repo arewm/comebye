@@ -28,7 +28,7 @@ func (h *loginHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	user := r.Header.Get("Tailscale-User-Login") != ""
 	if user && (h.refuseAll || h.refusePane != "" && r.Header.Get(headerAgent) == h.refusePane) {
 		w.WriteHeader(http.StatusForbidden)
-		io.WriteString(w, `{"code":"agent_origin","message":"refused: reading as the user (--login) is the user's alone, and this request was made from agent pane `+h.refusePane+`"}`)
+		io.WriteString(w, `{"code":"agent_origin","message":"refused: acting as the user (--login) is the user's alone, reads included, and this request was made from agent pane `+h.refusePane+`"}`)
 		return
 	}
 	if !user {
