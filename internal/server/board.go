@@ -97,7 +97,8 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	for _, a := range agents {
 		live[a.ID] = a
 	}
-	entries := s.ledger.Entries()
+	rs := s.readScopeOf(r) // scope: only what the caller may read (scopereads.go)
+	entries := filterOf(rs, s.ledger.Entries(), rs.entry)
 	byAgent := map[string]ledger.Entry{}
 	for _, e := range entries {
 		if e.AgentID != "" {
@@ -106,7 +107,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	}
 	var todos []Todo
 	if s.todos != nil {
-		todos = s.todos.list("")
+		todos = rs.todos(s.todos.list(""))
 	}
 
 	lane := func(key, name, rule string) *BoardLane {
@@ -127,7 +128,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 	pagesOf := map[string][]PageRef{}
 	if s.pages != nil {
 		for _, p := range s.pages.list() {
-			if p.Handoff != "" {
+			if p.Handoff != "" && rs.page(p) {
 				pagesOf[p.Handoff] = append(pagesOf[p.Handoff], PageRef{ID: p.ID, Title: p.Title})
 			}
 		}
@@ -263,7 +264,7 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 
 	view.At = now.UTC()
 	view.Lanes = []BoardLane{*needs, *running, *waiting, *landing, *reports, *landed}
-	if l := s.hubDidLane(now); l != nil {
+	if l := s.hubDidLane(now, rs); l != nil {
 		view.Lanes = append(view.Lanes, *l)
 	}
 	writeJSON(w, view)
@@ -272,10 +273,10 @@ func (s *Server) handleBoard(w http.ResponseWriter, r *http.Request) {
 // hubDidLane is the "Hub did" lane: what the hub handled itself in the last
 // 24 hours (events.go), as a count and the newest lines. Nil when there is
 // nothing, so a quiet day shows no lane.
-func (s *Server) hubDidLane(now time.Time) *BoardLane {
-	evs := s.events.query(now.Add(-hubDidWindow), nil, 0)
+func (s *Server) hubDidLane(now time.Time, rs *readScope) *BoardLane {
+	evs := rs.events(s.events.query(now.Add(-hubDidWindow), nil, 0))
 	line, lineAt, haveLine := "", time.Time{}, false
-	if s.sweeps != nil && s.ledger != nil {
+	if s.sweeps != nil && s.ledger != nil && rs.project("") { // the sweep's line names sessions of every project
 		line, lineAt, haveLine = s.sweepBoardLine()
 	}
 	if len(evs) == 0 && !haveLine {

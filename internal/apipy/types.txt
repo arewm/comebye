@@ -489,6 +489,7 @@ Page  (server.Page)  One published page and its kept versions.
   host str
   tagged bool
   handoff str
+  project str             What the Page is about, set at its first publish from the handoff it names, else the publisher's worktree (its repository's name, as the ledger's RepoName):...
   created_at time
   updated_at time
   version int             The newest

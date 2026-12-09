@@ -129,10 +129,11 @@ func (s *Server) handleParkedAll(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 	hosts := s.fetchParkedAll(ctx)
+	rs := s.readScopeOf(r) // scope: only what the caller may read
 	for i := range hosts {
 		only := []park.Record{}
 		for _, rec := range hosts[i].Parked {
-			if rec.Parked() {
+			if rec.Parked() && rs.parked(rec) {
 				only = append(only, rec)
 			}
 		}

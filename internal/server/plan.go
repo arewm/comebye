@@ -144,7 +144,7 @@ func (s *Server) handleListPlans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.observeLedger(s.fleet.Agents())
-	writeJSON(w, map[string]any{"plans": s.planViews()})
+	writeJSON(w, map[string]any{"plans": s.readScopeOf(r).plans(s.planViews())})
 }
 
 func (s *Server) handleGetPlan(w http.ResponseWriter, r *http.Request) {
@@ -153,11 +153,12 @@ func (s *Server) handleGetPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	s.observeLedger(s.fleet.Agents())
 	p, ok := s.ledger.GetPlan(r.PathValue("id"))
-	if !ok {
+	rs := s.readScopeOf(r)
+	if !ok || !rs.plan(s.planViewOf(p)) {
 		writeJSONStatus(w, http.StatusNotFound, map[string]string{"code": "unknown_plan", "message": "no such plan"})
 		return
 	}
-	writeJSON(w, map[string]any{"plan": s.planViewOf(p)})
+	writeJSON(w, map[string]any{"plan": rs.planView(s.planViewOf(p))})
 }
 
 // evalPlans settles plans and tells the user, once per settling.

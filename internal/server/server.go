@@ -702,8 +702,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/agents/{target}/file", s.authAgent(s.sideGuard(s.handlePanelFile)))
 	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/diff", s.authAgent(s.sideGuard(s.handlePanelDiff)))
 	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/file", s.authAgent(s.sideGuard(s.handlePanelFile)))
-	s.mux.HandleFunc("GET /api/agents/{target}/panel/events", s.authAgent(s.handlePanelEvents))
-	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/panel/events", s.authAgent(s.handlePanelEvents))
+	s.mux.HandleFunc("GET /api/agents/{target}/panel/events", s.authAgent(s.sideGuard(s.handlePanelEvents)))
+	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/panel/events", s.authAgent(s.sideGuard(s.handlePanelEvents)))
 	s.mux.HandleFunc("POST /api/show", s.authAgent(s.handleShow))
 	s.mux.HandleFunc("GET /api/panel/diff", s.auth(s.handlePanelHost("diff")))
 	s.mux.HandleFunc("GET /api/panel/file", s.auth(s.handlePanelHost("file")))
@@ -746,7 +746,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/park/pin", s.auth(s.handleParkPin))
 	s.mux.HandleFunc("POST /api/hosts/{host}/park/pin", s.auth(s.onHostLaunch("park-pin", s.handleParkPin)))
 	s.mux.HandleFunc("GET /api/parked/all", s.authAgent(s.handleParkedAll))
-	s.mux.HandleFunc("GET /api/hosts/{host}/parked", s.authAgent(s.onHostLaunch("parked", s.handleParked)))
+	s.mux.HandleFunc("GET /api/hosts/{host}/parked", s.authAgent(s.parkedOnHost(s.onHostLaunch("parked", s.handleParked))))
 	s.mux.HandleFunc("GET /api/hosts/{host}/repos", s.auth(s.onHostLaunch("repos", s.handleRepos)))
 	s.mux.HandleFunc("GET /api/hosts/{host}/checks", s.auth(s.onHostLaunch("checks", s.handleChecks)))
 	// A finished test run's log on a test VM (testrunlog.go): the user's, like the reads above.
@@ -939,11 +939,12 @@ func isLoopbackAddr(addr string) bool {
 // handleAgents returns the current agent list (every host's, on a hub)
 // and each host's status. It is served from cache and never dials.
 func (s *Server) handleAgents(w http.ResponseWriter, r *http.Request) {
+	rs := s.readScopeOf(r) // scope: only the agents the caller may read
 	if fullRecords(r) && !callerOf(r).tagged {
-		writeJSON(w, map[string]any{"agents": s.withBackground(s.fleet.Agents()), "hosts": s.fleet.Hosts()})
+		writeJSON(w, map[string]any{"agents": rs.fullAgents(s.withBackground(s.fleet.Agents())), "hosts": s.fleet.Hosts()})
 		return
 	}
-	writeJSON(w, agentsView{Agents: s.slimAgents(s.fleet.Agents()), Hosts: slimHosts(s.fleet.Hosts())})
+	writeJSON(w, agentsView{Agents: rs.slimAgents(s.slimAgents(s.fleet.Agents())), Hosts: slimHosts(s.fleet.Hosts())})
 }
 
 // fullRecords reports whether the caller (a hub reading a peer) asked for

@@ -858,6 +858,10 @@ func (s *Server) handleTodoAdd(w http.ResponseWriter, r *http.Request) {
 		// A duplicate another caller's item matched: the id says enough.
 		out = Todo{ID: out.ID, State: out.State, Question: out.Question}
 	}
+	if dup && !s.readScopeOf(r).todo(out) {
+		// Scope: a duplicate of an item the caller may not read says only that.
+		out = Todo{ID: out.ID, State: out.State, Question: out.Question}
+	}
 	resp := map[string]any{"todo": out, "duplicate": dup}
 	if !dup && len(opts) == 0 && looksLikeChoices(b.Context) {
 		resp["hint"] = "the context has a numbered list: pass each choice as --option \"label|detail\" (and --recommend N) so the app shows exact buttons"
@@ -888,6 +892,9 @@ func (s *Server) handleTodoList(w http.ResponseWriter, r *http.Request) {
 	if c := callerOf(r); c.tagged {
 		items, active = taggedTodos(items, c.host), taggedTodos(active, c.host)
 	}
+	if rs := s.readScopeOf(r); rs != nil { // scope: only what the caller may read
+		items, active = rs.todos(items), rs.todos(active)
+	}
 	open, answered := 0, 0
 	for _, it := range active {
 		if it.State == TodoOpen {
@@ -904,7 +911,7 @@ func (s *Server) handleTodoGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	it, ok := s.todos.get(r.PathValue("id"))
-	if c := callerOf(r); !ok || (c.tagged && !todoVisible(it, c.host)) {
+	if c := callerOf(r); !ok || (c.tagged && !todoVisible(it, c.host)) || !s.readScopeOf(r).todo(it) {
 		todoErr(w, errTodoNotFound)
 		return
 	}

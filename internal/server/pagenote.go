@@ -31,7 +31,7 @@ func (s *Server) handlePageNote(w http.ResponseWriter, r *http.Request) {
 	}
 	who := s.pageCaller(r)
 	p, ok := s.pages.get(r.PathValue("id"))
-	if !ok {
+	if !ok || !who.sees(p) {
 		pageErr(w, errPageNotFound)
 		return
 	}

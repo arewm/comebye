@@ -106,11 +106,17 @@ type Page struct {
 	// By is the publisher as the user reads it; Agent is its fleet id
 	// ("host/pane"), empty when the user published it; Host is where it
 	// ran. All three come from the authenticated caller.
-	By      string    `json:"by"`
-	Agent   string    `json:"agent,omitempty"`
-	Host    string    `json:"host,omitempty"`
-	Tagged  bool      `json:"tagged,omitempty"`
-	Handoff string    `json:"handoff,omitempty"`
+	By      string `json:"by"`
+	Agent   string `json:"agent,omitempty"`
+	Host    string `json:"host,omitempty"`
+	Tagged  bool   `json:"tagged,omitempty"`
+	Handoff string `json:"handoff,omitempty"`
+	// Project is what the Page is about, set at its first publish from the
+	// handoff it names, else the publisher's worktree (its repository's
+	// name, as the ledger's RepoName): what scope filters Pages by. "" for a
+	// Page the user published, or one from before Pages had a project; only
+	// a reader with scope all reads those (scopereads.go).
+	Project string    `json:"project,omitempty"`
 	Created time.Time `json:"created_at"`
 	Updated time.Time `json:"updated_at"`
 	Version int       `json:"version"` // the newest
@@ -134,6 +140,8 @@ type pageWho struct {
 	tagged bool
 	user   bool
 	coord  bool
+	// rs is what the caller may read under scope (nil: everything).
+	rs *readScope
 }
 
 func (w pageWho) rateKey() string {
@@ -278,9 +286,11 @@ var (
 // pageIn is one publish.
 type pageIn struct {
 	ID, Key, Title, Kind, Handoff string
-	Body                          []byte
-	IfVersion                     *int
-	Session                       *PageSession
+	// Project is the publisher's project; it is kept from the first publish.
+	Project   string
+	Body      []byte
+	IfVersion *int
+	Session   *PageSession
 }
 
 // publish stores a new page, or a new version of the page named by id or
@@ -364,6 +374,9 @@ func (st *pageStore) publish(in pageIn, who pageWho) (out Page, created bool, er
 	}
 	if in.Handoff != "" {
 		p.Handoff = in.Handoff
+	}
+	if p.Project == "" {
+		p.Project = in.Project
 	}
 	hasScript := in.Kind == "html" && pageHasScript(in.Body)
 	p.History = append(p.History, PageVersion{N: p.Version, Kind: in.Kind, Size: p.Size, At: now, Session: in.Session, Script: &hasScript})
@@ -604,7 +617,7 @@ func (s *Server) pageCaller(r *http.Request) pageWho {
 	if host == "" {
 		host = s.fleet.LocalName()
 	}
-	return pageWho{by: s.by(r, ""), agent: c.agentRef(), host: host, tagged: c.tagged, coord: !c.tagged && s.callerIsCoordinator(c)}
+	return pageWho{by: s.by(r, ""), agent: c.agentRef(), host: host, tagged: c.tagged, coord: !c.tagged && s.callerIsCoordinator(c), rs: s.readScopeOf(r)}
 }
 
 func pageErr(w http.ResponseWriter, err error) {
@@ -725,6 +738,16 @@ func (s *Server) handlePageCreate(w http.ResponseWriter, r *http.Request) {
 		in.Kind = sniffKind(in.Body)
 	}
 	in.Session = s.pageSession(r)
+	in.Project = s.pageProject(r, in.Handoff)
+	if rs := s.readScopeOf(r); rs != nil {
+		// A new version of a Page the caller may not read: as if there were none.
+		for _, p := range s.pages.list() {
+			if ((in.ID != "" && p.ID == in.ID) || (in.ID == "" && in.Key != "" && p.Key == in.Key)) && !rs.page(p) {
+				pageErr(w, errPageNotFound)
+				return
+			}
+		}
+	}
 	p, created, err := s.pages.publish(in, s.pageCaller(r))
 	if err != nil {
 		if errors.Is(err, errPageConflict) {
@@ -746,9 +769,10 @@ func (s *Server) handlePageCreate(w http.ResponseWriter, r *http.Request) {
 	writeJSONStatus(w, status, m)
 }
 
-// visibleTo: the user and ordinary agents see every page's metadata; a
-// tagged node only its own host's.
-func (w pageWho) sees(p Page) bool { return !w.tagged || sameHost(p.Host, w.host) }
+// sees: the user and ordinary agents see every page's metadata; a tagged
+// node only its own host's; and under scope, an agent only the Pages of
+// projects it reads (scopereads.go).
+func (w pageWho) sees(p Page) bool { return (!w.tagged || sameHost(p.Host, w.host)) && w.rs.page(p) }
 
 // handlePageList: GET /api/pages[?mine=1][&handoff=ID].
 func (s *Server) handlePageList(w http.ResponseWriter, r *http.Request) {

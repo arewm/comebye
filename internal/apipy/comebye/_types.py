@@ -721,6 +721,7 @@ class Page(Record):
         "host": ("host", "str"),
         "tagged": ("tagged", "bool"),
         "handoff": ("handoff", "str"),
+        "project": ("project", "str"),
         "created_at": ("created_at", "time"),
         "updated_at": ("updated_at", "time"),
         "version": ("version", "int"),

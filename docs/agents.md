@@ -545,6 +545,25 @@ looks only at workers in its scope and lists the rest as skipped ("outside
 your scope"); a read-only one may run `sweep --dry-run` but not mark. Filing
 its own to-do (how it asks the user) is never refused.
 
+Reads are filtered, not refused: a scoped coordinator (or a worker of one, or
+any work-side agent) sees only what it may read on the ledger, the board, the
+log, the to-do list, `coordinator list` (every coordinator is listed, with
+only the handoffs, to-dos and plans you may read), `comebye agents` (a
+coordinator out of scope keeps only its name, host and status), plans, the
+prompt and landing queues, archived and parked sessions, Pages, and `comebye
+recall` (sessions and threads of other projects are left out). The
+coordinator's digest reads the same lists. One item asked for by id answers
+as if it did not exist (`todo show`, `pages show`, `plan show`, `recall
+show`), or `403 out_of_scope` like a transcript (`comebye inspect`, a hub
+check). `comebye usage` covers every project, so a coordinator limited to
+some names one (`--project`). A handoff `--after` a step you may not read is
+refused, since that step's report would go into the new worker's prompt. A
+Page takes its project when it is first published: the handoff it names,
+else the publisher's worktree. Things about no project (a Page the user
+published, or one from before Pages had a project; a to-do about no agent; a
+hub event about several sessions) are read only with scope `all` (or, for an
+agent with no scope of its own, from the personal side).
+
 ```sh
 comebye coordinator new mac-work --host office-mac --scope work --login you@example.com
 comebye coordinator scope mac-work project:web-app,project:api --login you@example.com

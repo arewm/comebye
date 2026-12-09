@@ -717,7 +717,7 @@ func (s *Server) handleParked(w http.ResponseWriter, r *http.Request) {
 		writeLaunchError(w, lerr)
 		return
 	}
-	recs := s.parkStore().List(r.URL.Query().Get("all") != "1")
+	recs := s.readScopeOf(r).parkedRecs(s.parkStore().List(r.URL.Query().Get("all") != "1")) // scope: only what the caller may read
 	if recs == nil {
 		recs = []park.Record{}
 	}

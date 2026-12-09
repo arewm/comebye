@@ -418,6 +418,9 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !s.afterInScope(w, r, b.After) {
+		return
+	}
 	if len(b.After) > 0 || s.planHeld(b.Plan) {
 		status, payload := s.queueHandoff(b, from, s.replyRef(r))
 		writeJSONStatus(w, status, payload)
@@ -775,7 +778,16 @@ func (s *Server) handleLedger(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, ledgerView{Entries: taggedEntries(views, c.host), Marks: taggedMarks(s.ledger.Marks(), c.host), Plans: []planView{}, Roles: s.liveRoles()})
 		return
 	}
-	writeJSON(w, ledgerView{Entries: views, Marks: s.ledger.Marks(), Plans: s.planViews(), Roles: s.liveRoles(), ScopesOn: s.labels.get() != nil, Asks: s.askReviews(r.Context())})
+	rs := s.readScopeOf(r) // scope: only what the caller may read (scopereads.go)
+	asks := s.askReviews(r.Context())
+	if rs != nil {
+		for id := range asks {
+			if !rs.agentID(id) {
+				delete(asks, id)
+			}
+		}
+	}
+	writeJSON(w, ledgerView{Entries: rs.entryViews(views), Marks: filterOf(rs, s.ledger.Marks(), rs.mark), Plans: rs.plans(s.planViews()), Roles: s.liveRoles(), ScopesOn: s.labels.get() != nil, Asks: asks})
 }
 
 // askReviews re-checks the answers of every marked session, by agent id

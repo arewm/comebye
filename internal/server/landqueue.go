@@ -137,7 +137,7 @@ func (s *Server) handleLandQueue(w http.ResponseWriter, r *http.Request) {
 	if s.ledgerOff(w, r) {
 		return
 	}
-	qs := s.ledger.Queues()
+	qs := s.readScopeOf(r).landQueues(s.ledger.Queues()) // scope: only what the caller may read
 	if qs == nil {
 		qs = []ledger.QueueView{}
 	}

@@ -149,12 +149,12 @@ func TestSweepLoopClosesTheOldItem(t *testing.T) {
 func TestSweepLoopBoardLineAndLog(t *testing.T) {
 	f := newSweepFix(t)
 	s := f.s
-	if lane := s.hubDidLane(time.Now()); lane != nil {
+	if lane := s.hubDidLane(time.Now(), nil); lane != nil {
 		t.Fatalf("lane before any sweep = %+v", lane)
 	}
 	s.sweepLoopStep(context.Background(), time.Now())
 	s.asking.Wait()
-	lane := s.hubDidLane(time.Now())
+	lane := s.hubDidLane(time.Now(), nil)
 	if lane == nil || len(lane.Items) < 2 {
 		t.Fatalf("lane = %+v", lane)
 	}

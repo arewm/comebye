@@ -181,5 +181,5 @@ func (s *Server) handleCoordinators(w http.ResponseWriter, r *http.Request) {
 	if s.ledgerOff(w, r) {
 		return
 	}
-	writeJSON(w, coordinatorsView{Coordinators: s.coordinatorList(r.Context())})
+	writeJSON(w, coordinatorsView{Coordinators: s.readScopeOf(r).coordinators(s.coordinatorList(r.Context()))})
 }

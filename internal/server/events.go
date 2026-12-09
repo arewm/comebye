@@ -258,5 +258,10 @@ func (s *Server) handleLog(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	writeJSON(w, logView{Events: s.events.query(since, kinds, limit)})
+	evs := s.events.query(since, kinds, 0)
+	evs = s.readScopeOf(r).events(evs) // scope: only what the caller may read
+	if limit > 0 && len(evs) > limit {
+		evs = evs[:limit]
+	}
+	writeJSON(w, logView{Events: evs})
 }

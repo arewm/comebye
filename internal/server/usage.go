@@ -464,6 +464,16 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 			filter[d] = v
 		}
 	}
+	// Scope: usage is totals over every project, so a reader limited to some
+	// projects names one of them (--project); what it may not read is refused.
+	if rs := s.readScopeOf(r); rs.limited() && (filter["project"] == "" || !rs.project(filter["project"])) {
+		msg := "refused by the scope check: token usage covers every project, and you may read only some; name a project in your scope (comebye usage --project NAME)"
+		if filter["project"] != "" {
+			msg = "refused by the scope check: project " + filter["project"] + " is outside what you may read"
+		}
+		writeSideRefusal(w, &sideRefusal{code: "out_of_scope", message: msg + scopeAsk})
+		return
+	}
 	limit := 10
 	if v, err := strconv.Atoi(qp.Get("limit")); err == nil && v > 0 && v <= 100 {
 		limit = v

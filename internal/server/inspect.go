@@ -61,6 +61,14 @@ func (s *Server) handleInspect(w http.ResponseWriter, r *http.Request) {
 		writeJSONStatus(w, http.StatusNotFound, map[string]string{"code": "agent_not_found", "message": "no such agent"})
 		return
 	}
+	// Scope: an agent's git state (its diff too) is read like its transcript.
+	project := entry.RepoName
+	if agent != nil {
+		project = s.agentProject(*agent)
+	}
+	if !s.scopeRead(w, r, agent, project) {
+		return
+	}
 	in := inspection{AgentID: id}
 	var path string
 	opts := checkOpts{Detail: true, Diff: r.URL.Query().Get("diff") == "1"}

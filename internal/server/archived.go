@@ -767,7 +767,16 @@ func (s *Server) handleArchived(w http.ResponseWriter, r *http.Request) {
 	if s.ledgerOff(w, r) {
 		return
 	}
-	writeJSON(w, s.archivedRows())
+	v := s.archivedRows()
+	if rs := s.readScopeOf(r); rs != nil { // scope: only what the caller may read
+		v.Archived = filterOf(rs, v.Archived, func(a archivedRow) bool { return rs.mine(a.AgentID) || rs.project(a.Project) })
+		v.Count, v.BuildFreed, v.WorktreeBytes = len(v.Archived), 0, 0
+		for _, a := range v.Archived {
+			v.BuildFreed += a.Archive.BuildFreed
+			v.WorktreeBytes += a.Archive.WorktreeBytes
+		}
+	}
+	writeJSON(w, v)
 }
 
 type archiveBody struct {

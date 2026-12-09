@@ -753,7 +753,8 @@ func (s *Server) handleQueueList(w http.ResponseWriter, r *http.Request) {
 	if c := callerOf(r); c.tagged {
 		items = taggedQueue(items, c.host)
 	}
-	writeJSON(w, queueView{Queue: items})
+	rs := s.readScopeOf(r) // scope: only what the caller may read
+	writeJSON(w, queueView{Queue: filterOf(rs, items, rs.prompt)})
 }
 
 // handleQueueCancel withdraws a pending prompt (DELETE /api/queue/{id}).

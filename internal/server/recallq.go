@@ -76,6 +76,14 @@ func (s *Server) handleRecallQuery(w http.ResponseWriter, r *http.Request) {
 		recallErr(w, "query", err)
 		return
 	}
+	if !s.readScopeOf(r).recall(a) { // scope: only the sessions the caller may read
+		err := archive.ErrNoSession
+		if a.Thread != nil {
+			err = archive.ErrNoThread
+		}
+		recallErr(w, "query", err)
+		return
+	}
 	writeJSON(w, a)
 }
 
