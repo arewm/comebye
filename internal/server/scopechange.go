@@ -59,6 +59,19 @@ type retiredCoord struct {
 	Side  Side      `json:"side,omitempty"`
 	At    time.Time `json:"at"`
 	By    string    `json:"by,omitempty"`
+	// Session is the agent session its pane ran when it was removed (""
+	// when not seen): while the pane runs that session, the removed
+	// coordinator keeps Scope as its own ceiling (scope.go).
+	Session string `json:"session,omitempty"`
+}
+
+// sameSession: a runs the session the coordinator ran when it was removed
+// (or either is not known: fail closed).
+func (rc retiredCoord) sameSession(a herdr.AgentInfo) bool {
+	if rc.Session == "" || a.AgentSession == nil || a.AgentSession.Value == "" {
+		return true
+	}
+	return a.AgentSession.Value == rc.Session
 }
 
 const maxRetired = 200
@@ -583,6 +596,11 @@ func (s *Server) removeCoordinator(ctx context.Context, id, by string) (handover
 			if a.ID == id {
 				rc.Side, _ = s.agentSide(ctx, l, a)
 			}
+		}
+	}
+	for _, a := range s.fleet.Agents() {
+		if a.ID == id && a.AgentSession != nil {
+			rc.Session = a.AgentSession.Value
 		}
 	}
 	if err := s.roles.retire(id, rc); err != nil {

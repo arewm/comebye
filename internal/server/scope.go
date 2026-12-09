@@ -237,30 +237,76 @@ type scopeHolder struct {
 	// coord names the coordinator whose scope it is; self: the caller is it.
 	coord string
 	self  bool
+	// why says what made an empty scope read-only, for the refusal (a
+	// removed coordinator, a worker with no handoff of its own); "" for a
+	// coordinator with no scope.
+	why string
 }
 
+// scopeOf is the ceiling of an agent caller. It fails closed: an agent that
+// is, or was, a scoped coordinator, or a worker of one, keeps the narrowest
+// ceiling until the user changes it.
+//
+//   - A coordinator: its own scope (none: read-only).
+//   - A coordinator the user removed whose pane still runs the same session:
+//     the scope it had (none: read-only). Removing the role does not widen
+//     what the running agent may do; the user gives the pane a role again,
+//     or starts a new session in it, to change that.
+//   - A worker of a coordinator (or of one the user removed): that
+//     coordinator's scope; when it is read-only (none), the worker is held to
+//     its own handoff's project, and with no handoff of its own it is
+//     read-only. A read-only coordinator does not lift its workers' ceiling.
+//   - Anyone else (a worker of no coordinator): none applies.
 func (s *Server) scopeOf(a herdr.AgentInfo) (scopeHolder, bool) {
 	if sc, ok := s.roleScope(a.ID, a.Name); ok {
 		return scopeHolder{scope: sc, coord: orDefault(a.Name, a.ID), self: true}, true
 	}
-	up := s.ownerOfAgent(a.ID, a.Name)
-	owner := s.owningCoordinator(up)
-	if owner == nil {
-		// A worker of a coordinator the user removed keeps that
-		// coordinator's scope as its ceiling (scopechange.go).
-		if ref, rc, ok := s.retiredOwner(up); ok && !rc.Scope.empty() {
-			c := *rc.Scope
-			return scopeHolder{scope: &c, coord: orDefault(rc.Name, ref.AgentID) + " (removed)"}, true
+	if rc, ok := s.roles.retiredOf(a.ID, a.Name); ok && rc.sameSession(a) {
+		h := scopeHolder{scope: rc.Scope.copy(), coord: orDefault(rc.Name, a.ID) + " (removed)", self: true}
+		if h.scope.empty() {
+			h.why = "a coordinator the user removed, which had no scope"
 		}
-		return scopeHolder{}, false
+		return h, true
 	}
-	sc, ok := s.roleScope(owner.AgentID, owner.Name)
-	if !ok || sc.empty() {
-		// A worker of a read-only coordinator is not made read-only: it was
-		// started before (a read-only coordinator cannot hand off).
-		return scopeHolder{}, false
+	up := s.ownerOfAgent(a.ID, a.Name)
+	if owner := s.owningCoordinator(up); owner != nil {
+		sc, _ := s.roleScope(owner.AgentID, owner.Name)
+		return s.workerCeiling(a, sc, orDefault(owner.Name, owner.AgentID)), true
 	}
-	return scopeHolder{scope: sc, coord: orDefault(owner.Name, owner.AgentID)}, true
+	// A worker of a coordinator the user removed keeps that coordinator's
+	// scope as its ceiling (scopechange.go).
+	if ref, rc, ok := s.retiredOwner(up); ok {
+		return s.workerCeiling(a, rc.Scope, orDefault(rc.Name, ref.AgentID)+" (removed)"), true
+	}
+	return scopeHolder{}, false
+}
+
+// workerCeiling is the ceiling of worker a whose coordinator coord has scope
+// sc: sc itself, or, when sc is read-only, the project of a's own handoff
+// (none: read-only).
+func (s *Server) workerCeiling(a herdr.AgentInfo, sc *Scope, coord string) scopeHolder {
+	if !sc.empty() {
+		return scopeHolder{scope: sc.copy(), coord: coord}
+	}
+	project := ""
+	if s.ledger != nil {
+		if e, ok := s.ledger.ByAgent(a.ID); ok {
+			project = s.entryProject(e)
+		}
+	}
+	if project == "" {
+		return scopeHolder{scope: &Scope{}, coord: coord, why: "a worker of a read-only coordinator with no handoff of its own"}
+	}
+	return scopeHolder{scope: &Scope{Projects: []string{project}}, coord: coord + ", read-only, so only your own handoff's project"}
+}
+
+// copy is a copy of the scope (nil: an empty one).
+func (sc *Scope) copy() *Scope {
+	if sc == nil {
+		return &Scope{}
+	}
+	c := Scope{Sides: slices.Clone(sc.Sides), Projects: slices.Clone(sc.Projects)}
+	return &c
 }
 
 const scopeAsk = ". Do not look for another way to do it: ask the user (comebye todo add) whether this should happen; a coordinator's scope is the user's alone to change (comebye coordinator scope)."
@@ -269,26 +315,47 @@ const scopeAsk = ". Do not look for another way to do it: ask the user (comebye 
 // applies (a coordinator, or a worker of a scoped coordinator) may write
 // only to projects in that scope, and read only those; a coordinator with no
 // scope may not write at all. Off while there are no labels.
-func (s *Server) checkScope(c caller, l *Labels, target *herdr.AgentInfo, project string, write bool) *sideRefusal {
+//
+// Another coordinator is not one project: prompting it (text, a prompt or a
+// queued prompt) is allowed, but reading it (its screen, transcript or git
+// state) or any other write on it is reading or touching everything it works
+// on, so the caller's reach must contain the target's.
+//
+// An agent-role caller the hub cannot match to a live agent (no pane header,
+// or a pane that runs no agent it sees) fails closed: it may read what a
+// work-side agent reads (callerSide) and prompt a coordinator, nothing else.
+func (s *Server) checkScope(ctx context.Context, c caller, l *Labels, target *herdr.AgentInfo, project, text string, write bool) *sideRefusal {
 	if l == nil || !c.agent() {
 		return nil
 	}
+	toCoord := target != nil && s.isCoordinator(target.ID, target.Name)
 	a, ok := s.callerAgent(c)
 	if !ok {
-		return nil
+		return s.checkUnknownCaller(ctx, c, l, target, toCoord, text, write)
 	}
 	h, ok := s.scopeOf(a)
 	if !ok {
 		return nil
 	}
-	if h.scope.empty() {
-		if !write {
-			return nil
+	if h.scope.empty() && write {
+		what := "a coordinator with no scope"
+		if h.why != "" {
+			what = h.why
 		}
-		return &sideRefusal{code: "out_of_scope", message: "refused by the scope check: you (" + a.DisplayName() + ") are a coordinator with no scope, which is read-only: you may read, but not " + scopeVerbs + scopeAsk}
+		return &sideRefusal{code: "out_of_scope", message: "refused by the scope check: you (" + a.DisplayName() + ") are " + what + ", which is read-only: you may read, but not " + scopeVerbs + scopeAsk}
 	}
-	if target != nil && target.ID != a.ID && s.isCoordinator(target.ID, target.Name) {
-		return nil // talking to another coordinator is not about a project
+	if toCoord && target.ID != a.ID {
+		if write && text != "" {
+			return nil // talking to another coordinator is not about a project
+		}
+		side, _ := s.agentSide(ctx, l, a)
+		if f := s.coordTargetCheck(ctx, l, effScope(l, h.scope, side), *target, write); f != nil {
+			return f
+		}
+		return nil
+	}
+	if h.scope.empty() {
+		return nil
 	}
 	if h.scope.covers(l, project) {
 		return nil
@@ -302,6 +369,48 @@ func (s *Server) checkScope(c caller, l *Labels, target *herdr.AgentInfo, projec
 		about = " (agent " + target.DisplayName() + " on " + target.Host + ")"
 	}
 	return &sideRefusal{code: "out_of_scope", message: "refused by the scope check: " + l.projectWords(project) + about + ", which is outside " + who + scopeAsk}
+}
+
+// coordTargetCheck: a reader (or a non-prompt write) whose reach is mine may
+// touch coordinator target only when mine contains everything target works
+// on (its effective scope, scopechange.go).
+func (s *Server) coordTargetCheck(ctx context.Context, l *Labels, mine *Scope, target herdr.AgentInfo, write bool) *sideRefusal {
+	theirs, ok := s.coordReach(ctx, l, target.ID)
+	if ok && mine.contains(l, theirs) {
+		return nil
+	}
+	verb := "read"
+	if write {
+		verb = "change"
+	}
+	tw := "unknown"
+	if ok {
+		tw = theirs.String()
+	}
+	return &sideRefusal{code: "out_of_scope", message: "refused by the scope check: coordinator " + target.DisplayName() + " on " + target.Host + " works on " + tw +
+		", which is more than you may " + verb + " (" + mine.String() + "): its screen, transcript and git state cover all of it. Prompting it is fine" + scopeAsk}
+}
+
+// checkUnknownCaller is checkScope for an agent-role caller the hub cannot
+// match to a live agent: no writes but a prompt to a coordinator (the
+// steward stage's `comebye prompt` has no pane), and reads as a work-side
+// agent (callerSide does the rest).
+func (s *Server) checkUnknownCaller(ctx context.Context, c caller, l *Labels, target *herdr.AgentInfo, toCoord bool, text string, write bool) *sideRefusal {
+	if write && toCoord && text != "" {
+		return nil
+	}
+	if !write && !toCoord {
+		return nil // the side check reads it as a work-side agent
+	}
+	who := "an agent with no pane (no HERDR_PANE_ID)"
+	if c.pane != "" {
+		who = "pane " + c.pane + " on " + dashIf(c.host) + ", which runs no agent the hub sees"
+	}
+	if !write {
+		return s.coordTargetCheck(ctx, l, effScope(l, nil, SideWork), *target, false)
+	}
+	return &sideRefusal{code: "unknown_caller", message: "refused by the scope check: this request was made with the agent token by " + who +
+		", so the hub cannot tell whose scope applies: it may read what a work-side agent reads and prompt a coordinator, nothing else. Run it from your agent's own pane, or, if you are the user, from your own shell with --login" + scopeAsk}
 }
 
 // checkScopeStart checks a scope for a coordinator of kind/model on host:

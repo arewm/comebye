@@ -254,13 +254,26 @@ func TestScopeWorkerCeiling(t *testing.T) {
 	if strings.Contains(w.Body.String(), "out_of_scope") {
 		t.Fatalf("worker in scope refused: %s", w.Body)
 	}
-	// A worker of a read-only coordinator is not made read-only.
+	// Narrowing the coordinator to read-only does not lift its workers'
+	// ceiling (H3): a worker with no handoff of its own is read-only, one
+	// with a handoff keeps to its handoff's project.
 	if err := s.roles.setScope("desk/w1:p1", &Scope{}); err != nil {
 		t.Fatal(err)
 	}
 	w = do(s, "POST", "/api/handoffs", agentHdr("w2:p1"), `{"host":"desk","repo":"/x/work-proj","branch":"feat/sub2","kind":"claude","brief":"Do it."}`)
+	if !refusedFor(w.Code, w.Body.String(), "out_of_scope") || !strings.Contains(w.Body.String(), "read-only") {
+		t.Fatalf("worker of a read-only coordinator, no handoff = %d %s", w.Code, w.Body)
+	}
+	if _, err := s.ledger.Add(ledger.Entry{Host: "desk", RepoName: "home-proj", Branch: "feat/home", AgentID: "desk/w2:p1", PaneID: "w2:p1", Status: ledger.Running, ReplyTo: &ledger.Ref{AgentID: "desk/w1:p1", Name: "coordinator"}}); err != nil {
+		t.Fatal(err)
+	}
+	w = do(s, "POST", "/api/handoffs", agentHdr("w2:p1"), `{"host":"desk","repo":"/x/work-proj","branch":"feat/sub3","kind":"claude","brief":"Do it."}`)
+	if !refusedFor(w.Code, w.Body.String(), "out_of_scope") || !strings.Contains(w.Body.String(), "own handoff's project") {
+		t.Fatalf("worker of a read-only coordinator, out of its handoff's project = %d %s", w.Code, w.Body)
+	}
+	w = do(s, "POST", "/api/handoffs", agentHdr("w2:p1"), `{"host":"desk","repo":"/x/home-proj","branch":"feat/sub4","kind":"claude","brief":"Do it."}`)
 	if strings.Contains(w.Body.String(), "out_of_scope") {
-		t.Fatalf("worker of a read-only coordinator refused: %s", w.Body)
+		t.Fatalf("worker of a read-only coordinator in its own project refused: %s", w.Body)
 	}
 }
 

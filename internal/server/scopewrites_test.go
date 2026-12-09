@@ -190,8 +190,9 @@ func TestScopeWritesSweep(t *testing.T) {
 	}
 }
 
-// A to-do waiting on the coordinator itself, or on another coordinator, is
-// not about a project.
+// A to-do waiting on the coordinator itself is not about a project; one
+// waiting on another coordinator is acted on only by a coordinator whose
+// reach contains that one's (it cannot read it otherwise either).
 func TestScopeWritesTodoOnCoordinator(t *testing.T) {
 	rg := newWriteRig(t, "work", true)
 	it, _, err := rg.s.todos.add(Todo{Question: "mine?", Kind: "decision", CreatedBy: "w", Waiting: &TodoAgent{ID: "desk/w1:p1"}})
@@ -204,8 +205,14 @@ func TestScopeWritesTodoOnCoordinator(t *testing.T) {
 	if err := rg.s.recordRole(rg.homeAgent, agentNamed(t, rg.s, "w2:p1").Name, RoleCoordinator, "me", ScopeAll()); err != nil {
 		t.Fatal(err)
 	}
+	if w := do(rg.s, "POST", "/api/todos/"+rg.homeTodo+"/done", agentHdr("w1:p1"), `{}`); !scopeRefused(w.Body.String()) {
+		t.Errorf("to-do waiting on a wider coordinator (all) done by a work one = %d %s", w.Code, w.Body)
+	}
+	if err := rg.s.roles.setScope(rg.homeAgent, &Scope{Sides: []Side{SideWork}}); err != nil {
+		t.Fatal(err)
+	}
 	if w := do(rg.s, "POST", "/api/todos/"+rg.homeTodo+"/done", agentHdr("w1:p1"), `{}`); scopeRefused(w.Body.String()) {
-		t.Errorf("to-do waiting on another coordinator refused: %s", w.Body)
+		t.Errorf("to-do waiting on a coordinator of the same scope refused: %s", w.Body)
 	}
 }
 

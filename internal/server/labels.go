@@ -589,8 +589,10 @@ func (s *Server) callerSide(ctx context.Context, l *Labels, c caller) (Side, str
 		side, why := s.agentSide(ctx, l, a)
 		return side, why, "you (" + a.DisplayName() + " on " + a.Host + ")"
 	}
-	side, why := l.hostSide(c.host)
-	return side, why, "this caller (on " + dashIf(c.host) + ")"
+	// An agent-role caller the hub cannot match to a live agent (no pane
+	// header, or a pane that runs none it sees) is not given its host's side:
+	// it reads as a work-side agent (fail closed, scope.go).
+	return SideWork, "the hub cannot tell which agent made the request, so it counts as work-side", "this caller (an agent on " + dashIf(c.host) + " the hub does not see)"
 }
 
 // ---- the checks ----
@@ -634,7 +636,7 @@ func (s *Server) checkSend(ctx context.Context, c caller, target *herdr.AgentInf
 		return nil
 	}
 	l := s.labels.get()
-	if f := s.checkScope(c, l, target, project, write); f != nil {
+	if f := s.checkScope(ctx, c, l, target, project, text, write); f != nil {
 		return f
 	}
 	if l != nil && project != "" {

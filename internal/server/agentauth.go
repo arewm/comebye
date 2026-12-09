@@ -123,9 +123,40 @@ func (s *Server) identify(r *http.Request) (caller, bool) {
 		return caller{}, false
 	}
 	if r.Header.Get(HeaderForwarded) == "1" {
-		return caller{role: roleAgent, pane: cleanID(r.Header.Get(HeaderAgent)), host: strings.ToLower(cleanID(r.Header.Get(HeaderAgentHost))), forwarded: true}, true
+		return caller{role: roleAgent, pane: cleanID(r.Header.Get(HeaderAgent)), host: s.forwardedHost(r), forwarded: true}, true
 	}
 	return caller{role: roleUser}, true
+}
+
+// forwardedHost is the host of a peer's forwarded agent request. When
+// Tailscale Serve relayed it (X-Forwarded-For, which Serve sets to the real
+// source) and WhoIs names the node, the host is the peer registered for that
+// node (or the node's own name, which then matches no agent), whatever the
+// request claims: a process on one host cannot borrow another host's side.
+// Otherwise (a loopback request, no WhoIs) it is the claimed
+// X-Comebye-Agent-Host, as the agent role's documented limit allows.
+func (s *Server) forwardedHost(r *http.Request) string {
+	claimed := strings.ToLower(cleanID(r.Header.Get(HeaderAgentHost)))
+	src := r.Header.Values("X-Forwarded-For")
+	if s.cfg.WhoIs == nil || len(src) == 0 {
+		return claimed
+	}
+	if len(src) != 1 || !validAddr(src[0]) {
+		return "" // not from Serve: no host, so no agent and no side
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	id, err := s.cfg.WhoIs.WhoIs(ctx, src[0])
+	if err != nil || id.Node == "" {
+		return ""
+	}
+	for _, h := range []string{id.Node, src[0]} { // a peer listed by name or by address
+		if name, _, ok := s.fleet.FindByHost(h); ok {
+			return strings.ToLower(name)
+		}
+	}
+	node, _, _ := strings.Cut(id.Node, ".")
+	return strings.ToLower(node)
 }
 
 // access is what a route admits.
