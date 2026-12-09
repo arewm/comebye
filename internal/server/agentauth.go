@@ -237,8 +237,8 @@ func (s *Server) guard(a access, next http.HandlerFunc) http.HandlerFunc {
 					h.Set(HeaderWorkSideOnly, "1")
 				}
 			}
-		} else if isRead(r) && !s.readGate(w, r) {
-			return // a read as the user from an agent's pane (logingate.go)
+		} else if !s.originGate(w, r) {
+			return // a request as the user from an agent's pane (logingate.go)
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, c)))
 	}

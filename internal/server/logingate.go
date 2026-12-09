@@ -126,25 +126,25 @@ func (s *Server) paneOriginOf(r *http.Request, scanBrowser bool) string {
 	return ""
 }
 
-// The user's reads. With the agent token a paneless CLI call (the user's own
-// terminal) is an unknown caller and sees only the work side (scope.go), so
-// the read commands take --login: they read as the user and see everything.
-// The user role is the Tailscale login header, which any local process can
-// send, so a read made as the user from an agent's pane, or by a process
-// started in one, is refused (agent_origin), as userGate refuses writes: an
-// agent must not get the user's reach by adding --login. Unlike userGate it
-// does not refuse what Serve relays from a work-labelled host: that is the
-// user's app on that device, which reads as before.
+// Every request as the user. The user role is the Tailscale login header,
+// which any local process can send, so a request made as the user from an
+// agent's pane, or by a process started in one, is refused (agent_origin):
+// an agent must not get the user's reach by adding --login, to read (the
+// read commands' --login, which shows both sides) or to act (park, resume,
+// restart, queue --release, peer, sign-in, launch, and every other route
+// that is the user's alone). userGate adds the work-host rule for labels,
+// scopes and settings; this gate does not refuse what Serve relays from a
+// work-labelled host: that is the user's app on that device.
 //
-// readGate reports whether a user-role read may go ahead; it answers the
-// refusal itself.
-func (s *Server) readGate(w http.ResponseWriter, r *http.Request) bool {
+// originGate reports whether a user-role request may go ahead; it answers
+// the refusal itself.
+func (s *Server) originGate(w http.ResponseWriter, r *http.Request) bool {
 	why := s.paneOriginOf(r, false)
 	if why == "" {
 		return true
 	}
 	writeJSONStatus(w, http.StatusForbidden, map[string]string{"code": "agent_origin", "message": "refused: acting as the user (--login) is the user's alone, reads included, and this request " + why +
-		". Agents read with their own token (drop --login) and must not change labels, scopes or settings: ask the user (comebye todo add). The user can run the command from a shell that is not an agent's, or use the app."})
+		". Agents use their own token (drop --login): they must not act as the user, nor change labels, scopes or settings. Ask the user (comebye todo add). The user can run the command from a shell that is not an agent's, or use the app."})
 	return false
 }
 

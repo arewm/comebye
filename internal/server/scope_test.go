@@ -676,7 +676,7 @@ func TestScopeHelperProcess(t *testing.T) {
 
 // ---- the read gate (a read as the user from an agent's pane) ----
 
-func TestReadGateRefusesAgentPanes(t *testing.T) {
+func TestOriginGateRefusesAgentPanes(t *testing.T) {
 	s := scopeServer(t, "all", true)
 	with := func(k, v string) map[string]string {
 		h := map[string]string{"Tailscale-User-Login": "me@example.com"}
@@ -718,11 +718,6 @@ func TestReadGateRefusesAgentPanes(t *testing.T) {
 		if w := read(rd[0], rd[1], with("", "")); !isOrigin(w) || (rd[0] == "GET" && !strings.Contains(w.Body.String(), "pid 4242")) {
 			t.Errorf("%s %s as the user from an agent's process = %d %s", rd[0], rd[1], w.Code, w.Body)
 		}
-	}
-	// A write that is not a read is not the read gate's (agentOrigin and
-	// the route's own rules decide).
-	if w := do(s, "POST", "/api/todos", with("", ""), `{"question":"q?"}`); strings.Contains(w.Body.String(), "reads included") {
-		t.Errorf("a write went through the read gate: %d %s", w.Code, w.Body)
 	}
 	// A browser's or fetch's request (Sec-Fetch-Mode) is not scanned: the
 	// app on this host's loopback. The pane it names still counts.
@@ -778,5 +773,50 @@ func TestWorkSideOnlyHeader(t *testing.T) {
 	s2 := scopeServer(t, "", false)
 	if w := do(s2, "GET", "/api/ledger", agentHdr(""), ""); w.Header().Get(HeaderWorkSideOnly) != "" {
 		t.Errorf("without labels the header is set")
+	}
+}
+
+// The user-only writes taken with --login: park, resume, restart, queue
+// --release, peer, sign-in, launch and the rest. From an agent's pane, or a
+// process started in one, each is agent_origin before its handler runs;
+// from the user's own shell the handler decides.
+func TestOriginGateRefusesUserWrites(t *testing.T) {
+	s := scopeServer(t, "all", true)
+	user := func(k, v string) map[string]string {
+		h := map[string]string{"Tailscale-User-Login": "me@example.com"}
+		if k != "" {
+			h[k] = v
+		}
+		return h
+	}
+	writes := []struct{ m, p, body string }{
+		{"POST", "/api/park", `{"agent":"w2:p1"}`},
+		{"POST", "/api/resume", `{"id":"x"}`},
+		{"POST", "/api/restart", `{"agent":"w2:p1"}`},
+		{"POST", "/api/restart/bulk", `{"kind":"claude","dry_run":true}`},
+		{"POST", "/api/queue/q0123456789/release", `{}`},
+		{"POST", "/api/peers", `{"name":"x","urls":["https://x.example.ts.net"]}`},
+		{"DELETE", "/api/peers/x", ``},
+		{"POST", "/api/signin", `{"kind":"claude"}`},
+		{"POST", "/api/launch", `{"dir":"/tmp","kind":"claude"}`},
+		{"POST", "/api/agents/w2:p1/keys", `{"keys":["esc"]}`},
+		{"POST", "/api/agents/w2:p1/prompt", `{"text":"hi"}`},
+		{"POST", "/api/todos", `{"question":"q?"}`},
+		{"PUT", "/api/settings", `{}`},
+	}
+	for _, wr := range writes {
+		w := do(s, wr.m, wr.p, user(HeaderAgent, "w2:p1"), wr.body)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "agent_origin") || !strings.Contains(w.Body.String(), "must not act as the user") {
+			t.Errorf("%s %s as the user from agent pane w2:p1 = %d %s", wr.m, wr.p, w.Code, w.Body)
+		}
+		if w := do(s, wr.m, wr.p, user(HeaderAgent, "w8:p8"), wr.body); strings.Contains(w.Body.String(), "agent_origin") {
+			t.Errorf("%s %s as the user from a plain pane = %d %s", wr.m, wr.p, w.Code, w.Body)
+		}
+	}
+	s.connPane = func(*http.Request) ([]string, int) { return []string{"w1:p1"}, 4242 }
+	for _, wr := range writes {
+		if w := do(s, wr.m, wr.p, user("", ""), wr.body); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "pid 4242") {
+			t.Errorf("%s %s as the user from an agent's process = %d %s", wr.m, wr.p, w.Code, w.Body)
+		}
 	}
 }

@@ -2,11 +2,11 @@
 
 The JSON API the app is built on, usable from scripts on your tailnet.
 
-Reads as the user (a `GET` or `HEAD`, or `POST /api/recall/query`, with the
-Tailscale login and no agent token) are 403 `agent_origin` when they come
-from an agent's pane: the CLI's `X-Comebye-Agent` names a pane that runs a
-live agent here, or the connecting process or one of its parents was started
-in one. What Tailscale Serve relays (the app) reads as before. An agent-role
+Every request as the user (the Tailscale login and no agent token), read or
+write, is 403 `agent_origin` when it comes from an agent's pane: the CLI's
+`X-Comebye-Agent` names a pane that runs a live agent here, or the connecting
+process or one of its parents was started in one. What Tailscale Serve
+relays (the app) goes through as before. An agent-role
 read the hub cannot match to a live agent (no pane, or a pane that runs
 none) carries `X-Comebye-Work-Side-Only: 1` while labels exist: it saw only
 the work side.

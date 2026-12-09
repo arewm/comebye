@@ -585,9 +585,11 @@ terminal: without a login, `comebye ledger`, `board`, `todo list`/`show`,
 agent token, show only the work side, and say so on stderr. Give them
 `--login you@example.com` to read as you and see everything; with
 `COMEBYE_LOGIN` set they do that by themselves when the shell is in no herdr
-pane (`HERDR_PANE_ID` unset). A read as the user from an agent's pane, or by
-a process started in one, is refused (`403 agent_origin`, as for the writes
-below), so an agent cannot widen its view with `--login`; when the login only
+pane (`HERDR_PANE_ID` unset). Any request as the user, read or write
+(`park`, `resume`, `restart`, `queue --release`, `peer`, `signin` and the
+rest that take `--login`), from an agent's pane or a process started in one
+is refused (`403 agent_origin`), so an agent cannot get your reach with
+`--login`; when the login only
 came from `COMEBYE_LOGIN`, the command reads again with the agent token
 instead. The rest is in the app, or in the commands that take `--login`
 (labels, scopes, coordinators, settings). A peer's forwarded request takes its host
