@@ -314,6 +314,10 @@ type Server struct {
 	// so tests can wait for them before asserting or cleaning up.
 	releasing sync.WaitGroup
 	latest    func(ctx context.Context, host, pane string) *transcript.Latest
+	// input replaces inputOf in tests; unmark is the auto-unmark's state
+	// (unmark.go).
+	input  func(ctx context.Context, a herdr.AgentInfo) *transcript.Input
+	unmark *unmarkState
 	// planPush tells the user a plan settled (the dispatcher's NotifyPlan;
 	// tests replace it).
 	planPush func(id, title, body string)
@@ -471,6 +475,7 @@ func New(cfg Config, client *herdr.Client, manager *state.Manager) *Server {
 		s.landTurn = cfg.LandTurnTimeout
 	}
 	s.typing = newTypingTracker()
+	s.unmark = newUnmarkState()
 	s.watch = newWatcher(s)
 	s.initParkMode(cfg.ParkSuggestAfter, cfg.ParkMode)
 	s.rel = newRelState()
@@ -655,7 +660,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/agents/{target}/output", s.authAgent(s.readGuard(s.sideGuard(s.handleOutput))))
 	s.mux.HandleFunc("GET /api/agents/{target}/transcript", s.authAgent(s.readGuard(s.sideGuard(s.handleTranscript))))
 	s.mux.HandleFunc("GET /api/agents/{target}/subagents/{sub}/transcript", s.authAgent(s.readGuard(s.sideGuard(s.handleSubagentTranscript))))
-	s.mux.HandleFunc("POST /api/agents/{target}/prompt", s.authWorker(s.selfGuard(s.promptGuard(s.sideGuard(s.labelAgentPrompt(s.noteAsker(s.handlePrompt)))))))
+	s.mux.HandleFunc("POST /api/agents/{target}/prompt", s.authWorker(s.unmarkOnUserChat(s.selfGuard(s.promptGuard(s.sideGuard(s.labelAgentPrompt(s.noteAsker(s.handlePrompt))))))))
 	s.mux.HandleFunc("POST /api/agents/{target}/model", s.authAgent(s.selfGuard(s.sideGuard(s.handleSwitchModel))))
 	s.mux.HandleFunc("POST /api/hosts/{host}/agents/{target}/model", s.authAgent(s.selfGuard(s.sideGuard(s.handleSwitchModel))))
 	// The coordinator's context reset, on the agent's host: the hub's own
@@ -682,7 +687,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/output", s.authAgent(s.readGuard(s.sideGuard(s.onHost("output", s.handleOutput)))))
 	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/transcript", s.authAgent(s.readGuard(s.sideGuard(s.onHost("transcript", s.handleTranscript)))))
 	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/subagents/{sub}/transcript", s.authAgent(s.readGuard(s.sideGuard(s.onHost("subagent-transcript", s.handleSubagentTranscript)))))
-	s.mux.HandleFunc("POST /api/hosts/{host}/agents/{target}/prompt", s.authWorker(s.selfGuard(s.promptGuard(s.sideGuard(s.labelAgentPrompt(s.noteAsker(s.onHost("prompt", s.handlePrompt))))))))
+	s.mux.HandleFunc("POST /api/hosts/{host}/agents/{target}/prompt", s.authWorker(s.unmarkOnUserChat(s.selfGuard(s.promptGuard(s.sideGuard(s.labelAgentPrompt(s.noteAsker(s.typedForPeer(s.onHost("prompt", s.handlePrompt))))))))))
 	s.mux.HandleFunc("POST /api/hosts/{host}/agents/{target}/keys", s.auth(s.onHost("keys", s.handleKeys)))
 	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/dialog", s.auth(s.onHost("dialog", s.handleDialog)))
 	s.mux.HandleFunc("GET /api/hosts/{host}/agents/{target}/activity", s.auth(s.onHost("activity", s.handleActivity)))
@@ -1077,7 +1082,17 @@ func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.watchTranscript(*agent, path) // the app is told when it grows (transcriptwatch.go)
-	s.serveTranscript(w, r, path, transcript.Read, s.transcriptDecorator(*agent, path))
+	decorate := s.transcriptDecorator(*agent, path)
+	if r.URL.Query().Get("input") == "1" {
+		// The hub asks for the newest input when a marked agent starts
+		// working (unmark.go).
+		plain := decorate
+		decorate = func(t *transcript.Transcript) {
+			plain(t)
+			t.Input = s.localInput(*agent, path)
+		}
+	}
+	s.serveTranscript(w, r, path, transcript.Read, decorate)
 }
 
 // transcriptDecorator adds what the hub knows to a session's transcript:
@@ -1140,7 +1155,7 @@ func (s *Server) serveTranscript(w http.ResponseWriter, r *http.Request, path st
 		writeJSONStatus(w, http.StatusNotFound, map[string]string{"code": "no_session", "message": "session file is gone"})
 		return
 	}
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%d\x00%s\x00%d\x00%d\x00%s", path, fi.Size(), fi.ModTime().UnixNano(), s.version, limit, skip, from))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%d\x00%s\x00%d\x00%d\x00%s\x00%s", path, fi.Size(), fi.ModTime().UnixNano(), s.version, limit, skip, from, r.URL.Query().Get("input")))
 	etag := `W/"` + hex.EncodeToString(sum[:12]) + `"`
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "no-cache")

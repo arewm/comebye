@@ -795,7 +795,10 @@ func (s *Server) handleLedger(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, ledgerView{Entries: rs.entryViews(views), Marks: filterOf(rs, s.ledger.Marks(), rs.mark), Plans: rs.plans(s.planViews()), Roles: s.liveRoles(), ScopesOn: s.labels.get() != nil, Asks: asks})
+	unmarks := filterOf(rs, s.ledger.Unmarks(), func(u ledger.Unmark) bool {
+		return rs.mark(ledger.Mark{AgentID: u.AgentID})
+	})
+	writeJSON(w, ledgerView{Entries: rs.entryViews(views), Marks: filterOf(rs, s.ledger.Marks(), rs.mark), Unmarks: unmarks, Plans: rs.plans(s.planViews()), Roles: s.liveRoles(), ScopesOn: s.labels.get() != nil, Asks: asks})
 }
 
 // askReviews re-checks the answers of every marked session, by agent id

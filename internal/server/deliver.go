@@ -85,11 +85,13 @@ func (s *Server) deliverPrompt(ctx context.Context, name, text string) error {
 		// Never type over a dialog (a trust-this-folder or permission
 		// prompt on a fresh agent): look at the pane right before sending.
 		// (And never over the user's half-typed message: wait for the box.)
+		var target herdr.AgentInfo
 		for {
 			info, gerr := s.client.GetAgent(ctx, name)
 			if gerr != nil {
 				break
 			}
+			target = info
 			derr := s.guardPrompt(ctx, info)
 			if derr == nil {
 				break
@@ -107,6 +109,9 @@ func (s *Server) deliverPrompt(ctx context.Context, name, text string) error {
 				return fmt.Errorf("not delivered: held while the user is typing in that pane: %w", ctx.Err())
 			case <-retry:
 			}
+		}
+		if target.PaneID != "" {
+			s.recordTyped(ctx, target, text) // the hub's, not the user's (typed.go)
 		}
 		a, err := s.client.Prompt(ctx, name, text, herdr.PromptOptions{
 			// The wait makes the answer say whether the agent took the

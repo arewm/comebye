@@ -19,6 +19,8 @@ import (
 //
 //  1. report: capture finished workers' reports, and the deliveries that
 //     hang off the ledger (callbacks, queued prompts, to-do answers);
+//     then unmark: a marked agent the user started talking to loses its
+//     mark (unmark.go);
 //  2. quiet: the "working but silent" mark, every quietTick;
 //  3. autotodo: blocked and question to-dos, on events and every autoTick,
 //     and once when the next agent crosses its threshold before that tick;
@@ -156,6 +158,14 @@ func newWatcher(s *Server) *watcher {
 				s.deliverCallbacks(agents)
 				s.deliverTodoNotices(agents)
 			},
+		},
+		{
+			// unmark: a marked agent the user started talking to loses its
+			// mark (unmark.go). On events, and the tick for a missed one.
+			name:  "unmark",
+			on:    func() bool { return s.ledger != nil },
+			event: func(_ context.Context, agents []herdr.AgentInfo, now time.Time) { s.unmarkStep(agents, now) },
+			every: watchTick,
 		},
 		{
 			name:  "quiet",

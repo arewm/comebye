@@ -14,8 +14,12 @@ type agentsView struct {
 
 // ledgerView answers GET /api/ledger.
 type ledgerView struct {
-	Entries []entryView     `json:"entries"`
-	Marks   []ledger.Mark   `json:"marks"`
+	Entries []entryView   `json:"entries"`
+	Marks   []ledger.Mark `json:"marks"`
+	// Unmarks are the marks the hub took off by itself, because the user
+	// talked to the agent, on agents that are not workers (a worker's is
+	// its entry's unmarked).
+	Unmarks []ledger.Unmark `json:"unmarks,omitempty"`
 	Plans   []planView      `json:"plans"`
 	Roles   map[string]Role `json:"roles"`
 	// ScopesOn: labels exist, so coordinator scopes are checked (a

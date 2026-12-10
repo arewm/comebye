@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jhjaggars/comebye/internal/herdr"
+	"github.com/jhjaggars/comebye/internal/state"
 	"github.com/jhjaggars/comebye/internal/transcript"
 )
 
@@ -89,7 +90,8 @@ var typedTagRE = regexp.MustCompile(` \[notice [0-9a-f]{6}\]\s*$`)
 // typedHash is the hash a text is matched by: the hub's id tag dropped, the
 // text cleaned the way herdr cleans it, every run of white space one space.
 func typedHash(text string) string {
-	t := typedTagRE.ReplaceAllString(herdr.CleanPromptText(text), "")
+	// A prompt herdr types arrives in a Claude transcript as one paste.
+	t := typedTagRE.ReplaceAllString(herdr.CleanPromptText(transcript.UnwrapPaste(text)), "")
 	t = strings.Join(strings.Fields(t), " ")
 	h := sha256.Sum256([]byte(t))
 	return hex.EncodeToString(h[:12])
@@ -204,5 +206,10 @@ func (s *Server) recordTyped(ctx context.Context, a herdr.AgentInfo, text string
 			ov.origin = originRelay
 		}
 	}
-	s.typed.record(ov.origin, ov.name, a.ID, text)
+	id := a.ID
+	if id == "" && a.PaneID != "" {
+		// Straight from herdr (GetAgent): not qualified yet.
+		id = state.QualifiedID(s.fleet.LocalName(), a.PaneID)
+	}
+	s.typed.record(ov.origin, ov.name, id, text)
 }

@@ -511,6 +511,9 @@ func (s *Server) promptAgent(ctx context.Context, a herdr.AgentInfo, text string
 		_, err := s.client.Prompt(ctx, a.PaneID, text, herdr.PromptOptions{})
 		return err
 	}
+	// Noted here too, so the hub can tell its own text from the user's in
+	// a peer's pane (unmark.go).
+	s.recordTyped(ctx, a, text)
 	body, _ := json.Marshal(promptBody{Text: text})
 	status, data, err := s.fleet.CallAgent(ctx, a.Host, a.PaneID, "prompt", body)
 	if err != nil {

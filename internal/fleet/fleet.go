@@ -920,7 +920,7 @@ func (f *Fleet) notify(p *peer, a herdr.AgentInfo) {
 
 // fetchLatest reads the tail of a peer agent's transcript.
 func (p *peer) fetchLatest(ctx context.Context, pane string) *transcript.Latest {
-	body, code, err := p.get(ctx, []string{"api", "agents", pane, "transcript"}, url.Values{"limit": {"20"}}, 2<<20)
+	body, code, err := p.get(ctx, []string{"api", "agents", pane, "transcript"}, url.Values{"limit": {"20"}, "input": {"1"}}, 2<<20)
 	if err != nil || code != http.StatusOK {
 		return nil
 	}
@@ -928,7 +928,9 @@ func (p *peer) fetchLatest(ctx context.Context, pane string) *transcript.Latest 
 	if err := json.Unmarshal(body, &t); err != nil {
 		return nil
 	}
-	return transcript.LatestFromMessages(t.Messages)
+	l := transcript.LatestFromMessages(t.Messages)
+	l.Input = t.Input // a peer too old to send it leaves it nil
+	return l
 }
 
 // clipRepoDamage bounds what a peer reports about its repositories.

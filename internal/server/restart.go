@@ -323,6 +323,7 @@ func (s *Server) restartAgent(ctx context.Context, b restartBody, by string) (*r
 	if key != "" {
 		serr = s.client.SendKeys(ctx, agent.PaneID, []string{key})
 	} else {
+		s.recordTyped(ctx, *agent, text)
 		_, serr = s.client.Prompt(ctx, agent.PaneID, text, herdr.PromptOptions{})
 	}
 	if serr != nil {

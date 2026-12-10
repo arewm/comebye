@@ -2939,12 +2939,15 @@ function setLedger(d) {
   ledger.marks = Array.isArray(d.marks) ? d.marks : [];
   ledger.byAgent = new Map();
   ledger.marked = new Map();
+  ledger.unmarked = new Map();
   for (const e of ledger.entries) {
     if (!e || !e.agent_id || !ACTIVE_ENTRY.has(e.status)) continue;
     ledger.byAgent.set(e.agent_id, e);
     if (e.status === "ready_to_remove") ledger.marked.set(e.agent_id, e.mark || {});
+    else if (e.unmarked) ledger.unmarked.set(e.agent_id, e.unmarked);
   }
   for (const m of ledger.marks) if (m && m.agent_id) ledger.marked.set(m.agent_id, m);
+  for (const u of Array.isArray(d.unmarks) ? d.unmarks : []) if (u && u.agent_id && !ledger.marked.has(u.agent_id)) ledger.unmarked.set(u.agent_id, u);
   ledger.roles = new Map(d.roles && typeof d.roles === "object" ? Object.entries(d.roles) : []);
   ledger.scopesOn = !!d.scopes_on;
   ledgerOpt.each((e) => e.apply());
@@ -3147,9 +3150,30 @@ function noteHtml(a) {
   return `<div class="pnote${n.old ? " old" : ""}" title="${escAttr(n.text)}"><span class="pn-t">${esc(n.text)}</span><span class="pn-a">${esc(fmtAgo(n.at))} ago</span>${hint}</div>`;
 }
 
+// UNMARKED_CHIP_MS is how long the list shows "unmarked" where the mark was,
+// after the hub took it off because the user talked to the agent.
+const UNMARKED_CHIP_MS = 60 * 60 * 1000;
+// UNMARKED_NOTE_MS is how long the agent's menu still says why.
+const UNMARKED_NOTE_MS = 24 * 60 * 60 * 1000;
+
+// unmarkedOf is the hub's recent unmark of agent id (within ms), or null.
+function unmarkedOf(id, ms) {
+  const u = ledger.unmarked && ledger.unmarked.get(id);
+  if (!u || ledger.marked.has(id)) return null;
+  const at = Date.parse(u.at);
+  return !Number.isNaN(at) && Date.now() - at < ms ? u : null;
+}
+
+// unmarkedText says why the mark went: "Unmarked: you chatted with it at 3:04 PM".
+function unmarkedText(u) {
+  return u.at ? `Unmarked: you chatted with it at ${fmtTime(u.at)}` : "Unmarked: you chatted with it";
+}
+
 function ledgerChip(a) {
   const id = agentId(a);
   if (ledger.marked.has(id)) return '<span class="lg-chip rtr">ready to remove</span>';
+  const um = unmarkedOf(id, UNMARKED_CHIP_MS);
+  if (um) return `<span class="lg-chip unm" title="${escAttr(unmarkedText(um) + (um.mark_reason ? ". It was marked ready to remove: " + um.mark_reason : ""))}">unmarked</span>`;
   const e = ledger.byAgent.get(id);
   if (!e) return "";
   const l = landLabel(e, a);
@@ -5563,8 +5587,10 @@ function renderDetailMenu() {
   const m = ledger.marked.get(state.selected);
   $("d-mark").textContent = m ? "Unmark (keep this session)" : "Mark ready to remove…";
   renderMarkBar(m);
-  st.hidden = !m;
+  const um = m ? null : unmarkedOf(state.selected, UNMARKED_NOTE_MS);
+  st.hidden = !m && !um;
   if (m) st.textContent = "Marked ready to remove" + (m.reason ? ": " + m.reason : "");
+  else if (um) st.textContent = unmarkedText(um);
   const coord = isCoordinator(agentById(state.selected));
   $("d-role").textContent = coord ? "Not coordinator" : "Make coordinator";
   $("d-fresh").hidden = !(coord && agentById(state.selected)?.agent === "claude");

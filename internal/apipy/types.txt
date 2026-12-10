@@ -19,6 +19,7 @@ Agents  (server.agentsView)  Answers GET /api/agents (the slim view).
 Ledger  (server.ledgerView)  Answers GET /api/ledger.
   entries [Entry]
   marks [Mark]
+  unmarks [Unmark]   The marks the hub took off by itself, because the user talked to the agent, on agents that are not workers (a worker's is its entry's unmarked).
   plans [PlanView]
   roles {Role}
   scopes_on bool     Labels exist, so coordinator scopes are checked (a coordinator with none is read-only).
@@ -338,6 +339,7 @@ Entry  (server.entryView)  A ledger entry with live hints.
   noticed bool
   notice_seq int
   mark Mark?
+  unmarked Unmark?                Why the hub took the entry's last mark off by itself (the user chatted with the agent); cleared when it is marked again.
   notice_keys [str]               The last notices delivered for this entry, each a key of recipient, report content and notice text (the hub's callbacks): the same report is never announced...
   park_history [ParkEvent]        When the worker was parked (its pane closed, worktree and session kept) and resumed (a new pane, which the entry then follows).
   marked_from str                 The status the entry had when it was marked, which unmarking restores.
@@ -912,6 +914,16 @@ TranscriptBackgroundTask  (transcript.BackgroundTask)  A task a session started 
   desc str
   since str
   cmd bool   Desc is the command line (the call had no description), which can hold secrets; show only a short label made from it.
+
+Unmark  (ledger.Unmark)  Records the hub taking a mark off by itself: the user started talking to the agent, so it is not ready to remove.
+  agent_id str
+  name str
+  by str
+  reason str
+  at time
+  mark_by str      The mark that was taken off: who made it, why, and when.
+  mark_reason str
+  mark_at time
 
 Usage  (scratch.Usage)  How full the temporary directory's filesystem is.
   path str

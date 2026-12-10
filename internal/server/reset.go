@@ -278,6 +278,7 @@ func (s *Server) resetLocal(ctx context.Context, target string, b resetBody) (in
 			before = sessionOf(live)
 		}
 	}
+	s.recordTyped(ctx, *a, "/clear")
 	if _, err := s.client.Prompt(ctx, a.PaneID, "/clear", herdr.PromptOptions{}); err != nil {
 		return failJSON(http.StatusBadGateway, "reset_failed", "could not send /clear: "+errMessage(err))
 	}

@@ -77,6 +77,10 @@ type Transcript struct {
 	// for the session's own transcript (not a subagent's) when the file
 	// says; see LastContext.
 	Context *Context `json:"context,omitempty"`
+	// Input is the session's newest input (input.go), set by the server
+	// that owns the session when asked (?input=1), with its Origin from
+	// that server's typed record.
+	Input *Input `json:"input,omitempty"`
 }
 
 // askToolName is the tool registered by the @juicesharp/rpiv-ask-user-question

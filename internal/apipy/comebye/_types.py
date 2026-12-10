@@ -36,6 +36,7 @@ class Ledger(Record):
     _fields = {
         "entries": ("entries", "[Entry]"),
         "marks": ("marks", "[Mark]"),
+        "unmarks": ("unmarks", "[Unmark]"),
         "plans": ("plans", "[PlanView]"),
         "roles": ("roles", "{Role}"),
         "scopes_on": ("scopes_on", "bool"),
@@ -505,6 +506,7 @@ class Entry(Record):
         "noticed": ("noticed", "bool"),
         "notice_seq": ("notice_seq", "int"),
         "mark": ("mark", "Mark?"),
+        "unmarked": ("unmarked", "Unmark?"),
         "notice_keys": ("notice_keys", "[str]"),
         "park_history": ("park_history", "[ParkEvent]"),
         "marked_from": ("marked_from", "str"),
@@ -1377,6 +1379,21 @@ class TranscriptBackgroundTask(Record):
     }
 
 
+class Unmark(Record):
+    "Records the hub taking a mark off by itself: the user started talking to the agent, so it is not ready to remove. (Go: ledger.Unmark)"
+    _go = "ledger.Unmark"
+    _fields = {
+        "agent_id": ("agent_id", "str"),
+        "name": ("name", "str"),
+        "by": ("by", "str"),
+        "reason": ("reason", "str"),
+        "at": ("at", "time"),
+        "mark_by": ("mark_by", "str"),
+        "mark_reason": ("mark_reason", "str"),
+        "mark_at": ("mark_at", "time"),
+    }
+
+
 class Usage(Record):
     "How full the temporary directory's filesystem is. (Go: scratch.Usage)"
     _go = "scratch.Usage"
@@ -1543,6 +1560,7 @@ RECORDS = {
     "TodoReview": TodoReview,
     "TodoSet": TodoSet,
     "TranscriptBackgroundTask": TranscriptBackgroundTask,
+    "Unmark": Unmark,
     "Usage": Usage,
     "WorktreeChecks": WorktreeChecks,
     "WorktreeDetail": WorktreeDetail,

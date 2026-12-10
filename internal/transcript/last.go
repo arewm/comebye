@@ -26,6 +26,10 @@ type Latest struct {
 	// Mtime is when the session file was last written (RFC 3339): the sign
 	// that the agent is producing something, which herdr's status is not.
 	Mtime string `json:"mtime,omitempty"`
+	// Input is the newest input in the session (see input.go): what last
+	// set the agent working. Nil when the tail holds none, and from a host
+	// too old to read it.
+	Input *Input `json:"input,omitempty"`
 }
 
 // PendingTool is a tool call still waiting for its result.
@@ -69,6 +73,9 @@ func LatestOf(path string) (*Latest, error) {
 	}
 	if l != nil {
 		l.Mtime = fi.ModTime().UTC().Format(time.RFC3339Nano)
+		if _, serr := f.Seek(offset, io.SeekStart); serr == nil {
+			l.Input, _ = lastInputFrom(f, format, partial)
+		}
 	}
 	return l, err
 }

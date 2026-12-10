@@ -577,6 +577,13 @@ func (s *Server) sendQueued(it QueuedPrompt, target herdr.AgentInfo) {
 		if _, lerr := s.pq.settle(it.ID, QueueDelivered, false); lerr != nil {
 			logQueueErr(lerr)
 		}
+		if it.FromID == "" && it.From != "comebye" && s.ledger != nil {
+			// The user's own prompt, queued in the app: they are talking
+			// to it, so it is not ready to remove (unmark.go).
+			if m, ok := s.markOf(target.ID); ok {
+				s.autoUnmark(target.ID, target.Name, m, time.Now())
+			}
+		}
 		return
 	}
 	s.pq.setHeld(it.ID, "") // refused for another reason: not (only) typing

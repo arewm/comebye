@@ -202,6 +202,9 @@ type Entry struct {
 	Noticed   bool  `json:"noticed,omitempty"`
 	NoticeSeq int   `json:"notice_seq,omitempty"`
 	Mark      *Mark `json:"mark,omitempty"`
+	// Unmarked is why the hub took the entry's last mark off by itself
+	// (the user chatted with the agent); cleared when it is marked again.
+	Unmarked *Unmark `json:"unmarked,omitempty"`
 	// NoticeKeys are the last notices delivered for this entry, each a key
 	// of recipient, report content and notice text (the hub's callbacks):
 	// the same report is never announced to the same agent twice, and a
@@ -466,6 +469,22 @@ type Mark struct {
 	Ask *Ask `json:"ask,omitempty"`
 }
 
+// Unmark records the hub taking a mark off by itself: the user started
+// talking to the agent, so it is not ready to remove. It is kept where the
+// mark was (Entry.Unmarked, or the ledger's unmarks for another agent) so
+// the app and coordinators can say why the mark is gone.
+type Unmark struct {
+	AgentID string    `json:"agent_id"`
+	Name    string    `json:"name,omitempty"`
+	By      string    `json:"by"`
+	Reason  string    `json:"reason"`
+	At      time.Time `json:"at"`
+	// The mark that was taken off: who made it, why, and when.
+	MarkBy     string    `json:"mark_by,omitempty"`
+	MarkReason string    `json:"mark_reason,omitempty"`
+	MarkAt     time.Time `json:"mark_at"`
+}
+
 // Ask states: the session is being asked; it answered SAFE, UNSAFE (with
 // a reason) or something else (unclear, the reply in Reason); it did not
 // answer in time; or it was not asked (why in Reason).
@@ -612,6 +631,9 @@ type file struct {
 	Version int      `json:"version"`
 	Entries []*Entry `json:"entries"`
 	Marks   []*Mark  `json:"marks"`
+	// Unmarks are the hub's own unmarks of agents that are not ledger
+	// workers (newest last, pruned by unmarkKeep and unmarkMax).
+	Unmarks []*Unmark `json:"unmarks,omitempty"`
 	// Deliveries are the records of work captured in Pages, one per agent.
 	Deliveries []*Delivery   `json:"deliveries,omitempty"`
 	Plans      []*Plan       `json:"plans,omitempty"`
@@ -723,6 +745,10 @@ func copyEntry(e *Entry) Entry {
 	}
 	if e.Mark != nil {
 		c.Mark = copyMark(e.Mark)
+	}
+	if e.Unmarked != nil {
+		u := *e.Unmarked
+		c.Unmarked = &u
 	}
 	if e.Approval != nil {
 		a := *e.Approval
@@ -1048,11 +1074,12 @@ func (s *Store) SetMark(m Mark) (*Entry, error) {
 		if e.Status != ReadyToRemove {
 			e.MarkedFrom = e.Status
 		}
-		e.Mark = &m
+		e.Mark, e.Unmarked = &m, nil
 		e.Status = ReadyToRemove
 		c := copyEntry(e)
 		return &c, s.save()
 	}
+	s.dropUnmarksLocked(m.AgentID)
 	for i, old := range s.data.Marks {
 		if old.AgentID == m.AgentID {
 			s.data.Marks[i] = &m
@@ -1164,15 +1191,7 @@ func (s *Store) ClearMark(agentID string) (bool, error) {
 	defer s.mu.Unlock()
 	found := false
 	if e := s.byAgent(agentID); e != nil && e.Status == ReadyToRemove {
-		e.Mark = nil
-		e.Status = Running
-		if e.FinishedAt != nil {
-			e.Status = Finished
-		}
-		if e.MarkedFrom == Landed || (e.MarkedFrom == Landing && e.Approval != nil) {
-			e.Status = e.MarkedFrom
-		}
-		e.MarkedFrom = ""
+		clearEntryMarkLocked(e)
 		found = true
 	}
 	kept := s.data.Marks[:0]
@@ -1202,13 +1221,8 @@ func (s *Store) Removed(agentID string, removal json.RawMessage, now time.Time) 
 		c := copyEntry(e)
 		out = &c
 	}
-	kept := s.data.Marks[:0]
-	for _, m := range s.data.Marks {
-		if m.AgentID != agentID {
-			kept = append(kept, m)
-		}
-	}
-	s.data.Marks = kept
+	s.dropMarksLocked(agentID)
+	s.dropUnmarksLocked(agentID)
 	dk := s.data.Deliveries[:0]
 	for _, d := range s.data.Deliveries {
 		if d.AgentID != agentID {

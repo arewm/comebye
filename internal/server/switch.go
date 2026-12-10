@@ -99,6 +99,7 @@ func (s *Server) switchModel(ctx context.Context, target string, b switchBody) (
 			case <-time.After(s.switchGap):
 			}
 		}
+		s.recordTyped(ctx, *agent, c)
 		if _, err := s.client.Prompt(ctx, agent.PaneID, c, herdr.PromptOptions{}); err != nil {
 			return fail(http.StatusBadGateway, "switch_failed", "could not send "+c+": "+errMessage(err))
 		}
