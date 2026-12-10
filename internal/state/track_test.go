@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -93,6 +94,17 @@ type fakeHerdr struct {
 	// subscription set. The fake answers a subscribe and hangs up, so the
 	// stream resyncs right away, again and again.
 	subscribes []int
+	// hold keeps each subscription open (until the client hangs up) instead
+	// of hanging up, so the stream does not resync; subPanes records the
+	// pane ids each subscribe asked for status changes of.
+	hold     bool
+	subPanes [][]string
+}
+
+func (f *fakeHerdr) subscribedPanes() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([][]string(nil), f.subPanes...)
 }
 
 func (f *fakeHerdr) subscribeSizes() []int {
@@ -144,9 +156,24 @@ func startFakeHerdr(t *testing.T) (*fakeHerdr, *herdr.Client) {
 				var result any
 				switch req.Method {
 				case "events.subscribe":
+					var panes []string
+					for _, raw := range req.Params.Subscriptions {
+						var sub herdr.Subscription
+						if json.Unmarshal(raw, &sub) == nil && sub.PaneID != "" {
+							panes = append(panes, sub.PaneID)
+						}
+					}
 					f.mu.Lock()
 					f.subscribes = append(f.subscribes, len(req.Params.Subscriptions))
+					f.subPanes = append(f.subPanes, panes)
+					hold := f.hold
 					f.mu.Unlock()
+					if hold {
+						b, _ := json.Marshal(map[string]any{"id": req.ID, "result": map[string]any{"type": "subscription_started"}})
+						c.Write(append(b, '\n'))
+						_, _ = io.Copy(io.Discard, c) // until the stream hangs up
+						return
+					}
 					result = map[string]any{"type": "subscription_started"}
 				case "agent.list":
 					f.mu.Lock()

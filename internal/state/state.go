@@ -36,9 +36,18 @@ type Manager struct {
 	// status (the fallback for AgentInfo.LastActive).
 	tracker *Tracker
 
-	// refreshPending coalesces event-driven refreshes.
-	refreshTimer *time.Timer
-	subRebuild   bool
+	// refreshTimer coalesces event-driven refreshes (scheduleRefresh).
+	// refreshFirst is when the pending one was first asked for: a burst
+	// pushes it back by the debounce only until refreshMaxWait has passed
+	// since then. refreshRunning is set while one runs, and refreshAgain
+	// when it was asked for meanwhile, so it runs once more after.
+	refreshTimer   *time.Timer
+	refreshFirst   time.Time
+	refreshRunning bool
+	refreshAgain   bool
+	subRebuild     bool
+	// pollEvery is the safety poll's period (30 s; tests set it lower).
+	pollEvery time.Duration
 
 	hub *Hub
 
@@ -57,11 +66,12 @@ func (m *Manager) SetAnnotate(fn func([]herdr.AgentInfo)) {
 // New wires up a Manager and performs the initial snapshot + subscription.
 func New(client *herdr.Client, notifier *Notifier) *Manager {
 	m := &Manager{
-		client:   client,
-		dispatch: &Dispatcher{Ntfy: notifier},
-		debounce: 400 * time.Millisecond,
-		tracker:  NewTracker(),
-		hub:      NewHub(),
+		client:    client,
+		dispatch:  &Dispatcher{Ntfy: notifier},
+		debounce:  400 * time.Millisecond,
+		pollEvery: 30 * time.Second,
+		tracker:   NewTracker(),
+		hub:       NewHub(),
 	}
 	m.stream = herdr.NewStream(client, m.onEvent, m.onResync)
 	return m
@@ -112,8 +122,13 @@ func (m *Manager) Run(ctx context.Context) error {
 	m.resubscribe(ctx)
 
 	// Safety net: even a healthy event stream can miss edge cases, and
-	// herdr status classification is heuristic. Poll every 30s regardless.
-	ticker := time.NewTicker(30 * time.Second)
+	// herdr status classification is heuristic. Poll every 30s regardless,
+	// and rebuild the per-pane status subscriptions with it, so a pane whose
+	// lifecycle event was missed is subscribed to within one poll.
+	m.mu.Lock()
+	every := m.pollEvery
+	m.mu.Unlock()
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		select {
@@ -121,13 +136,16 @@ func (m *Manager) Run(ctx context.Context) error {
 			m.stream.Stop()
 			return nil
 		case <-ticker.C:
+			m.mu.Lock()
+			m.subRebuild = true
+			m.mu.Unlock()
 			m.scheduleRefresh()
 		}
 	}
 }
 
 func (m *Manager) onEvent(ev herdr.PushEvent) {
-	switch ev.Event {
+	switch herdr.EventKind(ev.Event) {
 	case "pane.agent_status_changed":
 		// Fast path: the event carries the new status; apply it immediately.
 		var d herdr.AgentStatusChangedData
@@ -162,30 +180,61 @@ func (m *Manager) onResync(reason string) {
 	m.hub.Broadcast(Event{Type: "resync", Reason: reason})
 }
 
+// refreshMaxWaits is how many debounce periods a burst may push a pending
+// refresh back: at the default 400 ms debounce, a refresh runs at most 2 s
+// after it was first asked for.
+const refreshMaxWaits = 5
+
 // scheduleRefresh coalesces bursts of events (a busy pane can emit many
-// pane.updated events per second) into one agent.list call.
+// pane.updated events per second) into one agent.list call. Each request
+// pushes the pending refresh back by the debounce, but only until
+// refreshMaxWaits debounces have passed since the first: events from any
+// pane arriving faster than the debounce would otherwise postpone it, and
+// the safety poll with it, for as long as they kept coming. A request made
+// while a refresh runs gets one more refresh after it, since the running
+// one may have read agent.list before the change.
 func (m *Manager) scheduleRefresh() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.refreshTimer != nil {
-		m.refreshTimer.Reset(m.debounce)
+	if m.refreshRunning {
+		m.refreshAgain = true
 		return
 	}
-	m.refreshTimer = time.AfterFunc(m.debounce, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := m.refresh(ctx); err != nil {
-			log.Printf("scheduled refresh: %v", err)
+	if m.refreshTimer != nil {
+		// Stop fails once the timer has fired: its refresh is about to
+		// run, after this request, so it covers it.
+		if time.Since(m.refreshFirst) < refreshMaxWaits*m.debounce && m.refreshTimer.Stop() {
+			m.refreshTimer.Reset(m.debounce)
 		}
-		m.mu.Lock()
-		rebuild := m.subRebuild
-		m.subRebuild = false
-		m.refreshTimer = nil
-		m.mu.Unlock()
-		if rebuild {
-			m.resubscribe(ctx)
-		}
-	})
+		return
+	}
+	m.refreshFirst = time.Now()
+	m.refreshTimer = time.AfterFunc(m.debounce, m.runScheduledRefresh)
+}
+
+func (m *Manager) runScheduledRefresh() {
+	m.mu.Lock()
+	m.refreshTimer = nil
+	m.refreshRunning = true
+	m.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := m.refresh(ctx); err != nil {
+		log.Printf("scheduled refresh: %v", err)
+	}
+	m.mu.Lock()
+	rebuild := m.subRebuild
+	m.subRebuild = false
+	again := m.refreshAgain
+	m.refreshAgain = false
+	m.refreshRunning = false
+	m.mu.Unlock()
+	if rebuild {
+		m.resubscribe(ctx)
+	}
+	if again {
+		m.scheduleRefresh()
+	}
 }
 
 // Refresh asks for an agent.list re-read soon (coalesced like events), for

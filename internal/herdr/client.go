@@ -826,6 +826,22 @@ type PushEvent struct {
 	Data  json.RawMessage `json:"data"`
 }
 
+// EventKind returns a push event's name in the dotted form the subscription
+// types use. herdr names the events it pushes two ways: the per-pane
+// subscription events as they are subscribed to ("pane.agent_status_changed"),
+// and its lifecycle events with an underscore ("pane_created",
+// "pane_agent_detected", "workspace_created"), though they are subscribed to
+// as "pane.created" and so on. A consumer that matched only the dotted names
+// never saw a pane come or go.
+func EventKind(name string) string {
+	for _, p := range []string{"pane_", "workspace_", "worktree_", "tab_", "layout_"} {
+		if strings.HasPrefix(name, p) {
+			return p[:len(p)-1] + "." + name[len(p):]
+		}
+	}
+	return name
+}
+
 // AgentStatusChangedData is the data payload of pane.agent_status_changed.
 type AgentStatusChangedData struct {
 	PaneID       string            `json:"pane_id"`
