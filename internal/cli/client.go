@@ -445,6 +445,17 @@ type apiMark struct {
 	Ask     *apiAsk   `json:"ask"`
 }
 
+// apiUnmark is a mark the hub took off by itself: the user talked to the
+// agent.
+type apiUnmark struct {
+	AgentID    string    `json:"agent_id"`
+	Name       string    `json:"name"`
+	Reason     string    `json:"reason"`
+	At         time.Time `json:"at"`
+	MarkBy     string    `json:"mark_by"`
+	MarkReason string    `json:"mark_reason"`
+}
+
 // apiAsk is a marked session's answer about its own removal.
 type apiAsk struct {
 	State  string    `json:"state"`
@@ -499,6 +510,8 @@ type apiEntry struct {
 		At    time.Time `json:"at"`
 	} `json:"progress"`
 	Mark *apiMark `json:"mark"`
+	// Unmarked is why the hub took the entry's last mark off by itself.
+	Unmarked *apiUnmark `json:"unmarked"`
 	// Archive is the archive record of an archived entry (archived.go).
 	Archive  *archivedRecord `json:"archive"`
 	Approval *struct {
@@ -542,6 +555,7 @@ type apiRole struct {
 type ledgerResp struct {
 	Entries []apiEntry         `json:"entries"`
 	Marks   []apiMark          `json:"marks"`
+	Unmarks []apiUnmark        `json:"unmarks"`
 	Roles   map[string]apiRole `json:"roles"`
 	// Asks are the marked sessions' answers with their items re-checked,
 	// by agent id.

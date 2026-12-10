@@ -181,7 +181,15 @@ anything on its own.
 
 **Pruning.** Any session can be marked ready to remove from the ⋮ menu of
 its chat or its row's menu in the list (with an optional reason), not only
-workers; unmark it the same way. A "Ready to remove (N)" banner on the list opens the review: each
+workers; unmark it the same way. If you start talking to a marked session,
+the hub unmarks it itself: a message you send from the app does, and so does
+one you type in its pane (the hub reads its session to see what set it
+working, and its own notices, other agents' prompts, scheduled wake-ups,
+background-task notifications and hook input do not count). The list shows
+*unmarked* where the mark was, the session's menu says "Unmarked: you
+chatted with it at 3:04 PM", and `comebye ledger` lists it for a day. When
+the hub cannot tell who started a turn (a harness whose session it cannot
+read, such as OpenCode or goose) the mark stays. A "Ready to remove (N)" banner on the list opens the review: each
 marked session with checks run on its host right then: uncommitted changes
 (`git status --porcelain`, untracked files included), commits on its
 branch that its base lacks (`git cherry` against the base and origin's copy

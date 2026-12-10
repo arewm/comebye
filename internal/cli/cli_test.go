@@ -1154,3 +1154,31 @@ func TestLoopSetNextPass(t *testing.T) {
 		t.Errorf("no --every: exit %d: %s", code, out)
 	}
 }
+
+// A mark the hub took off because the user talked to the agent is listed
+// for a day, on the entry and for other sessions.
+func TestLedgerShowsUnmarks(t *testing.T) {
+	f, e, out, errb := newFake(t)
+	now := e.Now()
+	recent, old := now.Add(-time.Hour).Format(time.RFC3339), now.Add(-48*time.Hour).Format(time.RFC3339)
+	f.answers["GET /api/ledger"] = answer{body: `{"entries":[{"id":"h1","host":"kube","branch":"feat/x","agent_id":"kube/w1:p1","status":"finished",
+		"unmarked":{"agent_id":"kube/w1:p1","reason":"unmarked: you chatted with it at 10:00","at":"` + recent + `","mark_by":"coordinator","mark_reason":"merged"}}],
+		"marks":[],"unmarks":[
+		{"agent_id":"kube/w5:p2","name":"solo","reason":"unmarked: you chatted with it at 11:00","at":"` + recent + `","mark_by":"the user","mark_reason":"done"},
+		{"agent_id":"kube/w6:p1","name":"stale","reason":"unmarked: you chatted with it at 09:00","at":"` + old + `"}]}`}
+	if code := run(e, "ledger"); code != 0 {
+		t.Fatalf("ledger: %d %s", code, errb)
+	}
+	for _, want := range []string{
+		"unmarked: you chatted with it at 10:00 (marked by coordinator: merged)",
+		"Other sessions the hub unmarked (the user talked to them):",
+		"kube/w5:p2 solo: unmarked: you chatted with it at 11:00 (marked by the user: done)",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("ledger lacks %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out.String(), "stale") {
+		t.Errorf("a two-day-old unmark is listed:\n%s", out)
+	}
+}

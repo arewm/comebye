@@ -118,6 +118,7 @@ func TestWatchStepsKeepTheirClocks(t *testing.T) {
 	}
 	want := map[string]int{
 		"report":   0,  // events only: its timed part (auto-clean, auto-remove) is a janitor stage now
+		"unmark":   61, // every tick (and on events)
 		"quiet":    10, // every minute
 		"autotodo": 20, // every 30 s (and on events)
 		"relay":    61, // every tick (and every 3 s while something is blocked)
@@ -139,8 +140,8 @@ func TestWatchStepsKeepTheirClocks(t *testing.T) {
 	mu.Unlock()
 	w.pass(whyEvent, nil, nil)
 	mu.Lock()
-	if len(runs) != 3 || runs["report"] != 1 || runs["autotodo"] != 1 || runs["relay"] != 1 {
-		t.Errorf("an event ran %v, want report, autotodo and relay", runs)
+	if len(runs) != 4 || runs["report"] != 1 || runs["unmark"] != 1 || runs["autotodo"] != 1 || runs["relay"] != 1 {
+		t.Errorf("an event ran %v, want report, unmark, autotodo and relay", runs)
 	}
 }
 

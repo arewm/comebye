@@ -982,6 +982,9 @@ func printLedger(e *Env, o *outOpts, lg *ledgerResp, entries []apiEntry, total s
 				notes = append(notes, a)
 			}
 		}
+		if u := en.Unmarked; u != nil && en.Mark == nil && e.Now().Sub(u.At) < unmarkShown {
+			notes = append(notes, unmarkText(u))
+		}
 		if x := en.Archive; x != nil {
 			n := "archived " + ago(e, x.At) + " by " + dash(x.By) + ": " + dash(x.Why)
 			if x.BuildFreed > 0 {
@@ -1014,8 +1017,33 @@ func printLedger(e *Env, o *outOpts, lg *ledgerResp, entries []apiEntry, total s
 			}
 		}
 	}
+	var unmarked []apiUnmark
+	for _, u := range lg.Unmarks {
+		if e.Now().Sub(u.At) < unmarkShown {
+			unmarked = append(unmarked, u)
+		}
+	}
+	if len(unmarked) > 0 {
+		fmt.Fprintln(e.Stdout, "\nOther sessions the hub unmarked (the user talked to them):")
+		for _, u := range unmarked {
+			fmt.Fprintf(e.Stdout, "  %s %s: %s\n", u.AgentID, dash(u.Name), unmarkText(&u))
+		}
+	}
 	printAsks(e, lg)
 	return nil
+}
+
+// unmarkShown is how long `comebye ledger` lists a mark the hub took off.
+const unmarkShown = 24 * time.Hour
+
+// unmarkText is one unmark: "unmarked: you chatted with it at 15:04 (marked
+// by coordinator: done)".
+func unmarkText(u *apiUnmark) string {
+	t := dash(u.Reason)
+	if u.MarkBy != "" || u.MarkReason != "" {
+		t += " (marked by " + dash(u.MarkBy) + ": " + dash(u.MarkReason) + ")"
+	}
+	return t
 }
 
 // ---- read ----
