@@ -333,6 +333,8 @@ Entry  (server.entryView)  A ledger entry with live hints.
   wait_kind str                   And WaitNote say why a waiting handoff has not started beyond its After steps: "cap" is the host's limit on running workers in the repository (WaitNote is...
   wait_note str
   plan_id str                     The plan this handoff is a member of, if any.
+  ticket str                      A tracker key the work is for (a Jira key such as LWLP-7108): the handoff's --ticket, else derived from the branch (DeriveTicket).
+  ticket_source str
   reply_to Ref?                   Who asked for the handoff, when it was an agent: the hub tells it when the worker finishes.
   callback Callback?
   report_seq int                  Counts the explicit reports (`comebye report`) the worker filed.
@@ -465,6 +467,7 @@ MemberView  (server.memberView)  A plan member without its report.
   host str
   repo_name str
   branch str
+  ticket str
   status str
   outcome str
   reported bool

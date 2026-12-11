@@ -78,12 +78,13 @@ func (s *Server) queueHandoff(b handoffBody, from string, reply *ledger.Ref) (in
 	}); ok {
 		return http.StatusConflict, map[string]any{"code": "branch_in_use", "message": "there is already a handoff for this branch", "entry": other}
 	}
+	tk, tkSrc := ledger.ResolveTicket(b.Ticket, branch)
 	// AgentName carries the requested worker name until it starts.
 	purpose, purposeSrc := ledger.InferPurpose(b.Purpose, branch)
 	e, err := s.ledger.Add(ledger.Entry{
 		Host: b.Host, Repo: filepath.Clean(b.Repo), RepoName: repoName, Branch: branch, Base: strings.TrimSpace(b.Base),
 		Kind: b.Kind, Purpose: purpose, PurposeSource: purposeSrc, Model: strings.TrimSpace(b.Model), Thinking: strings.TrimSpace(b.Thinking), AgentName: strings.TrimSpace(b.Name), Brief: strings.TrimSpace(b.Brief), From: from, ReplyTo: reply,
-		PlanID: b.Plan, After: after, Status: ledger.Waiting,
+		PlanID: b.Plan, After: after, Status: ledger.Waiting, Ticket: tk, TicketSource: tkSrc,
 	})
 	if err != nil {
 		return http.StatusInternalServerError, apiErr("ledger_error", err.Error())

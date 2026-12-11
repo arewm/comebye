@@ -336,6 +336,9 @@ type handoffBody struct {
 	From     string `json:"from"`
 	// Plan joins the handoff to a plan made with POST /api/plans.
 	Plan string `json:"plan"`
+	// Ticket tags the entry with a tracker key (LWLP-7108): empty derives
+	// it from the branch, "none" turns that off (ledger.ResolveTicket).
+	Ticket string `json:"ticket,omitempty"`
 	// After queues the handoff behind earlier members of the plan (their
 	// ids or branches): it starts when all of them have reported.
 	After []string `json:"after"`
@@ -390,6 +393,9 @@ func (s *Server) handleHandoff(w http.ResponseWriter, r *http.Request) {
 		return
 	case !filepath.IsAbs(b.Repo):
 		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"code": "bad_path", "message": "the repository must be an absolute path"})
+		return
+	case b.Ticket != "" && !ledger.TicketRE.MatchString(strings.TrimSpace(b.Ticket)):
+		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"code": "bad_ticket", "message": "a ticket is letters, digits, '.', '_' or '-' (at most 40), or none"})
 		return
 	case b.Purpose != "" && !ledger.DisposablePurpose(b.Purpose):
 		writeJSONStatus(w, http.StatusBadRequest, map[string]string{"code": "bad_purpose", "message": "purpose must be one of " + strings.Join(ledger.DisposablePurposes, ", ")})
@@ -506,6 +512,11 @@ func (s *Server) doHandoff(ctx context.Context, b handoffBody, from string, repl
 			// The worker already exists: it joins the plan.
 			prev, _, _ = s.ledger.Update(prev.ID, func(e *ledger.Entry) { e.PlanID = b.Plan })
 		}
+		if prev.Ticket == "" {
+			if t, src := ledger.ResolveTicket(b.Ticket, prev.Branch); t != "" {
+				prev, _, _ = s.ledger.Update(prev.ID, func(e *ledger.Entry) { e.Ticket, e.TicketSource = t, src })
+			}
+		}
 		return http.StatusOK, map[string]any{"entry": prev, "existing": true}
 	}
 	// Checked again at the start itself: a queued step starts later, and the
@@ -559,6 +570,9 @@ func (s *Server) doHandoff(ctx context.Context, b handoffBody, from string, repl
 			if b.Plan != "" {
 				e.PlanID = b.Plan
 			}
+			if e.Ticket == "" { // a ticket already set is kept
+				e.Ticket, e.TicketSource = ledger.ResolveTicket(b.Ticket, e.Branch)
+			}
 			e.SawWorking, e.FinishedAt, e.FinalReport, e.ReportTries, e.Mark = false, nil, "", 0, nil
 			e.ReportSource, e.AwaitIdle, e.ReportAt = "", false, nil
 			e.LastPassReport, e.LastPassReportAt, e.PassCaptureAt, e.PassTries = "", nil, nil, 0
@@ -578,6 +592,7 @@ func (s *Server) doHandoff(ctx context.Context, b handoffBody, from string, repl
 			return s.ledger.Add(e)
 		}
 		e.ID, e.CreatedAt, e.After = queued.ID, queued.CreatedAt, queued.After
+		e.Ticket, e.TicketSource = queued.Ticket, queued.TicketSource // tagged when it was queued
 		got, _, err := s.ledger.Update(queued.ID, func(x *ledger.Entry) { *x = e })
 		return got, err
 	}
@@ -587,6 +602,7 @@ func (s *Server) doHandoff(ctx context.Context, b handoffBody, from string, repl
 		Kind: b.Kind, Purpose: purpose, PurposeSource: purposeSrc, Loop: cleanLoop(b.Loop), Model: strings.TrimSpace(b.Model), Thinking: strings.TrimSpace(b.Thinking),
 		Brief: strings.TrimSpace(b.Brief), From: from, ReplyTo: reply, PlanID: b.Plan,
 	}
+	e.Ticket, e.TicketSource = ledger.ResolveTicket(b.Ticket, branch)
 	if lerr != nil {
 		e.Status, e.Error = ledger.Failed, lerr.code+": "+lerr.message
 		e.WorkspaceID = lerr.workspace
@@ -744,7 +760,8 @@ func (s *Server) handleLedger(w http.ResponseWriter, r *http.Request) {
 	for _, a := range agents {
 		live[a.ID] = a
 	}
-	entries := s.ledger.Entries()
+	f := ledgerFilterOf(r)
+	entries := f.entries(s.ledger.Entries()) // before the removed cut: older members of a ticket stay
 	var done []int
 	for i, e := range entries {
 		if e.Status == ledger.Removed || e.Status == ledger.Failed {
@@ -798,7 +815,12 @@ func (s *Server) handleLedger(w http.ResponseWriter, r *http.Request) {
 	unmarks := filterOf(rs, s.ledger.Unmarks(), func(u ledger.Unmark) bool {
 		return rs.mark(ledger.Mark{AgentID: u.AgentID})
 	})
-	writeJSON(w, ledgerView{Entries: rs.entryViews(views), Marks: filterOf(rs, s.ledger.Marks(), rs.mark), Unmarks: unmarks, Plans: rs.plans(s.planViews()), Roles: s.liveRoles(), ScopesOn: s.labels.get() != nil, Asks: asks})
+	visible := rs.entryViews(views)
+	kept := make([]ledger.Entry, len(visible)) // the plan filter sees only readable members
+	for i, v := range visible {
+		kept[i] = v.Entry
+	}
+	writeJSON(w, ledgerView{Entries: visible, Marks: filterOf(rs, s.ledger.Marks(), rs.mark), Unmarks: unmarks, Plans: f.plans(rs.plans(s.planViews()), kept), Roles: s.liveRoles(), ScopesOn: s.labels.get() != nil, Asks: asks})
 }
 
 // askReviews re-checks the answers of every marked session, by agent id
