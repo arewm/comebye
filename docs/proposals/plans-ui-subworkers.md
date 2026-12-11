@@ -32,6 +32,7 @@ round-trip through the coordinator and the user.
 | D3 | Keep size, let it grow if useful — but size must be justified or made optional/advisory. Plans need **statuses**: plans that are not yet closed (work still moving, e.g. not landed or propagated) must be visible as such. A plan completes, the user confirms, cleanup happens, the plan is wrapped up. See §2. |
 | D4 | The user did not follow the topic/plan distinction. Question: wouldn't growth, status and closing fit a plan? Is a topic really just a filter, and should filtering be the general mechanism, with "plan" one thing you can filter on? Answered in §2 with a comparison; the separate topic concept is dropped in favor of plans + general filters. |
 | D5 | Phase order is fine. **Every phase gets explicit adversarial review**: reviewer subagents with fresh context looking for inconsistencies, incompatibilities, maintenance burden and shared logic that should be pulled out. Done now on this revision (see "Adversarial review of this proposal"). |
+| D6 (2026-12-11, after round-3 review) | The `size` → `target` rename and the `plan_full` removal move to **Phase 2**, landing with the plan statuses that replace settling by size. Phase 1 is purely additive. |
 
 ## What exists today (checked against the code)
 
