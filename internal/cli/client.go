@@ -474,6 +474,8 @@ type apiEntry struct {
 	KindSource   string     `json:"kind_source"`
 	Purpose      string     `json:"purpose"`
 	PurposeSrc   string     `json:"purpose_source"`
+	Ticket       string     `json:"ticket"`
+	TicketSrc    string     `json:"ticket_source"`
 	Model        string     `json:"model"`
 	Thinking     string     `json:"thinking"`
 	AgentID      string     `json:"agent_id"`

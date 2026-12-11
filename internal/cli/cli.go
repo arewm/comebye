@@ -794,6 +794,10 @@ type ledgerOpts struct {
 	login        string
 	active       bool
 	archivedOnly bool
+	ticket       string
+	repo         string
+	plan         string
+	by           string
 }
 
 func (o *ledgerOpts) bind(fs *flag.FlagSet) {
@@ -801,6 +805,10 @@ func (o *ledgerOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.active, "active", false, "hide removed and failed handoffs")
 	fs.BoolVar(&o.archivedOnly, "archived", false, "show only the archived handoffs (`comebye archived` lists them with what they hold)")
 	fs.StringVar(&o.login, "login", "", readLoginUsage)
+	fs.StringVar(&o.ticket, "ticket", "", "only handoffs with this ticket (the hub filters, old removed ones included)")
+	fs.StringVar(&o.repo, "repo", "", "only handoffs in this repository (its name)")
+	fs.StringVar(&o.plan, "plan", "", "only the members of this plan")
+	fs.StringVar(&o.by, "by", "", "group the table by plan, ticket or repo (--json adds each item's group)")
 	o.bindOut(fs)
 }
 
@@ -813,7 +821,7 @@ var ledgerList = &listSpec{
 	fields: []string{"id", "status", "host", "repo_name", "branch", "agent_name", "agent_id", "pane_id", "host_instance",
 		"repo", "base", "worktree", "kind", "purpose", "model", "thinking", "brief", "from", "error", "created_at",
 		"finished_at", "removed_at", "final_report", "report_at", "report_source", "report_age", "newer_reply_age",
-		"loop", "loop_every_minutes", "last_pass_at", "last_pass_report", "progress", "plan_id", "after", "wait_kind",
+		"loop", "loop_every_minutes", "last_pass_at", "last_pass_report", "progress", "plan_id", "ticket", "ticket_source", "group", "after", "wait_kind",
 		"wait_note", "callback", "mark", "archive", "approval", "land_check", "live", "candidate", "checks", "queue"},
 	tail:      true,
 	next:      []string{"`comebye read ID --report` prints a handoff's final report", "`comebye inspect AGENT` checks a worker's git state"},
@@ -826,10 +834,11 @@ var ledgerSpec = &cmdSpec{
 	flags:        func(fs *flag.FlagSet) { new(ledgerOpts).bind(fs) },
 	summary:      "the hub's handoffs: status, branch, worker, report, marks, hints; --archived shows only the archived ones",
 	list:         ledgerList,
-	placeholders: map[string]string{"login": "LOGIN", "fields": "a,b|all", "limit": "N"},
+	enums:        map[string]enum{"by": oneOf("plan", "ticket", "repo")},
+	placeholders: map[string]string{"login": "LOGIN", "fields": "a,b|all", "limit": "N", "ticket": "KEY", "repo": "NAME", "plan": "ID"},
 	examples: []string{
 		`comebye ledger --active --login you@example.com`,
-		`comebye ledger --json --fields id,status,final_report --limit 5`,
+		`comebye ledger --by ticket --ticket LWLP-7108`,
 		`comebye ledger --archived --json --fields all --full`,
 	},
 }
@@ -854,7 +863,16 @@ func cmdLedger(e *Env, args []string) error {
 	}
 	c.readAs(e, o.login)
 	defer c.workSideNote(e)
-	data, err := c.raw("GET", "/api/ledger", nil, nil)
+	q := url.Values{}
+	for k, v := range map[string]string{"ticket": o.ticket, "repo": o.repo, "plan": o.plan} {
+		if v = strings.TrimSpace(v); v != "" {
+			q.Set(k, v)
+		}
+	}
+	if len(q) == 0 {
+		q = nil
+	}
+	data, err := c.raw("GET", "/api/ledger", q, nil)
 	if err != nil {
 		return err
 	}
@@ -897,6 +915,13 @@ func cmdLedger(e *Env, args []string) error {
 	if len(l.raw) != len(l.items) {
 		l.raw = nil
 	}
+	if q != nil {
+		l.searched = "match " + ledgerFilterText(o)
+		l.hints = []string{"`comebye ledger` lists every handoff"}
+	}
+	if o.by != "" {
+		l.raw = groupRaw(l.raw, l.items, o.by)
+	}
 	for _, k := range ledgerList.extras {
 		if v, ok := all[k]; ok {
 			l.extra[k] = v
@@ -908,17 +933,21 @@ func cmdLedger(e *Env, args []string) error {
 		}
 	}
 	return emitList(e, &o.outOpts, ledgerList, l, func(entries []apiEntry, total string) error {
-		return printLedger(e, &o.outOpts, &lg, entries, total)
+		return printLedger(e, &o.outOpts, &lg, entries, total, o.by)
 	})
 }
 
 // printLedger is the ledger's table, then the marks and asks.
-func printLedger(e *Env, o *outOpts, lg *ledgerResp, entries []apiEntry, total string) error {
+func printLedger(e *Env, o *outOpts, lg *ledgerResp, entries []apiEntry, total, by string) error {
 	tw := tabwriter.NewWriter(e.Stdout, 0, 0, 2, ' ', 0)
 	if len(entries) > 0 {
 		fmt.Fprintln(tw, "ENTRY\tSTATUS\tHOST\tREPO\tBRANCH\tWORKER\tMODEL\tREPORT\tNOTES")
 	}
-	for _, en := range entries {
+	entries, heads := groupEntries(entries, by)
+	for i, en := range entries {
+		if h, ok := heads[i]; ok {
+			fmt.Fprintf(tw, "%s\t\t\t\t\t\t\t\t\n", h)
+		}
 		worker := en.AgentName
 		if en.AgentID != "" {
 			worker = strings.TrimSpace(worker + " " + en.AgentID)
@@ -961,8 +990,11 @@ func printLedger(e *Env, o *outOpts, lg *ledgerResp, entries []apiEntry, total s
 		if en.Loop != "" && en.Status != "removed" && en.Status != "failed" {
 			notes = append(notes, loopNote(e, en))
 		}
-		if en.PlanID != "" {
+		if en.PlanID != "" && by != "plan" {
 			notes = append(notes, "plan "+en.PlanID)
+		}
+		if en.Ticket != "" && by != "ticket" {
+			notes = append(notes, "ticket "+en.Ticket)
 		}
 		if en.Status == "waiting" && en.WaitKind == "cap" && len(en.After) == 0 {
 			notes = append(notes, en.WaitNote+" (`comebye release "+en.ID+"` starts it now)")
@@ -1719,6 +1751,7 @@ type handoffOpts struct {
 	thinking string
 	brief    string
 	plan     string
+	ticket   string
 	after    stringList
 	approved string
 }
@@ -1738,6 +1771,7 @@ func (o *handoffOpts) bind(fs *flag.FlagSet) {
 	fs.StringVar(&o.thinking, "thinking", "", "pi's thinking level (default: pi's own)")
 	fs.StringVar(&o.brief, "brief", "", "the brief: a markdown file, or - for stdin")
 	fs.StringVar(&o.plan, "plan", "", "join this plan (from `comebye plan create`)")
+	fs.StringVar(&o.ticket, "ticket", "", "the tracker key the work is for (LWLP-7108), for `comebye ledger --ticket/--by ticket`; left out, the hub takes the first key in the branch name and says so; none turns that off")
 	fs.StringVar(&o.approved, "approved", "", "the to-do the hub filed when it refused this brief (needs_approval: it grants a force-push, or a kubectl delete over a label filter or all namespaces), once the user answered it ok in the app; it allows this exact brief once")
 	fs.Var(&o.after, "after", "wait for this earlier step of the plan (its id or branch; repeat or comma-separate) and start when it has reported")
 }
@@ -1754,7 +1788,7 @@ var handoffSpec = &cmdSpec{
 		"workflow": oneOf(append(append([]string{}, ledger.DisposablePurposes...), "smoke")...),
 	},
 	placeholders: map[string]string{
-		"host": "HOST", "repo": "PATH", "branch": "BRANCH", "base": "BRANCH", "brief": "FILE|-", "plan": "ID",
+		"host": "HOST", "repo": "PATH", "branch": "BRANCH", "base": "BRANCH", "brief": "FILE|-", "plan": "ID", "ticket": "KEY|none",
 		"after": "ID|BRANCH", "loop": "TEXT", "name": "NAME", "model": "MODEL", "approved": "TODO_ID",
 	},
 	examples: []string{
@@ -1785,6 +1819,8 @@ func cmdHandoff(e *Env, args []string) error {
 		return usageErr("--after needs --plan")
 	case *purpose != "" && !ledger.DisposablePurpose(*purpose):
 		return usageErr("--purpose must be one of %s (or smoke, the same as test)", strings.Join(ledger.DisposablePurposes, ", "))
+	case o.ticket != "" && !strings.EqualFold(o.ticket, "none") && !ledger.TicketRE.MatchString(o.ticket):
+		return usageErr("--ticket is letters, digits, '.', '_' or '-' (at most 40), or none")
 	}
 	text, err := readInput(e, *brief, 1<<20)
 	if err != nil {
@@ -1804,7 +1840,7 @@ func cmdHandoff(e *Env, args []string) error {
 	if len(after) > 0 {
 		body["after"] = []string(after)
 	}
-	for k, v := range map[string]string{"base": *base, "kind": *kind, "name": *name, "plan": *plan, "model": *model, "thinking": *thinking, "purpose": *purpose, "loop": *loop} {
+	for k, v := range map[string]string{"base": *base, "kind": *kind, "name": *name, "plan": *plan, "model": *model, "thinking": *thinking, "purpose": *purpose, "loop": *loop, "ticket": o.ticket} {
 		if v != "" {
 			body[k] = v
 		}
@@ -1856,6 +1892,13 @@ func cmdHandoff(e *Env, args []string) error {
 	}
 	if p := purposeLabel(en.Purpose, en.PurposeSrc); p != "" {
 		fmt.Fprintf(e.Stdout, "  purpose:  %s\n", p)
+	}
+	if en.Ticket != "" {
+		how := ""
+		if en.TicketSrc == "branch" {
+			how = " (from the branch; --ticket to change, --ticket none for none)"
+		}
+		fmt.Fprintf(e.Stdout, "  ticket:   %s%s\n", en.Ticket, how)
 	}
 	if en.Error != "" {
 		fmt.Fprintf(e.Stdout, "  warning:  %s\n", en.Error)
@@ -2932,6 +2975,7 @@ type apiPlan struct {
 		Host     string `json:"host"`
 		RepoName string `json:"repo_name"`
 		Branch   string `json:"branch"`
+		Ticket   string `json:"ticket"`
 		Status   string `json:"status"`
 		Outcome  string `json:"outcome"`
 		Reported bool   `json:"reported"`
@@ -2943,12 +2987,18 @@ type planOpts struct {
 	asJSON bool
 	title  string
 	size   int
+	entry  string
+	move   bool
+	login  string
 }
 
 func (o *planOpts) bind(fs *flag.FlagSet) {
 	fs.BoolVar(&o.asJSON, "json", false, "machine-readable output")
 	fs.StringVar(&o.title, "title", "", "create: what the change is, in a few words")
 	fs.IntVar(&o.size, "size", 0, "create: how many workers the whole change takes")
+	fs.StringVar(&o.entry, "entry", "", "attach: the handoff to add (its id or branch)")
+	fs.BoolVar(&o.move, "move", false, "attach: take it out of the plan it is in")
+	fs.StringVar(&o.login, "login", "", "act as the user (from your own terminal, not an agent's pane; default $COMEBYE_LOGIN outside a herdr pane): attach any handoff, read both sides")
 }
 
 var planSpec = &cmdSpec{
@@ -2965,10 +3015,12 @@ var planSpec = &cmdSpec{
 	verbs: []verbSpec{
 		{name: "create", args: "--title TEXT --size N", summary: "start a plan; hand each worker off with `comebye handoff --plan ID`", flags: []string{"title", "size"},
 			examples: []string{`comebye plan create --title "AXI CLI" --size 6`}},
-		{name: "show", args: "ID", summary: "one plan, with each of its handoffs and where it stands",
+		{name: "show", args: "ID", summary: "one plan, with each of its handoffs and where it stands", flags: []string{"login"},
 			examples: []string{`comebye plan show p0123456789`}},
-		{name: "list", summary: "every plan",
+		{name: "list", summary: "every plan", flags: []string{"login"},
 			examples: []string{`comebye plan list`, `comebye plan list --json`}},
+		{name: "attach", args: "ID --entry E [--move]", summary: "add a handoff that already exists to a plan (refused once the plan settled, or when it is full)", flags: []string{"entry", "move", "login"},
+			examples: []string{`comebye plan attach p0123456789 --entry fix/LWLP-1-c`}},
 	},
 }
 
@@ -2986,6 +3038,7 @@ func cmdPlan(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	c.readAs(e, o.login)
 	switch pos[0] {
 	case "create":
 		if len(pos) != 1 || strings.TrimSpace(*title) == "" || *size < 1 {
@@ -3038,13 +3091,41 @@ func cmdPlan(e *Env, args []string) error {
 		}
 		for _, p := range r.Plans {
 			fmt.Fprintf(e.Stdout, "%s  %s  %s  %d of %d finished (%d handed off)\n", p.ID, p.State, p.Title, p.Done, p.Size, len(p.Members))
-			for _, m := range p.Members {
-				fmt.Fprintf(e.Stdout, "  %s  %s  %s/%s on %s: %s (%s)\n", m.ID, m.Outcome, dash(m.RepoName), m.Branch, m.Host, m.Status, map[bool]string{true: "report captured", false: "no report yet"}[m.Reported])
+			for i, m := range p.Members {
+				branch := "├─"
+				if i == len(p.Members)-1 {
+					branch = "└─"
+				}
+				tk := ""
+				if m.Ticket != "" {
+					tk = "  [" + m.Ticket + "]"
+				}
+				fmt.Fprintf(e.Stdout, "  %s %s  %s  %s/%s on %s: %s (%s)%s\n", branch, m.ID, m.Outcome, dash(m.RepoName), m.Branch, m.Host, m.Status, map[bool]string{true: "report captured", false: "no report yet"}[m.Reported], tk)
 			}
 		}
 		return nil
+	case "attach":
+		if len(pos) != 2 || strings.TrimSpace(o.entry) == "" {
+			return usageErr("want plan attach ID --entry E")
+		}
+		data, err := c.raw("POST", "/api/plans/"+url.PathEscape(pos[1])+"/members", nil, map[string]any{"entry": o.entry, "move": o.move})
+		if err != nil {
+			return err
+		}
+		if *asJSON {
+			return rawJSON(e, data)
+		}
+		var r struct {
+			Entry apiEntry `json:"entry"`
+			Plan  apiPlan  `json:"plan"`
+		}
+		if err := json.Unmarshal(data, &r); err != nil {
+			return fmt.Errorf("unexpected answer: %v", err)
+		}
+		fmt.Fprintf(e.Stdout, "%s (%s) is in plan %s %q: %d of %d members. `comebye plan show %s` lists them.\n", r.Entry.Branch, r.Entry.ID, r.Plan.ID, r.Plan.Title, len(r.Plan.Members), r.Plan.Size, r.Plan.ID)
+		return nil
 	}
-	return usageErr("want create, show ID or list")
+	return usageErr("want create, show ID, list or attach ID --entry E")
 }
 
 // stringList is a repeatable, comma-separable flag.
