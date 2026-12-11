@@ -52,9 +52,12 @@ var chromeNoKeychain = []string{"--use-mock-keychain", "--password-store=basic"}
 // chromeBase are the flags every headless run shares; profile is a fresh
 // user-data directory, never the user's.
 func chromeBase(profile string) []string {
-	return append([]string{"--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+	args := []string{"--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
 		"--hide-scrollbars", "--disable-dev-shm-usage", "--disable-background-networking", "--disable-component-update",
-		"--disable-sync", "--mute-audio", "--user-data-dir=" + profile}, append(chromeNoKeychain, chromeNoNetwork...)...)
+		"--disable-sync", "--mute-audio", "--user-data-dir=" + profile}
+	args = append(args, chromeNoKeychain...)
+	args = append(args, chromeNoNetwork...)
+	return args
 }
 
 var errChromeTimeout = errors.New("timed out")
