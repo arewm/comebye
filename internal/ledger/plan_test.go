@@ -91,3 +91,41 @@ func TestPlanPartial(t *testing.T) {
 		t.Fatal("member outcomes")
 	}
 }
+
+func TestAttachToPlan(t *testing.T) {
+	s, _ := Open(filepath.Join(t.TempDir(), "ledger.json"))
+	p, _ := s.AddPlan(Plan{Title: "p", Size: 2})
+	q, _ := s.AddPlan(Plan{Title: "q", Size: 1})
+	a, _ := s.Add(Entry{Status: Running, Branch: "a"})
+	b, _ := s.Add(Entry{Status: Running, Branch: "b", PlanID: q.ID})
+	c, _ := s.Add(Entry{Status: Running, Branch: "c"})
+	d, _ := s.Add(Entry{Status: Running, Branch: "d"})
+	if _, err := s.AttachToPlan("nope", a.ID, false); err != ErrUnknownPlan {
+		t.Fatalf("unknown plan: %v", err)
+	}
+	if _, err := s.AttachToPlan(p.ID, "nope", false); err != ErrUnknownEntry {
+		t.Fatalf("unknown entry: %v", err)
+	}
+	if e, err := s.AttachToPlan(p.ID, a.ID, false); err != nil || e.PlanID != p.ID {
+		t.Fatalf("attach: %+v %v", e, err)
+	}
+	if _, err := s.AttachToPlan(p.ID, a.ID, false); err != nil {
+		t.Fatalf("re-attach is a no-op: %v", err)
+	}
+	if _, err := s.AttachToPlan(p.ID, b.ID, false); err != ErrInOtherPlan {
+		t.Fatalf("other plan: %v", err)
+	}
+	if _, err := s.AttachToPlan(p.ID, b.ID, true); err != nil {
+		t.Fatalf("move: %v", err)
+	}
+	if _, err := s.AttachToPlan(p.ID, c.ID, false); err != ErrPlanFull {
+		t.Fatalf("full: %v", err)
+	}
+	// q is now empty; settle it by hand and attach is refused.
+	s.mu.Lock()
+	s.data.Plans[1].Outcome = PlanDone
+	s.mu.Unlock()
+	if _, err := s.AttachToPlan(q.ID, d.ID, false); err != ErrPlanSettled {
+		t.Fatalf("settled: %v", err)
+	}
+}

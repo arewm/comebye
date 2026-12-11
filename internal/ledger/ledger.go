@@ -189,6 +189,11 @@ type Entry struct {
 	WaitNote string `json:"wait_note,omitempty"`
 	// PlanID is the plan this handoff is a member of, if any.
 	PlanID string `json:"plan_id,omitempty"`
+	// Ticket is a tracker key the work is for (a Jira key such as
+	// LWLP-7108): the handoff's --ticket, else derived from the branch
+	// (DeriveTicket). TicketSource says which: "request" or "branch".
+	Ticket       string `json:"ticket,omitempty"`
+	TicketSource string `json:"ticket_source,omitempty"`
 	// ReplyTo is who asked for the handoff, when it was an agent: the hub
 	// tells it when the worker finishes. Callback tracks that message.
 	ReplyTo  *Ref      `json:"reply_to,omitempty"`

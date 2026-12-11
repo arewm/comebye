@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"errors"
 	"time"
 )
 
@@ -250,4 +251,61 @@ func (s *Store) SetPlanReplyTo(id string, to Ref) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// Attach refusals (AttachToPlan).
+var (
+	ErrUnknownPlan  = errors.New("no such plan")
+	ErrUnknownEntry = errors.New("no such handoff")
+	ErrPlanSettled  = errors.New("the plan has settled: it takes no new members")
+	ErrInOtherPlan  = errors.New("that handoff belongs to another plan")
+	ErrPlanFull     = errors.New("the plan already has all its members")
+)
+
+// AttachToPlan makes an existing entry a member of a plan, checked and
+// written under one lock. move lets it leave another plan. Attaching an
+// entry already in the plan is a no-op. A settled plan takes no new
+// members, and Size still bounds the members (Phase 1 keeps settling as
+// it is).
+func (s *Store) AttachToPlan(planID, entryID string, move bool) (Entry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var p *Plan
+	for _, q := range s.data.Plans {
+		if q.ID == planID {
+			p = q
+		}
+	}
+	if p == nil {
+		return Entry{}, ErrUnknownPlan
+	}
+	var e *Entry
+	for _, x := range s.data.Entries {
+		if x.ID == entryID {
+			e = x
+		}
+	}
+	if e == nil {
+		return Entry{}, ErrUnknownEntry
+	}
+	if e.PlanID == planID {
+		return copyEntry(e), nil
+	}
+	if p.Outcome != "" {
+		return Entry{}, ErrPlanSettled
+	}
+	if e.PlanID != "" && !move {
+		return Entry{}, ErrInOtherPlan
+	}
+	members := 0
+	for _, x := range s.data.Entries {
+		if x.PlanID == planID && !(x.Status == Failed && s.supersededLocked(x)) {
+			members++
+		}
+	}
+	if members >= p.Size {
+		return Entry{}, ErrPlanFull
+	}
+	e.PlanID = planID
+	return copyEntry(e), s.save()
 }
