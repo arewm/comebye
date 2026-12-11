@@ -27,7 +27,7 @@ round-trip through the coordinator and the user.
 | # | Decision |
 | --- | --- |
 | D1 | Workers may **request** sub-workers; a coordinator (default) or the user approves. As recommended. |
-| D1b (answer to the three review decisions) | Complete/close are **app-primary**: a decision to-do in the app is the record; chat approval via `--note` is still allowed and marks the same to-do answered. The completion push is a **completion review** (per-worker summary), not a bare notice; answers: Close it / More is needed (free text, plan reopens) / Discuss. |
+| D1b (follow-up decisions, answered) | Complete/close are **app-primary**: a decision to-do in the app is the record; chat approval via `--note` is still allowed and marks the same to-do answered. The completion push is a **completion review** (per-worker summary), not a bare notice; answers: Close it / More is needed (free text, plan reopens) / Discuss with the question text required. The doorbell push is **kept** (precedent: one `NotifyPlan` push per settling today) and the Discuss question text is **required** (precedent: the answer relay carries the user's words; a bare option carries nothing). Both confirmed against the code, see the completion-review section. |
 | D2 | The coordinator may also release *low-risk* drafts (research-purpose, branch-corroborated). "Low-risk" is defined precisely in §1; every other draft is user-only. |
 | D3 | Keep size, let it grow if useful — but size must be justified or made optional/advisory. Plans need **statuses**: plans that are not yet closed (work still moving, e.g. not landed or propagated) must be visible as such. A plan completes, the user confirms, cleanup happens, the plan is wrapped up. See §2. |
 | D4 | The user did not follow the topic/plan distinction. Question: wouldn't growth, status and closing fit a plan? Is a topic really just a filter, and should filtering be the general mechanism, with "plan" one thing you can filter on? Answered in §2 with a comparison; the separate topic concept is dropped in favor of plans + general filters. |
@@ -370,6 +370,13 @@ carries the same generation key so it goes out once per candidate; when
 the to-do is answered, the push is marked stale in the app's push list.
 There is no third artifact; the creator's completion callback stays as
 today (it targets the coordinator, the user gets the to-do).
+**Why the push stays (D1, confirmed against the code):** the hub already
+pushes exactly once per plan settling via `planPush` →
+`Dispatcher.NotifyPlan` (`internal/server/plan.go`, `internal/state/
+notify.go`) with its own throttle key `plan/<id>` and no per-agent holds.
+One push per completion candidate is the same pattern retitled — a
+doorbell for the review — not a new notification mode; dropping it would
+make a finished plan silent until someone looked at the app.
 
 The three answers, and what each does:
 
@@ -392,7 +399,13 @@ The three answers, and what each does:
 3. **Discuss** — the answer body is the user's question, required; the
    to-do closes with it as the record; the words are relayed to the
    coordinator (into its chat, via the ordinary to-do relay); the plan
-   stays `complete`. If the discussion produces new work, the
+   stays `complete`.
+   **Why the question text is required (D2, confirmed against the
+   code):** the answer relay (`internal/server/relay.go`) types the
+   user's words, labelled as the user's, into the waiting agent's pane;
+   a bare option label with no body would be the only answer carrying
+   nothing to relay, and the coordinator would have to ask anyway. The
+   question text is the relay payload. If the discussion produces new work, the
    coordinator reopens the plan with `comebye plan reopen ID --note
    "<the user's words or what was decided>"` — same write path as
    "More is needed", for decisions made in chat. A plan parked in
