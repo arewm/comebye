@@ -438,7 +438,7 @@ is stale and is marked as such where pushes are listed.
   no entries to cancel, no branch reservations to free, and the plan can
   never reach `complete_candidate`. `dropped` is excluded from settling
   and from member outcome math entirely, is a terminal state, and is
-  pruned by `MaxPlans` on reaching a terminal state (see below).
+  pruned by `MaxPlans` (new pruning rule in Phase 2, round 3).
 
 Partial plans: `partial` remains the outcome when a member failed. A
 `partial` plan can still be declared `complete` (the user looked, the
@@ -654,8 +654,8 @@ with no lifecycle attached.
   addition to `Outcome` (`done|partial`, unchanged semantics: the result
   of the last settling), `Target` (renamed from `Size`; optional,
   advisory), `Label`, `ClosedAt`, `CloseNote`, and the persisted
-  completion-review fields `candidateGeneration`, `candidateFiredAt`,
-  `candidateTodoID` — `complete_candidate` is ledger state exposed
+  completion-review fields `candidate_generation`, `candidate_fired_at`,
+  `candidate_todo_id` (JSON names) — `complete_candidate` is ledger state exposed
   read-only on the plan view, never a view flag. `MaxPlans` retention
   stays; closed and dropped plans with an empty `Outcome` are pruned
   oldest-first by `ClosedAt`/drop age, so an unsized plan that reopens
@@ -673,8 +673,8 @@ with no lifecycle attached.
   leak.
 - Settling, rewritten: `EvalPlans` no longer keys off size.
   - `draft` plans never settle.
-  - `open` plans: when every member is terminal, the hub sets a
-    `complete_candidate` flag on the plan view (not a state change),
+  - `open` plans: when every member is terminal (`MemberTerminal`, round 3), the hub
+    persists the candidate and moves the plan to `complete`,
     shows the wrap-up card hint in the app and `comebye plan list
     --open`, and fires one "Plan ready to complete" push (kind `plan`,
     once per candidate). `outcome` (`done`/`partial`) is computed and
@@ -737,7 +737,8 @@ with no lifecycle attached.
   caps re-checked in the same transaction; one-worker-per-branch).
   The approval to-do shows the brief verbatim. `approval` for a parked
   send guard comes from the to-do when it parked there.
-- `GET /api/ledger` plan views gain `state`, `target`, `label`,
+- `GET /api/ledger` plan views gain `lifecycle` (the existing view
+  field `state` = `open|done|partial` keeps its meaning; round 3), `target`, `label`,
   `complete_candidate`, `candidate_generation`, and for drafts `steps`. `size` is renamed to
   `target` in the same commit as the `plan_full` removal (one breaking
   change, documented in docs/api.md), so no intermediate shape exists.
@@ -815,7 +816,9 @@ with existing behavior, maintenance burden, and shared logic that should
 be pulled out rather than duplicated. Findings are folded in before the
 phase is called done; blockers stop the phase. Per-phase:
 
-1. **Phase 1 (small, ships alone):** filter bar (`--label` on handoffs,
+1. **Phase 1 (small, ships alone; the "Phase 1 build spec" below is
+   authoritative and overrides this bullet, incl. the rename moving to
+   Phase 2 and `label` → `ticket`):** filter bar (`--label` on handoffs,
    Jira key derived from the branch only, derivation echoed),
    `group: plan|label`, tree view in app + `comebye ledger --by`;
    `plan attach`; **`size` → `target` rename and the `plan_full` removal
@@ -830,7 +833,8 @@ phase is called done; blockers stop the phase. Per-phase:
    behavior is unchanged. (`draft`, `open`,
    complete-candidate, `complete`, `closed`, `dropped`), review screen,
    release with the D2 low-risk gate, wrap-up checklist, optional target.
-   `plan_full` removed. *Review focus:* the state machine against
+   `size` → `target` and `plan_full` removal (moved here, round 3).
+   *Review focus:* the state machine against
    `EvalPlans`, partial-retry interplay, cleanup ordering vs mark/sweep,
    the low-risk predicate for holes (send-guard drift, purpose
    normalization, base defaulting).
@@ -956,6 +960,173 @@ before commit. Findings and dispositions:
   corrected (Discussion stays complete; only "More is needed" reopens);
   Phase 2 explicitly migrates `planPushTitle`/`planBody` and gates the
   old settling push off when the review loop is enabled.
+
+### Review fixes (round 3, stronger model, 2026-12-11)
+
+A third pass, on a stronger model, with two fresh-context reviewers
+(correctness/state machine; fit/maintainability). Every finding below was
+re-checked against the code; unconfirmed ones were dropped.
+
+**Blockers (fixed here)**
+
+- **`state` already exists on the plan view.** `planView.State`
+  (`internal/server/plan.go`) is `open|done|partial`, read by the app
+  (`web/app.js` `renderPlans`: `p.state === "done"`, collapsing, CSS class)
+  and asserted in `internal/cli/cli_test.go`. Putting the lifecycle in it
+  is an undeclared break, and because `planView` embeds `ledger.Plan`, a
+  new `Plan.State` with tag `state` would be shadowed by the outer field
+  and silently vanish from the JSON. Fix: the persisted lifecycle field is
+  `Plan.Lifecycle` (`json:"lifecycle"`); the view's `state` keeps its
+  meaning. "What exists today" also understates the record: it also has
+  `by`, `reply_to`, `created_at`, `settled_at`, `notified`, `callback`.
+- **"Terminal" was undefined and `MemberOutcome` disagrees with the
+  lifecycle.** `ledger.MemberOutcome` returns `ok` for `Landing` (a
+  worker reports before it lands). If the candidate uses it, a review
+  fires while members land and Close it is always `409 member_active`;
+  and finished→landing is not "moving out of terminal", so no generation
+  bump. Definition for Phase 2: a member is **terminal** when
+  `MemberOutcome` is `failed`, or it is `ok` and its status is neither
+  `running` nor `landing` (landed, finished, ready_to_remove, removed
+  after finishing). `MemberOutcome` itself is unchanged (it feeds
+  `done`/`partial`); the terminal predicate is a new function next to it
+  (`ledger.MemberTerminal`) used by both the candidate and the close check,
+  so the two can never disagree. A landing member keeps the plan `open`.
+- **Phase 1 as written changes settling.** `EvalPlans` settles on
+  `members < p.Size || pending > 0`. An optional target stored as 0
+  settles on the first finished member, and removing `plan_full`
+  (`handoff.go`, `len(members) >= p.Size`) lets members join a plan that
+  already settled `done`, which `EvalPlans` skips forever (they are never
+  counted, no notice). Both contradict Phase 1's "nothing may change
+  settling". Fix: **the rename and the `plan_full` removal move to Phase
+  2**, where the state machine replaces size-based settling (see
+  decision below). Phase 1 is purely additive.
+- **`label` collides with the existing labels feature.** "Labels" are
+  already the work/personal sides (`labels.json`, `comebye labels`,
+  `/api/labels`). `comebye ledger --label` / `?label=` would read as a
+  side filter. Fix: the entry field is **`ticket`** (`--ticket`,
+  `?ticket=`, `--by ticket`). Everywhere this document says label for
+  the entry field, read ticket.
+
+**Major (fixed here)**
+
+- `complete_candidate` was described both as persisted and as "a flag on
+  the plan view"; persisted wins (§4 settling text corrected), JSON names
+  are snake_case.
+- **Close it had two meanings.** Resolved: there is no separate user step
+  "declare complete". The hub moves `open -> complete` itself when the
+  candidate fires (and files the review); `Close it` and `plan close
+  --note` do `complete -> closed`; `plan complete --note` is dropped as a
+  separate command (it was the same answer). `More is needed` / `plan
+  reopen --note` do `complete -> open`. A member leaving terminal while
+  `complete` moves the plan back to `open` and supersedes the review.
+- **Partial→done re-settles today.** `EvalPlans` skips only `PlanDone`,
+  so a partial plan settles again (and pushes again) when its retry
+  finishes. With the review loop on, this path is replaced by the
+  generation rule; with the flag off it stays as today. Phase 2 must gate
+  it explicitly, not leave two settle paths.
+- **Pruning** runs only in `AddPlan` and removes at most one plan with
+  `Outcome != ""`; non-settled plans can exceed `MaxPlans`. Phase 2
+  prunes all terminal-lifecycle plans oldest-first while over the cap.
+- **Migration of stored plans.** `Plan.Size` is persisted as `size` in
+  `plans.json`. When `Target` arrives (Phase 2) it keeps reading `size`
+  (custom `UnmarshalJSON` or keep the tag), the CLI keeps `plan create
+  --size` as an alias for `--target`, and plans loaded with no
+  `lifecycle` map to: `Outcome == ""` → `open`; `done`/`partial` →
+  `complete` with the review not filed (no retro push), shown as
+  "settled before plan statuses" so the user can close them in bulk.
+
+**Minor (noted for the phase that touches them)**
+
+- The closed/draft attach refusal must also cover the implicit rejoin in
+  `handleHandoff` (an existing worker for the same host/repo/branch is
+  moved into the plan) and the queued path (`queueHandoff`), not only
+  `plan attach`.
+- `planHeld` (decision-set-held plans) already queues handoffs as
+  `waiting` entries; draft steps are plan sub-records. Phase 2 states
+  that `planHeld` is unchanged and draft steps never go through it; the
+  "Why reuse `--after`/`waiting`" paragraph saying draft steps *are*
+  waiting entries is superseded by §1 step 1.
+
+## Phase 1 build spec (authoritative; supersedes the Phase 1 bullet)
+
+Purely additive: no settling change, no API removal. Ships alone.
+
+**1. `ticket` on entries** (`internal/ledger`)
+- `Entry.Ticket string \`json:"ticket,omitempty"\``; copied by `copyEntry`.
+- `ledger.DeriveTicket(branch string) string`: first match of
+  `(?i)\b([A-Z][A-Z0-9]+-[0-9]+)\b` on the branch with `/`, `_` treated
+  as boundaries, upper-cased; "" if none. Branch only, never the brief.
+
+**2. Handoff** (`internal/server/handoff.go`, `internal/cli/cli.go`)
+- Body field `ticket`; `--ticket KEY` on `comebye handoff`. Explicit
+  value wins; `--ticket none` turns derivation off; else derived.
+  Validate `^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$` (`bad_ticket`).
+- Set it in one helper used by both the direct path and `queueHandoff`
+  (after/held/over-cap), so queued entries are tagged too.
+- Response gains `ticket` and `ticket_source` (`request|branch`); the
+  CLI prints `ticket: LWLP-7108 (from the branch; --ticket to change)`.
+- The existing-worker path (same host/repo/branch) does not overwrite a
+  ticket already set.
+
+**3. Filters** (`handleLedger`, `internal/server/scopereads.go`)
+- `GET /api/ledger?ticket=&repo=&plan=` (AND). Applied **before** the
+  `removedShown` cut so older removed members of a ticket are not lost,
+  and the result still goes through the existing read-scope filters
+  (`rs.entryViews` / tagged-caller path); no second scope path. Plans in
+  the response are limited to those with a matching member when
+  `ticket`/`repo` is set, or the named plan for `plan`.
+- CLI: `comebye ledger --ticket K --repo R --plan P` send the query
+  parameters (server filters; `--active`/`--archived` stay client-side as
+  today). `ticket` added to `ledgerList.fields`.
+
+**4. Grouping** (`internal/cli`)
+- `comebye ledger --by plan|ticket|repo`: table output groups rows under
+  a header line `<group> (N)`; entries with no value go under `(none)`.
+  `--limit` counts entries, not groups. `--json` is unchanged in shape
+  (items are entries) with `group` added to each item; grouping never
+  changes what is returned.
+- `comebye plan show ID` prints members as a tree (one level in Phase 1;
+  sub-workers are Phase 3, so no depth cap exists yet).
+
+**5. `plan attach`**
+- `POST /api/plans/{id}/members {entry}` (id or branch, resolved like
+  `--after`); `comebye plan attach PLAN --entry E`. New ledger method
+  `Store.AttachToPlan(planID, entryID) (Entry, error)`.
+- Auth: coordinator or user; `scopeWrite` against the entry's project;
+  a worker only for its own entry. Refusals: `unknown_plan`,
+  `unknown_entry`, `409 plan_settled` when the plan's `Outcome` is set
+  (keeps today's settled plans closed to new members, the same reason
+  `plan_full` exists), `409 in_other_plan` unless `--move`, and
+  `409 plan_full` when members would exceed `Size` (today's rule,
+  unchanged in Phase 1).
+
+**6. App** (`web/app.js`)
+- Ledger filter bar (plan / ticket / repo / purpose) and a group toggle
+  (lanes / project / plan / ticket), filters in the URL hash, client-side
+  over the `/api/ledger` data already loaded. Ticket chip on rows.
+  `renderPlans` keeps reading `p.state` and `p.size`.
+
+**7. Docs and types**
+- `docs/api.md` (ledger params, handoff `ticket`, attach route),
+  `docs/workers.md` (CLI table: `--ticket`, `ledger --by/--ticket`,
+  `plan attach`), playbook text where it lists handoff flags.
+- Regenerate types: `go test ./internal/server -run TestAPITypes
+  -update-api-types`.
+
+**Tests**: `DeriveTicket` table (none, one, two keys, lowercase, in a
+path segment); handoff sets/derives/overrides/`none`, queued path tagged;
+ledger filters with scope (a scoped coordinator cannot see another
+project's entry by `?ticket=`) and before-cut behaviour; attach happy
+path, each refusal, scope refusal; CLI `--by` grouping golden output and
+`--json` shape; `uitest` for the filter bar.
+
+**Definition of done**: `go test ./...` green; live: start the dev
+server, hand off two branches `fix/LWLP-1-a` and `fix/LWLP-1-b` plus one
+without a key, `comebye ledger --by ticket` groups them, `--ticket
+LWLP-1` filters, `plan attach` adds the third to a plan and `plan show`
+lists it, app filter bar does the same; existing plan card unchanged;
+phase-end adversarial review done (D5).
+
 
 ## Open questions
 
