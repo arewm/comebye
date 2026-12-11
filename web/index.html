@@ -1889,11 +1889,11 @@
     .bd-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6) var(--sp-10); margin-top: var(--sp-6); }
     .bd-flt { display: inline-flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-13); color: var(--muted); }
     .bd-flt select { min-height: var(--hit-44); max-width: 11rem; padding: 0 var(--sp-8); border: 1px solid var(--border); border-radius: var(--r-10); background: var(--panel2); color: var(--text); font: inherit; font-size: var(--fs-14); }
-    @media (max-width: 520px) { .bd-seg .bd-by { display: none; } .bd-seg button { padding: 0 var(--sp-10); text-transform: capitalize; } }
+    @container bdbar (max-width: 520px) { .bd-seg .bd-by { display: none; } .bd-seg button { padding: 0 var(--sp-10); text-transform: capitalize; } }
     .bd-flt.on select { border-color: var(--blue); }
     .bd-hid { margin: var(--sp-4) 0 0; font-size: var(--fs-13); color: var(--muted); }
     .bd-tk { margin-left: var(--sp-6); cursor: pointer; font: inherit; font-size: var(--fs-12); }
-    .bd-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6) var(--sp-10); margin-top: var(--sp-2); }
+    .bd-bar { container: bdbar / inline-size; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6) var(--sp-10); margin-top: var(--sp-2); }
     .bd-sum { flex: 1 1 200px; min-width: 0; color: var(--muted); font-size: var(--fs-13); }
     .bd-seg { flex: 0 1 auto; }
     .bd-new { flex: none; padding: 0 var(--sp-6); border-radius: var(--r-6); background: var(--chip-yellow); color: var(--yellow); font-size: var(--fs-12); font-weight: 600; line-height: 18px; }
