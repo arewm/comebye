@@ -5,7 +5,10 @@ user's ask: how should the integration work better — plans in the UI so the
 coordinator drafts a plan the user reviews before any worker starts, work
 grouped under a plan as a tree (plan > workers > sub-workers), and whether a
 worker may schedule its own sub-workers. Revised 2026-12-11 after the user's
-answers to the five decisions (see "User decisions" below).
+answers to the five decisions, and revised again after the user's
+follow-up answers (completion-review loop, app-primary close/complete,
+branch-name corroboration kept) and a second adversarial review (see
+"User decisions" and "Adversarial review" below).
 
 The motivating thread is Jira LWLP-7108 ("cumulative:konflux_import times
 out on every CT pipeline since 12-04", a Konflux pnc-import Release stuck in
@@ -24,7 +27,8 @@ round-trip through the coordinator and the user.
 | # | Decision |
 | --- | --- |
 | D1 | Workers may **request** sub-workers; a coordinator (default) or the user approves. As recommended. |
-| D2 | **Changed:** the coordinator may also release *low-risk* drafts (read-only repos, research purpose). "Low-risk" is defined precisely in §1; every other draft is user-only. |
+| D1b (answer to the three review decisions) | Complete/close are **app-primary**: a decision to-do in the app is the record; chat approval via `--note` is still allowed and marks the same to-do answered. The completion push is a **completion review** (per-worker summary), not a bare notice; answers: Close it / More is needed (free text, plan reopens) / Discuss. |
+| D2 | The coordinator may also release *low-risk* drafts (research-purpose, branch-corroborated). "Low-risk" is defined precisely in §1; every other draft is user-only. |
 | D3 | Keep size, let it grow if useful — but size must be justified or made optional/advisory. Plans need **statuses**: plans that are not yet closed (work still moving, e.g. not landed or propagated) must be visible as such. A plan completes, the user confirms, cleanup happens, the plan is wrapped up. See §2. |
 | D4 | The user did not follow the topic/plan distinction. Question: wouldn't growth, status and closing fit a plan? Is a topic really just a filter, and should filtering be the general mechanism, with "plan" one thing you can filter on? Answered in §2 with a comparison; the separate topic concept is dropped in favor of plans + general filters. |
 | D5 | Phase order is fine. **Every phase gets explicit adversarial review**: reviewer subagents with fresh context looking for inconsistencies, incompatibilities, maintenance burden and shared logic that should be pulled out. Done now on this revision (see "Adversarial review of this proposal"). |
@@ -244,9 +248,11 @@ That is a lifecycle, not a boolean:
 
 ```
 draft -> open -> complete -> closed
-          \-> partial -/      (partial is a *result*, like done; the
-                               lifecycle continues from either)
+          ^         |
+          +---------+   (More is needed -> open; Discuss stays complete)
 ```
+(`partial` is a *result*, like `done`; the lifecycle continues from
+either.)
 
 - **open**: work is moving. Some member is `waiting`/`running`/`landing`,
   or a member is finished but the plan has not been declared complete.
@@ -254,24 +260,41 @@ draft -> open -> complete -> closed
   propagation are part of "moving through the system".)
 - **complete**: *proposed* when every member is terminal (reported; a
   member removed unfinished counts as failed). When the candidate first
-  fires the hub sends **one** "Plan ready to complete" push (kind `plan`,
-  like today's settling push) — visible hints in the app alone would let
-  a finished plan sit forever unnoticed. The coordinator (or the user)
-  then declares completion with `comebye plan complete ID --note
-  "<user's words or what the user agreed>"`; the hub records the note,
-  marks the plan `complete`, and asks the user, in the app, with a single
-  wrap-up card: members, what landed, what did not, what cleanup remains
-  (marked sessions, stale worktrees, unpushed branches). **`complete`
-  takes the user's words as a note (land-style); it is not an
-  `agent_origin` refusal.** Approving completion from the app is the same
-  action without the relay.
-- **closed**: the user confirms in the app (or the coordinator relays the
-  user's OK with `comebye plan close ID --note "<user's words>"` — land-style;
-  not an `agent_origin` refusal, and the note is recorded either way).
-  Closed-plan members that are still marked stay visible in the sweep /
-  ready-to-remove views until confirmed or removed — closing a plan never
-  hides a removal that needs the user. On close the hub runs the wrap-up,
-  in order:
+  fires for a generation, the hub does two things, once:
+  1. files a **completion review** as a decision to-do in the app — the
+     record of the decision (see "The completion review loop" below);
+  2. pushes the user a doorbell line (kind `plan`) with the to-do link.
+  The user taps one of the review's answers in the app. The coordinator
+  may also record the user's answer given in chat (`comebye plan
+  complete ID --note "<user's words>"`); that answers the same to-do,
+  in the same transaction, with the note as its record. The app item,
+  not the coordinator's say-so, is the source of truth — but chat words
+  and the app tap are equal authority: either answers the to-do. What the user sees, in plain words, on each path:
+  - **In the app:** a To do item "Plan ready to finish: <title>" with a
+    per-worker summary (see below) and the buttons **Close it** /
+    **More is needed…** / **Discuss**. Tapping Close it closes the plan
+    (the wrap-up runs); tapping More is needed opens a free-text box;
+    tapping Discuss posts the question into a thread with the
+    coordinator.
+  - **In the app, initiated from the plan card:** the same completion
+    review is one tap away from the plan card ("Review completion…").
+  - **In chat:** the user says e.g. "looks good, close it". The
+    coordinator runs `comebye plan complete ID --note "looks good, close
+    it"`; the hub answers the open review to-do in the same transaction
+    and the plan closes exactly as if the button had been tapped. If no
+    review to-do is open (e.g. the plan is already complete because the
+    app review was answered silently), the coordinator's words are
+    recorded and the app item is the record — there is no path that
+    changes state without the to-do. If none can be found, the
+    coordinator files the review first (`comebye plan review ID`) and
+    answers it; it is never silently bypassed.
+- **closed**: the user confirms in the app (the review's Close it) or in
+  chat (coordinator relays the words with `--note`; the app item is
+  still the record). Closing is refused with `409 member_active` if any
+  member is running or landing. Closed-plan members that are still marked stay visible in the
+  sweep / ready-to-remove views until confirmed or removed — closing a
+  plan never hides a removal that needs the user. On close the hub runs
+  the wrap-up, in order:
   1. Any still-marked member sessions go through the normal mark/sweep
      path — the close does **not** remove anything by itself; it lists
      them in the card with their checks, and the user confirms removals
@@ -286,6 +309,117 @@ draft -> open -> complete -> closed
   4. The plan card collapses to a one-line summary ("closed: LWLP-7108,
      3 members, all landed") kept in the ledger with its history; the
      app hides it behind "Closed plans".
+
+### The completion review loop (D2)
+
+The review fires when the last member terminates. It is not "plan done" —
+it is a review the user answers, and the answer drives the plan's next
+state. Three rules make it implementable on the existing to-do
+machinery, and are part of the spec, not implementation detail:
+
+- **The candidate is a persisted generation, not a view flag.** The
+  `Plan` record carries `candidate_generation` (bumped by any member
+  moving out of terminal — including a retry — and by `reopen`), plus
+  `candidate_fired_at` and `candidate_todo_id`. The review is filed only
+  when a generation that produced a candidate goes fully terminal again:
+  never on the poll right after a reopen with no intervening
+  pending→terminal transition. The to-do id is the idempotency key.
+- **The review is a plain decision to-do with a fixed answer grammar,
+  and the hub — not the coordinator — owns the state transition.** The
+  item's question is "Plan ready to finish: <title>" and its options are
+  exactly `Close it`, `More is needed`, `Discuss`. The answer body must
+  equal one of those labels exactly; anything else is treated as "More
+  is needed" with the free text as the body (the user's words). The hub
+  performs `complete -> closed` / `complete -> open` / no-op (Discuss)
+  in the same ledger transaction that marks the to-do answered —
+  one writer, one arbitration point. The coordinator relays a chat
+  decision by `comebye plan complete|reopen ID --note "<user's words>"`,
+  which answers the same open to-do through the same transaction; if the
+  to-do is already answered, the command is a no-op returning the
+  resulting state (idempotent on plan id + generation).
+- **Only the winner of the transition runs the effects.** Close/complete/
+  reopen are idempotent on `(plan id, candidate_generation)`; the
+  loser finds the to-do answered at the same generation and returns
+  without re-running the wrap-up. A `Close it` is refused with
+  `409 member_active` naming any non-terminal member (re-checked in the
+  transaction); a member going back to work (follow-up, landing) after
+  the candidate fired is legal, and the close refuses until it is
+  terminal again — a fresh candidate fires then.
+
+Content of the review (the to-do carries the payload; the push carries a
+doorbell line and the to-do link):
+
+- the plan title and its outcome so far (`done`/`partial`);
+- **one line per member**: repository, branch, outcome (finished ok /
+  failed / removed unfinished), purpose, and links — the report
+  (`comebye read ID --report`) and any Pages published for the member.
+  The summary is structured member facts, marked as data; worker-written
+  prose is never pasted in. Links are rendered as un-tappable text in
+  the to-do body or validated as http(s) (the to-do link rules in
+  api.md already enforce this).
+- the coordinator's optional prose ("all three landed after the pin"),
+  recorded via `complete --note` or set in the review when the
+  coordinator declares it, capped at ~500 chars and reduced to plain
+  text like any agent-written text that reaches a phone.
+- the cleanup preview: how many members are marked, how many branches
+  look stale, what the wrap-up will ask for.
+
+Delivery: **one human-facing artifact — the to-do — plus the board line.**
+The doorbell push (kind `plan`), if `-notify-kinds` includes `plan`,
+carries the same generation key so it goes out once per candidate; when
+the to-do is answered, the push is marked stale in the app's push list.
+There is no third artifact; the creator's completion callback stays as
+today (it targets the coordinator, the user gets the to-do).
+
+The three answers, and what each does:
+
+1. **Close it** — terminal. The plan goes `complete -> closed`; the
+   wrap-up (above) runs, executed by exactly one writer (see above). On
+   a plan still at `complete_candidate`, this first records `complete`
+   and then closes in one action — the button's label says what happens
+   ("Close plan and finish it") when the plan is not yet complete.
+2. **More is needed…** — free text ("also check the spark-network-common
+   CT", "the konflux-release-data change needs a rebase onto main"). The
+   plan goes **`complete -> open`** in the same transaction that answers
+   the to-do: a `reopened` event is recorded with the user's words,
+   `candidate_generation` is bumped and `complete_candidate` cleared —
+   nothing re-arms until a member moves pending -> terminal again. The
+   free text is relayed to the coordinator as a normal to-do answer. The
+   coordinator turns it into new handoffs on the existing members (the
+   member goes back to `running`) and/or new members grown via
+   `plan grow` / attach. When the new work terminates, a fresh candidate,
+   a fresh review, and a fresh push/to-do fire.
+3. **Discuss** — the answer body is the user's question, required; the
+   to-do closes with it as the record; the words are relayed to the
+   coordinator (into its chat, via the ordinary to-do relay); the plan
+   stays `complete`. If the discussion produces new work, the
+   coordinator reopens the plan with `comebye plan reopen ID --note
+   "<the user's words or what was decided>"` — same write path as
+   "More is needed", for decisions made in chat. A plan parked in
+   `complete` with its review answered shows on the board as "plan
+   awaiting completion discussion" and is nudged once after 7 days; an
+   answered review never re-fires by itself.
+
+Interaction with retrying a failed member: retrying a member (handing
+it off again) is a member moving out of terminal — it bumps
+`candidate_generation` and **supersedes any open completion review**
+(the hub answers the open review to-do with a fixed note: "superseded by
+new work"). The candidate re-arms only when the retry terminates, and a
+fresh review is filed then.
+
+```
+complete_candidate --(hub)--> completion review filed (to-do) + doorbell push
+complete           --(user taps Close it / coordinator relays --note)--> closed
+complete           --(user taps More is needed / coordinator reopen --note)--> open
+complete           --(user taps Discuss; question recorded; plan stays complete)
+open               --(new work terminates)--> complete_candidate (new generation)
+```
+
+The to-do is the single source of truth for the decision; the push is a
+doorbell. If the push is dismissed or missed, the to-do and the board
+still show the plan awaiting review; if the to-do is answered, the push
+is stale and is marked as such where pushes are listed.
+
 - **dropped**: a draft dropped before release. The steps are sub-records
   on the plan (§1); dropping deletes them in one ledger write — there are
   no entries to cancel, no branch reservations to free, and the plan can
@@ -503,11 +637,16 @@ with no lifecycle attached.
 
 ### Ledger (`internal/ledger`)
 
-- `Plan` gains `State` (`draft|open|complete|closed|dropped`) in addition
-  to `Outcome` (`done|partial`, unchanged semantics: the result of the
-  last settling), `Target` (renamed from `Size`; optional, advisory),
-  `Label`, `ClosedAt`, `CloseNote`, `CompleteProposedAt`. `MaxPlans`
-  retention stays; closed plans are kept like settled ones.
+- `Plan` gains `State` (`draft|open|complete|closed|dropped`) in
+  addition to `Outcome` (`done|partial`, unchanged semantics: the result
+  of the last settling), `Target` (renamed from `Size`; optional,
+  advisory), `Label`, `ClosedAt`, `CloseNote`, and the persisted
+  completion-review fields `candidateGeneration`, `candidateFiredAt`,
+  `candidateTodoID` — `complete_candidate` is ledger state exposed
+  read-only on the plan view, never a view flag. `MaxPlans` retention
+  stays; closed and dropped plans with an empty `Outcome` are pruned
+  oldest-first by `ClosedAt`/drop age, so an unsized plan that reopens
+  and closes still ages out.
 - `Entry` gains `Label` (Jira key, optional, derived or explicit),
   `ParentEntryID` (sub-worker → requesting parent), `SubRequestID`.
   `Entry.PlanID` unchanged.
@@ -527,11 +666,19 @@ with no lifecycle attached.
     --open`, and fires one "Plan ready to complete" push (kind `plan`,
     once per candidate). `outcome` (`done`/`partial`) is computed and
     shown as before.
-  - `complete`: coordinator `comebye plan complete` (with user OK, or the
-    user in the app) declares it; the plan card becomes the wrap-up
-    checklist.
-  - `closed`: land-style `comebye plan close --note "<user's words>"`
-    (§2); runs §2's wrap-up ordering.
+  - `complete`: declared via the review to-do (user taps Close it; or
+    the coordinator relays with `comebye plan complete ID --note
+    "<user's words>"`, which answers the open to-do). The plan card
+    becomes the wrap-up checklist.
+  - `closed`: user taps Close it in the review (or the coordinator
+    relays with `comebye plan close ID --note "<user's words>"`, which
+    answers the open to-do); runs §2's wrap-up ordering.
+  - `reopen`: `complete -> open` when the review is answered with
+    "More is needed" (user tap, or the coordinator relaying with
+    `comebye plan reopen ID --note "<the user's words>"` for a chat
+    decision); records a `reopened` event and clears
+    `complete_candidate` so a fresh review is filed when the new work
+    terminates.
 - `plan_full` removed; the target check becomes a non-blocking note.
 
 ### Hub API (`docs/api.md` additions)
@@ -553,12 +700,21 @@ with no lifecycle attached.
 - `POST /api/plans/{id}/grow {target}` — coordinator with user OK, or
   user; records the event, never blocks.
 - `POST /api/plans/{id}/complete {note}` / `POST /api/plans/{id}/close
-  {note}` — **both take `note` (the user's words) and are land-style, not
-  `agent_origin` refusals**: the coordinator relays, the app passes the
-  words directly. The note is recorded on the plan either way. There is
-  no user-only variant that an agent cannot reach by relay; parity with
-  `comebye land` is the rule, and the ambiguity that suggested otherwise
-  is resolved here.
+  {note}` / `POST /api/plans/{id}/reopen {note}` — each takes `note`
+  (the user's words). The app path answers the open completion to-do
+  directly; the coordinator path relays the words with these commands
+  and the hub answers the same to-do. Chat and app are equal authority;
+  the to-do is the record either way — there is no state change without
+  the to-do being answered. `reopen` is valid only from `complete`.
+- `POST /api/plans/{id}/review` — files (or, if one is open, returns)
+  the completion review to-do. Coordinator or user. The review itself is
+  an ordinary decision to-do (kind `decision`, waiting on the user) with
+  options `Close it` / `More is needed` / `Discuss`, filed by the hub
+  when `complete_candidate` fires. Fixed answer grammar: the answer
+  body must equal one of the three labels exactly, else it is "More is
+  needed" with the body as the user's words; the hub performs the state
+  transition in the same transaction that answers the to-do. This reuses
+  the existing to-do machinery end to end — no new card type.
 - `POST /api/subworkers {plan, repo, branch, base?, kind?, brief, why}` —
   agent role; creates the request + decision to-do.
   `POST /api/subworkers/{id}/approve|refuse {note?}` — coordinator or
@@ -569,13 +725,14 @@ with no lifecycle attached.
   The approval to-do shows the brief verbatim. `approval` for a parked
   send guard comes from the to-do when it parked there.
 - `GET /api/ledger` plan views gain `state`, `target`, `label`,
-  `complete_candidate`, and for drafts `steps`. `size` is renamed to
+  `complete_candidate`, `candidate_generation`, and for drafts `steps`. `size` is renamed to
   `target` in the same commit as the `plan_full` removal (one breaking
   change, documented in docs/api.md), so no intermediate shape exists.
 - Scope/side: drafting is a write on the plan's (future) project —
   creator-scope rules apply (read-only coordinators may not draft).
-  Release is low-risk-gated as in §1; complete and close are land-style
-  (note = the user's words) as decided in §2. Sub-worker requests are
+  Release is low-risk-gated as in §1; complete, close and reopen take
+  `--note` (the user's words) and answer the completion to-do either
+  way, as decided in §2. Sub-worker requests are
   scope-checked against the child repository's project, with the
   requesting coordinator's scope as the ceiling; the cross-repo case is
   legal exactly when the coordinator's scope covers the child.
@@ -587,10 +744,13 @@ with no lifecycle attached.
 
 - `comebye plan draft [--title T] [--file plan.json|-]`,
   `comebye plan steps PLAN`, `comebye plan release PLAN`
-  (`agent_origin` refusal for agents except the low-risk path),
+  (`not_low_risk` for agents when a step fails the §1 predicate),
   `comebye plan attach PLAN --entry E`,
-  `comebye plan grow PLAN --target N`, `comebye plan complete PLAN`,
+  `comebye plan grow PLAN --target N`,
+  `comebye plan complete PLAN --note "<user's words>"`,
   `comebye plan close PLAN --note "<user's words>"`,
+  `comebye plan reopen PLAN --note "<the user's words>"`,
+  `comebye plan review PLAN`,
   `comebye plan drop PLAN`, `comebye plan show` prints the tree,
   `comebye plan list [--open|--closed]`.
 - `comebye handoff [--label KEY]`, `comebye ledger --by plan|label|repo`,
@@ -610,9 +770,9 @@ with no lifecycle attached.
   lanes / project / plan / label" toggle; plan card renders the recursive
   tree (depth ≤ 2); closed plans collapse to a one-line summary behind
   "Closed plans".
-- Open plan with all members terminal: a wrap-up card ("Plan ready to
-  complete: members, landed?, cleanup remaining") — the D3 visibility the
-  user asked for.
+- Completion review to-do (the D2/D3 loop): "Plan ready to finish:
+  <title>" with the per-worker summary and Close it / More is needed… /
+  Discuss; answered in the app like any decision to-do.
 - Close checklist card: removals (per-session confirm, unchanged),
   stale-branch list, unreleased draft steps.
 
@@ -650,7 +810,11 @@ phase is called done; blockers stop the phase. Per-phase:
    commit (breaking change, one phase, never an intermediate doubled
    limit). *Review focus:* filter semantics vs existing scope filtering;
    tree depth cap; nothing about this may change settling.
-2. **Phase 2:** plan status lifecycle (`draft`, `open`,
+2. **Phase 2:** plan status lifecycle — including the migration of the
+   existing settling push: `planPushTitle`/`planBody` ("Plan done: …",
+   "N of M workers finished") are replaced by the review to-do + doorbell
+   when the review loop is enabled (flag-gated); with it off, today's
+   behavior is unchanged. (`draft`, `open`,
    complete-candidate, `complete`, `closed`, `dropped`), review screen,
    release with the D2 low-risk gate, wrap-up checklist, optional target.
    `plan_full` removed. *Review focus:* the state machine against
@@ -674,11 +838,14 @@ Each phase is flag-gated by its routes/settings; phase 1 is read-path
 additive. Each phase's review findings are recorded in the phase's PR
 description (or a follow-up note here), not silently dropped.
 
-### Adversarial review of this proposal (D5, done)
+### Adversarial review of this proposal (D5, done; two rounds)
 
-A fresh-context reviewer subagent (no prior conversation, given the file
-and the referenced code) was run on this revision before commit. It
-returned 2 blockers, 12 majors and nits; all were folded in:
+Two fresh-context reviewer subagents (no prior conversation, each given
+the current file and the referenced code) were run: the first on the
+post-decisions revision, the second on the changed sections after the
+user's D1-D3 follow-ups (completion-review loop). The first returned 2
+blockers, 12 majors and nits; all were folded in (see below). The
+second's findings are folded in at the end of this section.
 
 - **Draft steps are plan sub-records until release, never ledger
   entries** (fixes the data-model contradiction and the branch-reservation
@@ -691,8 +858,11 @@ returned 2 blockers, 12 majors and nits; all were folded in:
 - **D2 low-risk predicate de-self-certified**: disposable purpose minus
   `plan` **and** an objective branch-prefix marker; the unenforced
   "read-only repo" OR-branch was dropped.
-- **complete and close are land-style** (`--note` = the user's words);
-  the `agent_origin` user-only vs relayed contradiction is resolved.
+- **complete, close and reopen take `--note`** (the user's words),
+  answering the same app to-do; the `agent_origin` user-only vs relayed
+  contradiction is resolved. (Round 1 resolution, kept; the D1-D3
+  follow-up made the review app-primary with the to-do as the record —
+  chat relays answer the same to-do.)
 - **A "Plan ready to complete" push fires when `complete_candidate` first
   sets** (no notification livelock when every member terminates).
 - **MaxPlans prunes on terminal `State`**, not `Outcome`.
@@ -718,11 +888,66 @@ returned 2 blockers, 12 majors and nits; all were folded in:
   renderer reused for the draft screen (no third review UI); Phase 4
   deferred until Phase 2 usage data.
 
+### Second adversarial review (D1-D3 changed sections) — findings folded in
+
+A second fresh-context reviewer was run on the completion-review changes
+before commit. Findings and dispositions:
+
+- **Candidate re-fire without new work (major)** — fixed: the candidate
+  is a persisted generation on the `Plan` record, bumped by any member
+  moving out of terminal (including a retry) and by `reopen`; the review
+  files only when a generation that fired goes fully terminal again.
+- **Answer grammar not implementable on a plain decision to-do
+  (major)** — fixed: fixed option labels `Close it` / `More is needed` /
+  `Discuss`; any other answer body is "More is needed" with the free
+  text; the hub (not the coordinator) performs the transition in the
+  same transaction that answers the to-do.
+- **No persisted dedupe for "once per candidate" (major)** — fixed:
+  `candidate_generation`, `candidate_fired_at`, `candidate_todo_id`
+  persisted on the plan; the to-do id is the idempotency key; review and
+  flag are set in one ledger transaction.
+- **Double-close / relay-vs-app race (major)** — fixed: close, complete
+  and reopen are idempotent on `(plan id, generation)`; the loser finds
+  the to-do answered at the same generation and no-ops; only the winner
+  runs the wrap-up.
+- **Member moves underneath a close (major)** — fixed: `409
+  member_active` naming the non-terminal member, re-checked inside the
+  transaction with `EvalPlans`; follow-up/landing after the candidate
+  fired is legal and blocks close until terminal again.
+- **Retrying a failed member vs an open review** — fixed: a retry bumps
+  the generation and supersedes the open review (hub answers it
+  "superseded by new work"); a fresh review fires when the retry
+  terminates.
+- **Double notification (push AND to-do)** — fixed: one human-facing
+  artifact (the to-do) plus the board line; the doorbell push carries
+  the generation key, fires once per candidate, and is marked stale when
+  the to-do is answered. Creator callback unchanged (it targets the
+  coordinator).
+- **Summary payload hardening** — fixed: summary is structured member
+  facts marked as data; worker prose never pasted; coordinator prose
+  capped (~500 chars, plainText); links http(s)-validated / rendered as
+  un-tappable text.
+- **Discuss path was content-free and could park forever (minor)** —
+  fixed: Discuss requires the user's question as the answer body, which
+  is the record; the plan stays complete; a 7-day board nudge re-surfaces
+  a parked complete; a chat decision reopens via `plan reopen --note`.
+- **"The to-do is the record" had an escape hatch (minor)** — fixed: the
+  direct-close edge is deleted; no to-do open means the coordinator files
+  the review first (`comebye plan review`); no state changes without the
+  answered to-do, ever.
+- **`complete_candidate` was a view flag** — fixed: persisted on `Plan`,
+  exposed read-only on the view (finding recorded in the data model).
+- Nits: pruning statement for empty-`Outcome` closed plans made explicit;
+  one user-facing string ("Plan ready to finish"); Close-it button label
+  says what happens when the plan is not yet complete; diagram edge
+  corrected (Discussion stays complete; only "More is needed" reopens);
+  Phase 2 explicitly migrates `planPushTitle`/`planBody` and gates the
+  old settling push off when the review loop is enabled.
+
 ## Open questions
 
-1. Complete confirmation: resolved in the revision — land-style
-   (`--note` = the user's words) for both `complete` and `close`; the
-   app path passes the words without a relay.
+1. Complete/close authority: resolved — app-primary; the review to-do
+   is the record; chat approval via `--note` answers the same to-do.
 2. Low-risk predicate: should "read-only repo" be a per-repo hub setting
    only, or also accept a branch-prefix rule (`research/*`)? (Lean:
    per-repo setting + purpose, no prefix magic.)
