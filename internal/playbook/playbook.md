@@ -36,17 +36,17 @@ with the matches listed.
 | --- | --- |
 | `comebye whoami` | who you are (your agent id, host, hub) |
 | `comebye agents` | every agent on every host: project, branch, status, role; `--long [--over 2h]`: long-running workers and their latest note |
-| `comebye ledger` | the handoffs: status, branch, worker, report, marks, hints |
+| `comebye ledger [--ticket K] [--repo R] [--plan P] [--by plan\|ticket\|repo]` | the handoffs: status, branch, worker, report, marks, hints; filtered, or grouped |
 | `comebye read AGENT [--lines N]` | an agent's recent messages |
 | `comebye read AGENT --report` | a worker's final report (any other agent: its last reply); add `--summary` for just its Summary and Decisions for the user, and read the rest only when you need it |
 | `comebye inspect AGENT [--diff]` | its git state on its own host: uncommitted files, unmerged and unpushed commits, an unfinished rebase, the diff |
-| `comebye handoff --host H --repo PATH --branch B [--base X] [--kind K] [--model M] [--thinking T] [--purpose P] [--loop TEXT] --brief FILE` | start a worker (`--brief -` reads stdin); `--purpose` (or `--workflow`) research, plan, review, spike, poc, eval or test says its report is the deliverable, not a branch to merge: left out, the hub infers it from the branch prefix and says so; `--loop` is for a worker meant to keep a loop going: the hub nudges it when its turn ends and the loop dies, and tells whoever asked if it stays dead |
+| `comebye handoff --host H --repo PATH --branch B [--base X] [--kind K] [--model M] [--thinking T] [--purpose P] [--loop TEXT] [--ticket KEY] --brief FILE` | start a worker (`--brief -` reads stdin); `--purpose` (or `--workflow`) research, plan, review, spike, poc, eval or test says its report is the deliverable, not a branch to merge: left out, the hub infers it from the branch prefix and says so; `--loop` is for a worker meant to keep a loop going: the hub nudges it when its turn ends and the loop dies, and tells whoever asked if it stays dead; `--ticket` tags it with a tracker key (left out: the branch's `ABC-123` key, shown in the output; `none` for none) |
 | `comebye loop set NAME --every 1h` / `loop clear NAME` | register a running worker that runs a pass on a schedule (an hourly steward) as a standing loop: the hub sends it the loop text as a prompt each time a pass is due (never stacked), so the worker schedules no wakeup of its own (pi works too); its pass ends read as "between passes", not finished (no finished notice, the sweep skips it). `loop clear` stops the passes |
 | `comebye model AGENT [MODEL] [--thinking T]` | switch a running claude or pi agent's model (it must be idle) |
 | `comebye usage [--by kind\|model\|host\|project\|role\|purpose\|handoff\|session\|token] [--since 14d]` | tokens spent (fresh = input + output + cache writes; cache reads apart) with estimated dollars, top handoffs and sessions, and cache efficiency; yours to read, workers cannot |
 | `comebye settings [--host H]` | a host's agent settings: the default kind, the model and thinking level each kind starts with, the allowed kinds (read only for you) |
 | `comebye models [--host H] [--kind K]` | the models an agent kind can start with on a host (for `--model`) |
-| `comebye plan create --title T --size N` / `plan show ID` / `plan list` | group handoffs that make up one change |
+| `comebye plan create --title T --size N` / `plan show ID` / `plan list` / `plan attach ID --entry E` | group handoffs that make up one change; `attach` adds one that already exists (not once the plan has settled) |
 | `comebye land --status` / `comebye land AGENT --skip` / `--move N` | show the landing queues (who is landing now, who waits), send a worker's landing to the back, or move it up or down (see Landing) |
 | `comebye land AGENT --note "<the user's OK>" [--base main] [--branch B] [--deploy] [--queue]` | after the user OKs it, record their OK and tell a finished worker to land its own work (see Landing); refused unless its ledger entry is finished with a report |
 | `comebye prompt AGENT TEXT` | send an agent a message (`-` reads stdin) |

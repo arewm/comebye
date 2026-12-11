@@ -40,8 +40,18 @@ dot, are the live source for what the user must do next.
 
 ## In the app
 
-Needs you is open at first and is the same in both groupings. The rest is
-grouped *by status* (the lanes above) or *by project* (the ledger's repository;
+Needs you is open at first and is the same in every grouping. The rest is
+grouped *by status* (the lanes above), *by project* (the ledger's repository;
 a to-do's project is that of the agent waiting on it, else "Not tied to a
-project"); the choice is remembered in the browser. A Needs you item opens its
+project"), *by plan* (the plan's title; "No plan" last) or *by ticket* (the
+handoff's ticket, see `comebye handoff --ticket`; "No ticket" last); the
+choice is remembered in the browser. A handoff with a ticket shows it as a
+chip, which filters the board to that ticket.
+
+A filter bar above the lanes (plan, ticket, repo, purpose; "to land" is no
+purpose) narrows every lane, Needs you included, by each handoff's ledger
+entry, in the browser; items with no entry (to-dos, releases) are hidden
+while a filter is set, and a line says how many are not shown. The filters
+are in the URL (`#/status?ticket=LWLP-7&purpose=research`), so a filtered
+view can be linked; Clear filters drops them. A Needs you item opens its
 to-do on the To do page (desktop) or the To do card (phone).
