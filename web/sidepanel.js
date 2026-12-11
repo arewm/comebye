@@ -126,6 +126,7 @@
     // Status in the panel answers clicks as the Status page does (app.js's handlers), only inside #sp-st.
     $("sp-body").addEventListener("click", (e) => { if (e.target.closest && e.target.closest("#sp-st") && window.onStatusClick) window.onStatusClick(e); });
     $("sp-body").addEventListener("toggle", (e) => { if (e.target.closest && e.target.closest("#sp-st") && window.onStatusToggle) window.onStatusToggle(e); }, true);
+    $("sp-body").addEventListener("change", (e) => { if (e.target.closest && e.target.closest("#sp-st") && window.onStatusChange) window.onStatusChange(e); });
     // Settings in the panel binds its own handlers on #sp-sx (app.js's sxBind, when the host is made). Esc in its rename
     // field cancels the rename there (its keydown runs first and stops it); any other Esc closes the panel, as below.
     // A card in the Pages tab opens its Page here (a modified or middle click keeps the link's own behaviour: #/pages/<id>).

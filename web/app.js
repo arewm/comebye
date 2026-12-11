@@ -5497,6 +5497,8 @@ function onTodoKey(ev) {
 
 const sts = { open: false, pushed: false, inited: false };
 const STATUS_HASH = "#/status";
+// isStatusHash: the Status page's URL, with or without the board's filters (#/status?plan=…).
+const isStatusHash = (h) => h === STATUS_HASH || (h || "").startsWith(STATUS_HASH + "?");
 
 const reducedMotion = () => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
@@ -5527,7 +5529,7 @@ function openStatusScreen(animate = true) {
   if (isDesktop()) { openPage("status"); return; }
   if (sts.open || state.selected != null || ledger.on === false) return;
   setStatusScreenOpen(true, animate);
-  if (location.hash !== STATUS_HASH) {
+  if (!isStatusHash(location.hash)) {
     // A history entry, so the phone's back gesture returns to the list.
     history.pushState(null, "", STATUS_HASH);
     sts.pushed = true;
@@ -5538,13 +5540,13 @@ function closeStatusScreen() {
   if (!sts.open || isDesktop()) return;
   setStatusScreenOpen(false, true);
   if (sts.pushed) { sts.pushed = false; history.back(); }
-  else if (location.hash === STATUS_HASH) history.replaceState(null, "", location.pathname + location.search);
+  else if (isStatusHash(location.hash)) history.replaceState(null, "", location.pathname + location.search);
 }
 
 // syncStatusScreen follows the URL on the phone (back, forward, a cold start
 // on #/status) and keeps the screen closed on the desktop.
 function syncStatusScreen() {
-  const want = !isDesktop() && location.hash === STATUS_HASH && state.selected == null && ledger.on !== false;
+  const want = !isDesktop() && isStatusHash(location.hash) && state.selected == null && ledger.on !== false;
   if (want === sts.open) return;
   if (!want) sts.pushed = false;
   setStatusScreenOpen(want, sts.inited && !isDesktop());
@@ -9917,6 +9919,7 @@ function route() {
     state.pendingRoute = null;
     if (applyListHash()) renderList(); else syncListHash();
     if (state.selected) closeDetail();
+    if (isStatusHash(location.hash)) boardFilterFromHash();
     if (isDesktop()) setView(viewFromHash()); // the hash names the page
     // A todo link is taken up once per hash: Back out of the split view lands on the same hash and must not reopen the item.
     const td = parseTodoRoute();
@@ -9955,7 +9958,7 @@ function applyPendingRoute() {
 // 1100px the hash routes do nothing new and the phone flow is unchanged.
 
 const PAGE_HASH = { status: "#/status", todo: "#/todo" };
-const viewFromHash = () => (isDesktop() ? Object.keys(PAGE_HASH).find((k) => PAGE_HASH[k] === (location.hash.startsWith("#/todo/") ? PAGE_HASH.todo : location.hash)) || null : null);
+const viewFromHash = () => (isDesktop() ? Object.keys(PAGE_HASH).find((k) => PAGE_HASH[k] === (location.hash.startsWith("#/todo/") ? PAGE_HASH.todo : isStatusHash(location.hash) ? STATUS_HASH : location.hash)) || null : null);
 
 // setView shows a page (or none) without touching the history.
 function setView(v) {
@@ -9976,7 +9979,7 @@ function openPage(v) {
   if (!isDesktop()) return;
   if (state.selected != null) closeDetail();
   const hash = PAGE_HASH[v] || "";
-  if (location.hash !== hash && (hash || location.hash)) history.pushState(null, "", hash || location.pathname + location.search);
+  if (location.hash !== hash && (hash || location.hash) && !(v === "status" && isStatusHash(location.hash))) history.pushState(null, "", hash || location.pathname + location.search);
   syncScreens();
   setView(v);
   // Focus left on the row or button that was in use (an agent row, say) stays there when the page
@@ -10008,7 +10011,83 @@ function openToSomething() {
 // same in both groupings; the rest is by status (the lanes) or by project.
 
 const BOARD_MODE_KEY = "comebye-board-mode";
-const board = { data: null, at: 0, inflight: false, mode: lsGet(BOARD_MODE_KEY) === "project" ? "project" : "status", open: new Set(["needs_you"]), projOpen: new Set() };
+const BOARD_MODES = ["status", "project", "plan", "ticket"];
+const BOARD_FILTERS = ["plan", "ticket", "repo", "purpose"];
+const board = { data: null, at: 0, inflight: false, mode: BOARD_MODES.includes(lsGet(BOARD_MODE_KEY)) ? lsGet(BOARD_MODE_KEY) : "status", open: new Set(["needs_you"]), projOpen: new Set(), filter: {} };
+
+// The board's filters live in the Status URL (#/status?plan=…&ticket=…&repo=…&purpose=…), so a filtered view can be
+// linked and Back restores it. They filter the handoffs on the board by their ledger entry, client-side.
+function boardFilterFromHash() {
+  const h = location.hash, qi = h.indexOf("?");
+  const p = new URLSearchParams(isStatusHash(h) && qi >= 0 ? h.slice(qi + 1) : "");
+  const f = {};
+  for (const k of BOARD_FILTERS) { const v = (p.get(k) || "").slice(0, 80); if (v) f[k] = v; }
+  board.filter = f;
+}
+function boardFilterHash(f) {
+  const p = new URLSearchParams();
+  for (const k of BOARD_FILTERS) if (f[k]) p.set(k, f[k]);
+  const q = p.toString();
+  return STATUS_HASH + (q ? "?" + q : "");
+}
+function boardSetFilter(k, v) {
+  const f = { ...board.filter };
+  if (v) f[k] = v; else delete f[k];
+  board.filter = f;
+  if (isStatusHash(location.hash)) history.replaceState(history.state, "", boardFilterHash(f));
+  boardRedraw();
+}
+function boardRedraw() {
+  for (const el of [$("ps-body"), $("ss-body"), $("sp-st")]) if (el) el._html = "";
+  renderStatus();
+}
+const boardFilterOn = () => BOARD_FILTERS.some((k) => board.filter[k]);
+// boardEntry is a board item's ledger entry (handoffs only).
+function boardEntry(it) {
+  return it && (it.type === "handoff" || it.type === "dialog") ? ledger.entries.find((e) => e && e.id === it.id) || null : null;
+}
+function entryPurpose(e) { return (e && e.purpose) || ""; }
+// boardKeep: the item passes every filter that is set. An item with no ledger entry (a to-do, a release) is hidden
+// while any filter is set: it belongs to no plan, ticket or repository.
+function boardKeep(it) {
+  if (!boardFilterOn()) return true;
+  const e = boardEntry(it);
+  if (!e) return false;
+  const f = board.filter;
+  return (!f.plan || e.plan_id === f.plan) && (!f.ticket || (e.ticket || "").toUpperCase() === f.ticket.toUpperCase()) &&
+    (!f.repo || e.repo_name === f.repo) && (!f.purpose || (f.purpose === "none" ? !entryPurpose(e) : entryPurpose(e) === f.purpose));
+}
+function planTitle(id) {
+  const p = (ledger.plans || []).find((x) => x && x.id === id);
+  return p ? p.title : id;
+}
+// boardFilterBar: one select per filter, its options the values the ledger's entries have.
+function boardFilterBarHtml() {
+  const vals = { plan: new Set(), ticket: new Set(), repo: new Set(), purpose: new Set() };
+  for (const e of ledger.entries || []) {
+    if (!e) continue;
+    if (e.plan_id) vals.plan.add(e.plan_id);
+    if (e.ticket) vals.ticket.add(e.ticket);
+    if (e.repo_name) vals.repo.add(e.repo_name);
+    vals.purpose.add(entryPurpose(e) || "none");
+  }
+  for (const k of BOARD_FILTERS) if (board.filter[k]) vals[k].add(board.filter[k]); // a linked value the ledger lacks still shows
+  const name = { plan: "Plan", ticket: "Ticket", repo: "Repo", purpose: "Purpose" };
+  const sel = (k) => {
+    const opts = [...vals[k]].sort((a, b) => (k === "plan" ? planTitle(a).localeCompare(planTitle(b)) : a.localeCompare(b)));
+    const label = (v) => (k === "plan" ? planTitle(v) : k === "purpose" && v === "none" ? "to land" : v);
+    return `<label class="bd-flt${board.filter[k] ? " on" : ""}"><span>${name[k]}</span><select data-bd-filter="${k}" aria-label="Filter by ${name[k].toLowerCase()}"><option value="">any</option>` +
+      opts.map((v) => `<option value="${escAttr(v)}"${board.filter[k] === v ? " selected" : ""}>${esc(label(v))}</option>`).join("") + `</select></label>`;
+  };
+  const clear = boardFilterOn() ? `<button type="button" class="st-link bd-clear-f" data-bd-clear>Clear filters</button>` : "";
+  return `<div class="bd-filters" role="group" aria-label="Filter the board">${BOARD_FILTERS.map(sel).join("")}${clear}</div>`;
+}
+// boardGroupKey is an item's group in the plan and ticket groupings ("" for none).
+function boardGroupKey(it, mode) {
+  const e = boardEntry(it);
+  if (!e) return "";
+  return mode === "plan" ? e.plan_id || "" : e.ticket || "";
+}
 const BOARD_LANE_LABEL = { running: "running", waiting: "waiting", landing: "to land", reports: "to read", landed: "landed", hub_did: "hub did" };
 
 // The "new" mark: this browser remembers which item was in which lane when the
@@ -10087,7 +10166,9 @@ function boardItemHtml(it, laneKey, showLane) {
       : `<span class="bd-d">${it.report ? "report loading" : "no report captured"}</span>`;
     rep = `<div class="bd-d">${esc(it.kind || "report")}${pages ? " · Page: " + pages : ""}</div>${rpt}`;
   }
-  return `<li><div class="bd-line"><b class="bd-n">${esc(it.title)}</b>${mark}${lane}${paused}${when}${open}</div>${it.detail ? `<div class="bd-d">${esc(it.detail)}</div>` : ""}${rep}</li>`;
+  const be = boardEntry(it);
+  const tk = be && be.ticket && board.mode !== "ticket" ? ` <button type="button" class="chip line bd-tk" data-bd-ticket="${escAttr(be.ticket)}" title="Show only ${escAttr(be.ticket)}">${esc(be.ticket)}</button>` : "";
+  return `<li><div class="bd-line"><b class="bd-n">${esc(it.title)}</b>${tk}${mark}${lane}${paused}${when}${open}</div>${it.detail ? `<div class="bd-d">${esc(it.detail)}</div>` : ""}${rep}</li>`;
 }
 
 function boardLaneHtml(key, name, count, items, open, showLane, extra) {
@@ -10102,18 +10183,34 @@ function boardHtml() {
   const d = board.data;
   if (!d) return "";
   const lanes = d.lanes || [];
-  const needs = lanes.find((l) => l.key === "needs_you") || { count: 0, items: [] };
-  const rest = lanes.filter((l) => l.key !== "needs_you");
+  // Filters narrow every lane, Needs you too; a filtered lane counts what it shows.
+  const filt = boardFilterOn();
+  let hidden = 0;
+  const narrow = (l) => {
+    if (!filt) return l;
+    const items = (l.items || []).filter(boardKeep);
+    hidden += l.count - items.length;
+    return { ...l, items, count: items.length };
+  };
+  const needs = narrow(lanes.find((l) => l.key === "needs_you") || { count: 0, items: [] });
+  const rest = lanes.filter((l) => l.key !== "needs_you").map(narrow);
   const total = rest.reduce((n, l) => n + l.count, 0);
-  const sw = ["status", "project"].map((m) => `<button type="button" data-bd-mode="${m}" aria-pressed="${board.mode === m}">${m === "status" ? "By status" : "By project"}</button>`).join("");
+  const modeName = { status: "By status", project: "By project", plan: "By plan", ticket: "By ticket" };
+  const sw = BOARD_MODES.map((m) => `<button type="button" data-bd-mode="${m}" aria-pressed="${board.mode === m}">${modeName[m]}</button>`).join("");
   let body = "";
   if (board.mode === "status") {
     body = rest.map((l) => boardLaneHtml(l.key, l.name, l.count, l.items, board.open.has(l.key), false)).join("");
   } else {
+    // A tree: one fold per project, plan or ticket, the items under it tagged with their lane. Items with no plan or
+    // ticket go under "No plan" / "No ticket", last.
+    const keyOf = board.mode === "project" ? (it) => it.project : (it) => boardGroupKey(it, board.mode);
+    const none = board.mode === "plan" ? "No plan" : "No ticket";
     const by = new Map();
-    for (const l of rest) for (const it of l.items) { if (!by.has(it.project)) by.set(it.project, []); by.get(it.project).push({ ...it, lane: l.key }); }
-    body = [...by.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
-      .map(([p, items]) => boardLaneHtml("p:" + p, p, items.length, items, board.open.has("p:" + p), true)).join("");
+    for (const l of rest) for (const it of l.items) { const k = keyOf(it) || ""; if (!by.has(k)) by.set(k, []); by.get(k).push({ ...it, lane: l.key }); }
+    const pfx = board.mode === "project" ? "p:" : board.mode === "plan" ? "pl:" : "tk:";
+    const nameOf = (k) => (!k ? none : board.mode === "plan" ? planTitle(k) : k);
+    body = [...by.entries()].sort((a, b) => (!a[0]) - (!b[0]) || b[1].length - a[1].length || nameOf(a[0]).localeCompare(nameOf(b[0])))
+      .map(([k, items]) => boardLaneHtml(pfx + k, nameOf(k), items.length, items, board.open.has(pfx + k), true)).join("");
   }
   const loose = d.loose || {};
   // The archived count links to the Archived screen: they are in no lane.
@@ -10123,8 +10220,10 @@ function boardHtml() {
   let fresh = 0;
   for (const l of lanes) for (const it of l.items || []) if (boardMark(it.id, l.key)) fresh++;
   const seen = fresh ? `<button type="button" class="bd-seen" data-bd-seen>${fresh} new or moved · Mark seen</button>` : "";
+  const hid = filt && hidden ? `<p class="bd-hid">${esc(hidden)} not shown by the filters.</p>` : "";
   return `<section class="bd" aria-label="Board">` +
-    (needs.count ? boardLaneHtml("needs_you", "Needs you", needs.count, needs.items, board.open.has("needs_you"), false) : `<p class="bd-clear">Nothing needs you.</p>`) +
+    (needs.count ? boardLaneHtml("needs_you", "Needs you", needs.count, needs.items, board.open.has("needs_you"), false) : `<p class="bd-clear">${filt ? "Nothing that matches needs you." : "Nothing needs you."}</p>`) +
+    boardFilterBarHtml() + hid +
     `<div class="bd-bar"><span class="bd-sum">${esc(total ? counts : "Nothing else in flight.")}</span><span class="bd-seg" role="group" aria-label="Group by">${sw}</span>${seen}</div>${body}` +
     (foot ? `<p class="bd-foot">${foot}</p>` : "") + `</section>`;
 }
@@ -10284,9 +10383,12 @@ function renderStatus() {
 function onStatusClick(ev) {
   const g = ev.target.closest("[data-go]"), a = ev.target.closest("[data-agent]");
   const bm = ev.target.closest("[data-bd-mode]"), bt = ev.target.closest("[data-bd-todo]"), bp = ev.target.closest("[data-bd-park]");
-  if (bp) openParkSheet(bp.dataset.bdPark, bp.dataset.host);
+  const btk = ev.target.closest("[data-bd-ticket]");
+  if (btk) boardSetFilter("ticket", btk.dataset.bdTicket);
+  else if (ev.target.closest("[data-bd-clear]")) { for (const k of BOARD_FILTERS) delete board.filter[k]; boardSetFilter("plan", ""); }
+  else if (bp) openParkSheet(bp.dataset.bdPark, bp.dataset.host);
   else if (bm) {
-    board.mode = bm.dataset.bdMode === "project" ? "project" : "status";
+    board.mode = BOARD_MODES.includes(bm.dataset.bdMode) ? bm.dataset.bdMode : "status";
     lsSet(BOARD_MODE_KEY, board.mode);
     for (const el of [$("ps-body"), $("ss-body"), $("sp-st")]) if (el) el._html = "";
     renderStatus();
@@ -10294,6 +10396,12 @@ function onStatusClick(ev) {
   else if (bt) boardGoTodo(bt.dataset.bdTodo);
   else if (g) openPage(g.dataset.go);
   else if (a) openDetail(a.dataset.agent);
+}
+
+// onStatusChange: a board filter's select.
+function onStatusChange(ev) {
+  const f = ev.target.closest && ev.target.closest("[data-bd-filter]");
+  if (f) boardSetFilter(f.dataset.bdFilter, f.value);
 }
 
 // An opened report is kept across re-renders, and rendered when first opened.
@@ -17879,6 +17987,7 @@ window.addEventListener("DOMContentLoaded", () => {
   for (const id of ["ps-body", "ss-body"]) {
     $(id).addEventListener("click", onStatusClick);
     $(id).addEventListener("toggle", onStatusToggle, true);
+    $(id).addEventListener("change", onStatusChange);
   }
   $("f-status").addEventListener("click", fleetAction(() => openStatusScreen(true)));
   $("f-pages").addEventListener("click", fleetAction(() => { location.hash = "#/pages"; }));

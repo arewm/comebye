@@ -1550,6 +1550,55 @@ for (const [width, box, start] of [[1280, "#ps-body", "#/status"], [390, "#ss-bo
     } finally { await unmockStatusData(); }
   });
 }
+// ---- the board's filter bar and plan/ticket groupings (plans phase 1): entries for the board's handoff ids ----
+const BOARD_PLAN_LEDGER = {
+  entries: [
+    { id: "h111111111111", host: "uitest", repo_name: "comebye", branch: "fix/LWLP-7-a", status: "running", ticket: "LWLP-7", plan_id: "hplan0000001" },
+    { id: "h333333333333", host: "uitest", repo_name: "comebye", branch: "fix/LWLP-7-b", status: "running", ticket: "LWLP-7", plan_id: "hplan0000001", purpose: "research" },
+    { id: "h444444444444", host: "uitest", repo_name: "openclaw-enterprise", branch: "oc-pr-4025", status: "waiting" },
+  ],
+  marks: [], plans: [{ id: "hplan0000001", title: "Login fix", size: 2, state: "open", done: 0, members: [] }],
+};
+for (const [width, box] of [[1280, "#ps-body"], [390, "#ss-body"]]) {
+  await check(`board: the filter bar narrows every lane, lives in the URL, and groups by plan and ticket at ${width}px`, async () => {
+    await page.route(/\/api\/ledger$/, (r) => r.fulfill({ json: BOARD_PLAN_LEDGER }));
+    await page.route(/\/api\/todos$/, (r) => r.fulfill({ json: SYN_TODOS }));
+    await page.route(/\/api\/board$/, (r) => r.fulfill({ json: boardView("t1", "Keep old session cookies for 30 days?") }));
+    try {
+      await page.evaluate(() => { try { localStorage.removeItem("comebye-board-mode"); } catch {} });
+      await desktopList(width, "#/status?ticket=LWLP-7");
+      if (width < 1100) await page.goto(base + "/#/status?ticket=LWLP-7", { waitUntil: "load" });
+      await page.waitForSelector(`${box} .bd [data-bd-filter="ticket"]`, { timeout: 8000 });
+      await page.waitForFunction((b) => document.querySelector(b + ' [data-bd-filter="ticket"]').value === "LWLP-7", box, { timeout: 5000 });
+      let b = await boardSummary(box);
+      if (b.lanes.map((l) => l.lane + ":" + l.count).join() !== "running:2") throw new Error("filtered lanes " + JSON.stringify(b.lanes));
+      if (!(await page.locator(`${box} .bd-hid`).innerText()).includes("not shown by the filters")) throw new Error("no hidden count");
+      if (b.wide) throw new Error("page scrolls sideways");
+      // A second filter (purpose) narrows further, and the URL follows.
+      await page.locator(`${box} [data-bd-filter="purpose"]`).selectOption("research");
+      if (!(await page.evaluate(() => location.hash)).includes("purpose=research")) throw new Error("hash " + await page.evaluate(() => location.hash));
+      b = await boardSummary(box);
+      if (b.lanes.map((l) => l.lane + ":" + l.count).join() !== "running:1") throw new Error("two filters " + JSON.stringify(b.lanes));
+      await page.locator(`${box} [data-bd-clear]`).click();
+      if ((await page.evaluate(() => location.hash)) !== "#/status") throw new Error("clear left " + await page.evaluate(() => location.hash));
+      // By plan: the plan's title heads its members; the rest are under No plan, last.
+      await page.locator(`${box} [data-bd-mode="plan"]`).click();
+      b = await boardSummary(box);
+      const keys = b.lanes.map((l) => l.lane);
+      if (keys[1] !== "pl:hplan0000001" || keys[keys.length - 1] !== "pl:" || b.lanes[1].count !== "2") throw new Error("by plan " + JSON.stringify(b.lanes));
+      if (!(await page.locator(`${box} .bd-lane[data-lane="pl:hplan0000001"] .bd-name`).innerText()).includes("Login fix")) throw new Error("plan title");
+      // By ticket; a ticket chip (By plan) filters to its ticket.
+      await page.locator(`${box} .bd-lane[data-lane="pl:hplan0000001"] summary`).click();
+      await page.locator(`${box} .bd-lane[data-lane="pl:hplan0000001"] [data-bd-ticket]`).first().click();
+      if (!(await page.evaluate(() => location.hash)).includes("ticket=LWLP-7")) throw new Error("chip did not filter");
+      await page.locator(`${box} [data-bd-mode="ticket"]`).click();
+      b = await boardSummary(box);
+      if (b.lanes.map((l) => l.lane + ":" + l.count).join() !== "tk:LWLP-7:2") throw new Error("by ticket " + JSON.stringify(b.lanes));
+      await page.screenshot({ path: `${out}/board-filter-${width}.png` });
+      await page.locator(`${box} [data-bd-mode="status"]`).click();
+    } finally { await unmockStatusData(); }
+  });
+}
 await check("board: empty lanes are left out, and no board shows without one", async () => {
   await page.route(/\/api\/board$/, (r) => r.fulfill({ json: { at: ago(0), lanes: [{ key: "needs_you", name: "Needs you", rule: "r", count: 0, items: [] }, { key: "running", name: "Running", rule: "r", count: 0, items: [] }], loose: {} } }));
   try {
