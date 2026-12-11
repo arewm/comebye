@@ -32,7 +32,8 @@ async function acquire() {
   users++;
   if (!shared) {
     const t0 = Date.now();
-    shared = chromium.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox"] });
+    // --use-mock-keychain/--password-store=basic: a fresh headless profile has no business in the login keychain (macOS prompts) or a Linux keyring.
+    shared = chromium.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox", "--use-mock-keychain", "--password-store=basic"] });
     shared.then(async () => { if (process.env.UITEST_PROFILE) (await import("node:fs")).appendFileSync(process.env.UITEST_PROFILE, `launch ${process.argv[1].split("/").pop()} ${Date.now() - t0}\n`); }, () => {});
   }
   try {

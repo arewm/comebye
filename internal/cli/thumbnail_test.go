@@ -306,7 +306,7 @@ func TestRunChromeReportsChromesComplaint(t *testing.T) {
 // What a hung render needs: no network but the CDN, a profile of its own.
 func TestChromeBaseFlags(t *testing.T) {
 	args := strings.Join(chromeBase("/tmp/p"), "\n")
-	for _, w := range []string{"--user-data-dir=/tmp/p", "--headless", "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=cdnjs.cloudflare.com", "--disable-background-networking"} {
+	for _, w := range []string{"--user-data-dir=/tmp/p", "--headless", "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=cdnjs.cloudflare.com", "--disable-background-networking", "--use-mock-keychain", "--password-store=basic"} {
 		if !strings.Contains(args, w) {
 			t.Errorf("flags lack %q", w)
 		}

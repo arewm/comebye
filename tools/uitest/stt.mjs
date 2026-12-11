@@ -37,7 +37,7 @@ const skip = (name, why) => { results.push([name, true, "skipped: " + why]); con
 async function browser({ grant = true, width = 1280, height = 900, dark = true, clip: wav = clip } = {}) {
   const b = await chromium.launch({
     executablePath: CHROME, headless: true,
-    args: ["--no-sandbox", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}`,
+    args: ["--no-sandbox", "--use-mock-keychain", "--password-store=basic", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${wav}`,
       ...(grant ? ["--use-fake-ui-for-media-stream"] : ["--deny-permission-prompts"]), ...gpu],
   });
   const ctx = await b.newContext({ viewport: { width, height }, colorScheme: dark ? "dark" : "light" });

@@ -227,7 +227,7 @@ async function startChrome() {
     const profile = mkdtempSync(join(tmpdir(), "mdtest-chrome-"));
     const chrome = spawn(chromeBin, [
       "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-      "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--no-sandbox", "about:blank",
+      "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--no-sandbox", "--use-mock-keychain", "--password-store=basic", "about:blank",
     ], { stdio: ["ignore", "ignore", "pipe"], detached: true }); // its own process group: its helpers are stopped with it
     let tail = "", exited = null;
     chrome.stderr.on("data", (d) => { tail = (tail + d).slice(-2000); });

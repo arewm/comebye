@@ -44,12 +44,17 @@ var chromePaths = []string{
 // 40 s (the dead hosts' connect timeout) in a nightly on a loaded runner.
 var chromeNoNetwork = []string{"--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=cdnjs.cloudflare.com"}
 
+// chromeNoKeychain keeps Chrome from touching the login keychain ("Chrome Safe Storage" on macOS): each headless
+// run uses a fresh profile, so the real keychain has nothing to offer it anyway, and the prompt just piles up when
+// a suite starts Chrome many times. --password-store=basic is the same idea for Linux keyrings; both are harmless elsewhere.
+var chromeNoKeychain = []string{"--use-mock-keychain", "--password-store=basic"}
+
 // chromeBase are the flags every headless run shares; profile is a fresh
 // user-data directory, never the user's.
 func chromeBase(profile string) []string {
 	return append([]string{"--headless", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
 		"--hide-scrollbars", "--disable-dev-shm-usage", "--disable-background-networking", "--disable-component-update",
-		"--disable-sync", "--mute-audio", "--user-data-dir=" + profile}, chromeNoNetwork...)
+		"--disable-sync", "--mute-audio", "--user-data-dir=" + profile}, append(chromeNoKeychain, chromeNoNetwork...)...)
 }
 
 var errChromeTimeout = errors.New("timed out")

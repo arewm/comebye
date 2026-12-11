@@ -357,7 +357,7 @@ if (only !== "gallery") {
   const file = buildPage();
   const srv = http.createServer((q, r) => { r.setHeader("content-type", "text/html; charset=utf-8"); r.end(fs.readFileSync(file)); }).listen(0);
   const base = `http://127.0.0.1:${srv.address().port}/`;
-  const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox"] });
+  const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox", "--use-mock-keychain", "--password-store=basic"] });
   try {
     if (only !== "video") await makeShots(browser, base);
     if (only !== "shots") await makeVideo(browser, base);
