@@ -4,19 +4,30 @@ Status: proposal. Nothing here is implemented. Written 2026-12-11 at the
 user's ask: how should the integration work better — plans in the UI so the
 coordinator drafts a plan the user reviews before any worker starts, work
 grouped under a plan as a tree (plan > workers > sub-workers), and whether a
-worker may schedule its own sub-workers.
+worker may schedule its own sub-workers. Revised 2026-12-11 after the user's
+answers to the five decisions (see "User decisions" below).
 
-The motivating thread is Jira LWLP-7108 ("cumulative:konflux_import times out
-on every CT pipeline since 12-04", a Konflux pnc-import Release stuck in
+The motivating thread is Jira LWLP-7108 ("cumulative:konflux_import times
+out on every CT pipeline since 12-04", a Konflux pnc-import Release stuck in
 `releasing`). It started as one diagnosis worker and grew into follow-up
-work in three repositories: `balor-fianna` (the pipeline and the !3959 pin),
-`konflux-release-data` (the stage's distribution-target rules) and
-`lightwell-konflux-orchestrator` (the release path that creates the Release).
-Today each of those handoffs is a separate ledger entry with no shared
-identity: the app cannot show "these three belong to LWLP-7108", the plan
-that does exist needs its size fixed up front, and nothing a worker learns
-mid-task can turn into a tracked follow-up worker without a round-trip
-through the coordinator and the user.
+work in three repositories: `balor-fianna` (the pipeline and the !3959
+pin), `konflux-release-data` (the stage's distribution-target rules) and
+`lightwell-konflux-orchestrator` (the release path that creates the
+Release). Today each of those handoffs is a separate ledger entry with no
+shared identity: the app cannot show "these three belong to LWLP-7108", the
+plan that does exist needs its size fixed up front, and nothing a worker
+learns mid-task can turn into a tracked follow-up worker without a
+round-trip through the coordinator and the user.
+
+## User decisions (2026-12-11)
+
+| # | Decision |
+| --- | --- |
+| D1 | Workers may **request** sub-workers; a coordinator (default) or the user approves. As recommended. |
+| D2 | **Changed:** the coordinator may also release *low-risk* drafts (read-only repos, research purpose). "Low-risk" is defined precisely in §1; every other draft is user-only. |
+| D3 | Keep size, let it grow if useful — but size must be justified or made optional/advisory. Plans need **statuses**: plans that are not yet closed (work still moving, e.g. not landed or propagated) must be visible as such. A plan completes, the user confirms, cleanup happens, the plan is wrapped up. See §2. |
+| D4 | The user did not follow the topic/plan distinction. Question: wouldn't growth, status and closing fit a plan? Is a topic really just a filter, and should filtering be the general mechanism, with "plan" one thing you can filter on? Answered in §2 with a comparison; the separate topic concept is dropped in favor of plans + general filters. |
+| D5 | Phase order is fine. **Every phase gets explicit adversarial review**: reviewer subagents with fresh context looking for inconsistencies, incompatibilities, maintenance burden and shared logic that should be pulled out. Done now on this revision (see "Adversarial review of this proposal"). |
 
 ## What exists today (checked against the code)
 
@@ -59,8 +70,8 @@ through the coordinator and the user.
 Add a plan state `draft` ahead of `open`:
 
 ```
-draft --(user releases in the app)--> open --(members settle)--> done|partial
-draft --(user drops it)-------------> dropped (terminal, nothing ran)
+draft --(release; see who may release)--> open --(lifecycle, §2)--> ...
+draft --(user drops it)-----------------> dropped (terminal, nothing ran)
 ```
 
 A draft is a plan plus its pre-registered handoffs, all in `waiting`, none
@@ -70,174 +81,324 @@ started. The flow:
    `POST /api/plans {title, draft: true}` / `comebye plan draft --file
    plan.json`. The body lists the steps: for each, host, repo, branch,
    base, kind/model, purpose, brief, `after`, and a one-line "what and
-   why" for the reviewer. Steps are validated (host known, branch valid,
-   repo absolute, brief size) but not started.
-2. The user reviews in the app: a plan card in state `draft` opens a
-   review screen listing the steps in order, each with its repo, branch,
-   base, brief (editable), and waits. The user can reorder, edit briefs,
-   drop steps, add steps (it re-enters as a draft step), and choose the
-   base branch per step. Dropping the whole draft asks first, like
-   dropping a to-do.
+   why" for the reviewer. **Draft steps are sub-records on the plan, not
+   ledger entries** — no worktree, no branch reservation, no `waiting`
+   row, nothing in the board or the sweep. Steps are validated (host
+   known, branch valid, repo absolute, brief size) but create nothing
+   outside the plan record until release. Only at release are real
+   `waiting` entries created, in one atomic ledger write (see below).
+2. The reviewer (the user, or the coordinator for a low-risk draft — see
+   below) reviews in the app: a plan card in state `draft` opens a review
+   screen listing the steps in order, each with its repo, branch, base,
+   brief (editable), and waits. The reviewer can reorder, edit briefs,
+   drop steps, add steps, and choose the base branch per step. Dropping
+   the whole draft asks first, like dropping a to-do.
 3. **Release** turns every draft step into a real `waiting` entry through
    the same path `handoff --after` uses today (`queueHandoff`), with the
-   reports of completed predecessors injected as today. From there the
-   existing machinery runs unchanged: `waiting` → `running` → `finished`,
-   plan settles, user gets the `plan` push.
+   reports of completed predecessors injected as today. Release is **not**
+   a privileged bypass: for each step, the release executor re-runs the
+   exact pipeline `handleHandoff` runs — the send guard (`checkSend`; a
+   `needs_approval` park goes to the user, not the coordinator), the
+   side/scope checks (`checkStart`), the repository worker cap (`overCap`;
+   over cap the step is held with a note, not started), and one-worker-
+   per-branch (`branch_in_use` — a step whose branch is already in use is
+   held with a warning, never silently blocked). Release and step
+   creation happen in one ledger transaction; a guard failure holds that
+   step, it never starts it. Draft steps are not `waiting` entries before
+   release, so unreleased drafts can never be picked up by `releaseQueued`
+   and reserve no branches. From there the existing machinery runs
+   unchanged: `waiting` → `running` → `finished`. Settling is governed by
+   the plan status lifecycle in §2.
 
 Editing after release is ordinary work: cancel a queued step
-(`comebye release --cancel` semantics), or hand off a new member and attach
-it (see §2).
+(`comebye release --cancel` semantics), attach a new member, or grow the
+plan (§2).
+
+### Who may release (D2)
+
+Releasing starts real workers, so the default is unchanged: **release is
+the user's**. D2 carves out exactly one exception, defined here so it is
+checkable, not vibes:
+
+A draft is **low-risk** if **every** step satisfies **all** of:
+
+- the step's `purpose` is one of `research`, `review`, `spike`, `poc`,
+  `eval`, `test` — i.e. `DisposablePurposes` **except `plan`** (a plan
+  member that is itself a plan file is not low-risk; the omission is
+  deliberate) — **and** the step's branch matches the disposable prefix
+  rule (`research/`, `investigate/`, `review/`, `audit/`, `spike/`,
+  `poc/`, `proto/`, `eval/`, `test/`, `smoke/`) or the entry carries no
+  base other than the repository's default branch; the declared purpose
+  must be corroborated by an objective marker (the branch), never
+  self-certifying;
+- no step's `brief` trips the send guard (`needs_approval`), now or
+  after any edit made in review;
+- `base`, when set, is the repository's default branch (no stacked
+  branches started automatically);
+- total steps ≤ 4, and no step asks for `--loop`. (A released low-risk
+  plan that later grows past 4 members is not re-gated; growth beyond
+  the advisory target follows §2's grow path, not this gate.)
+
+Enforcement note: an earlier draft of this section had an OR-branch for
+"read-only repositories" with no enforcement story; it is dropped. If a
+mechanically enforced read-only repo mode is ever built (no push
+credentials for the remote issued to agents, host-enforced), it may be
+re-added then. Until it exists, low-risk rests only on the purpose +
+branch-prefix + default-base + guard predicates above, which the hub can
+check without trusting the coordinator.
+
+Everything else — any mergeable branch, any non-default base, any send
+guard trigger, any `plan`-purpose step, any step over the cap — is
+user-only, and an attempted coordinator release of a non-low-risk draft
+is `403 not_low_risk` with the failing step named. Widening "low-risk"
+is a user-only settings change; agents cannot touch it.
+
+The user's review screen still shows low-risk drafts (nothing is hidden);
+the coordinator release just means the user doesn't have to tap for the
+safe ones.
 
 ### Where the user's request starts
 
 Two entry points, both landing in the same draft:
 
-- **Coordinator-drafted** (the common case, and the one the user asked
-  for): the user asks in chat; the coordinator drafts the plan and the
-  handoffs and files it as a draft. Nothing starts until the user releases
-  it in the app. The draft filing pings nobody new — it shows up in the
-  To do panel and on the board as a `plan draft` card with a Release
-  button.
-- **User-started from the app**: a "New plan…" button (and
-  `comebye todo add --kind action` shortcut) creates an empty draft with
-  the user's one-line request as the title; the hub queues a fixed notice
-  to the coordinator to fill it in. The coordinator drafts the steps; the
-  user reviews and releases. Same artifact, same review screen.
+- **Coordinator-drafted** (the common case): the user asks in chat; the
+  coordinator drafts the plan and files it as a draft. It shows up in the
+  To do panel and on the board as a `plan draft` card. If the draft is
+  low-risk, the coordinator may release it directly (and says so); the
+  card then appears as a normal running plan.
+- **User-started from the app**: a "New plan…" button creates an empty
+  draft with the user's one-line request as the title; the hub queues a
+  fixed notice to the coordinator to fill it in. The coordinator drafts
+  the steps; the user (or, if low-risk, the coordinator) releases.
 
 ### Why reuse `--after`/`waiting` and decision sets
 
 - `waiting` entries already carry everything a queued handoff needs and
   already count as pending members so the plan cannot settle early.
-  Draft steps are `waiting` entries with `plan_state: draft` on the plan;
-  release is a state flip plus per-step validation, not a new queue.
-- The delivery of predecessors' reports (fenced, cut, "data not
-  instructions") is exactly the context a dependent step needs and is
-  already trusted.
+  Draft steps are `waiting` entries on a plan in state `draft`; release is
+  a state flip plus per-step validation, not a new queue.
+- Report injection of predecessors is exactly the context a dependent
+  step needs and is already trusted.
 - A decision set with `set.plan` already holds a plan's handoffs hostage
   to a user's Submit. A draft plan is the same idea generalized from "a
   review with questions" to "a review of the work itself". The review
-  screen can *be* a decision set when the plan wants explicit choices
+  screen can be a decision set when the plan wants explicit choices
   (base branch, one-way decisions), or a plain plan review when it does
   not. One mechanism, two densities.
-- Approval authority stays where it is: the user. Nothing in this section
-  lets an agent release a draft — releasing is a user-only route, like
-  answering a to-do.
 
 ### What this is not
 
 Not the backlog/approval flow from lifecycle.md (`backlog approve`, still
 planned). That is a general work-item tracker; this is the concrete,
 shipping-shaped subset: a plan whose steps are real handoffs with real
-briefs, reviewed as a diff of intent, released as one. If the backlog
-lands later, a draft plan is a natural thing for `backlog start --plan` to
-produce.
+briefs, reviewed as a diff of intent, released as one.
 
-## 2. Grouping: plan > workers > sub-workers
+## 2. Grouping: plan > workers > sub-workers, plan size, and plan status
 
-### Plans that grow after creation
+### What `size` was for, and the honest answer
 
-Drop the fixed `--size` as the admission ticket; keep it as a *capacity
-estimate* or remove it:
+`size` exists for one reason: a plan must settle (push the user) when its
+last member finishes, and at creation time the coordinator names how many
+members "the change takes". Without it, the first finished member would
+settle the plan. It was never a capacity limit on work — it is a **settle
+condition**, i.e. a guess about the future, frozen at creation, enforced
+with `plan_full`.
 
-- `size` becomes optional. Absent, the plan admits members until the user
-  releases it (drafts) or closes it (`plan close`); settling happens on
-  explicit close or when every member is terminal and no draft steps
-  remain. For open plans created without size, settling is driven by the
-  user closing the plan or by all members being terminal **and** the plan
-  being marked `complete` by the coordinator with user OK.
-- Simpler and more predictable: keep `size` but allow `comebye plan grow
-  ID --by N` (coordinator, user OK) and `comebye plan attach ID --entry
-  ENTRY|BRANCH` (attaches an existing handoff or agent to the plan). The
-  `plan_full` refusal goes away for attached entries; it stays for net-new
-  handoffs beyond size unless grown. Recommendation: implement `attach`
-  first (it is what LWLP-7108 needed — the diagnosis worker already
-  existed), then `grow`, keep size semantics for settling.
-- Settlement recomputes from the member set, which already exists
-  (`Members()`); the only change is who may add members and when size is
-  enforced.
+It is the wrong shape for real work, which grows (LWLP-7108). The user is
+right to question it. Options, and the call:
 
-### Attaching an existing handoff
+- Keep size mandatory: wrong; forces a false up-front commitment and
+  blocks legitimate growth.
+- Drop size entirely: settling then needs another trigger (explicit
+  close), which pushes a duty onto the user forever. Acceptable as an
+  *unsized* plan, but not as the only mode.
+- **Make size optional and advisory (the call):** `size` may be omitted.
+  When present it is a **target, not a gate**: exceeding it never refuses
+  a handoff; it prompts the coordinator to confirm with the user that the
+  plan grew ("this plan was sized 2, now has 4 members — still one
+  change?") — one line in the plan's event log, no blocking. Settling no
+  longer depends on size at all (see the status lifecycle below). The
+  `plan_full` refusal is removed. `comebye plan show` prints members vs
+  target (`4 members, target 3`), and the plan card shows the same.
+- `plan grow ID --target N` (coordinator, user OK relayed, or user)
+  stays, as the explicit "yes, this grew" action, and `plan attach PLAN
+  --entry ENTRY|BRANCH` attaches an existing handoff (like the LWLP-7108
+  diagnosis worker). Attach changes no execution — it is a grouping
+  edge. Attach into a `complete` or `closed` plan is refused with
+  `409 plan_closed`; reopening to `open` is required first. Attach into a
+  `draft` is refused with `409 plan_draft` (edit the draft instead).
+- Removing the `plan_full` refusal is a **breaking API change** and is
+  landed together with the `size` → `target` rename in one phase, with
+  `docs/api.md` updated in the same commit; the intermediate state never
+  ships where clients see a doubled member limit without the rename. A
+  draft step whose branch is already in use is allowed (it is a
+  reservation, held silently nowhere — the review screen shows the
+  conflict so the reviewer decides).
 
-`comebye plan attach PLAN --entry ID|BRANCH` / `POST /api/plans/{id}/members
-{entry}`: sets `Entry.PlanID` (allowed while the plan is open or draft, or
-settling is recomputed), records who attached it and why on the entry, and
-counts it as a member. For a running worker this changes no execution — it
-is a grouping edge — which is the point: grouping must be free to apply
-after the fact, like a label.
+### The plan status lifecycle (D3)
+
+The user asked that "not yet closed" plans be visible as such — work may
+be finished but not landed, not propagated, not cleaned up — and that
+there be a definite wrap-up once the user agrees the plan is complete.
+That is a lifecycle, not a boolean:
+
+```
+draft -> open -> complete -> closed
+          \-> partial -/      (partial is a *result*, like done; the
+                               lifecycle continues from either)
+```
+
+- **open**: work is moving. Some member is `waiting`/`running`/`landing`,
+  or a member is finished but the plan has not been declared complete.
+  (Finished-but-not-landed members keep the plan open: landing and CI
+  propagation are part of "moving through the system".)
+- **complete**: *proposed* when every member is terminal (reported; a
+  member removed unfinished counts as failed). When the candidate first
+  fires the hub sends **one** "Plan ready to complete" push (kind `plan`,
+  like today's settling push) — visible hints in the app alone would let
+  a finished plan sit forever unnoticed. The coordinator (or the user)
+  then declares completion with `comebye plan complete ID --note
+  "<user's words or what the user agreed>"`; the hub records the note,
+  marks the plan `complete`, and asks the user, in the app, with a single
+  wrap-up card: members, what landed, what did not, what cleanup remains
+  (marked sessions, stale worktrees, unpushed branches). **`complete`
+  takes the user's words as a note (land-style); it is not an
+  `agent_origin` refusal.** Approving completion from the app is the same
+  action without the relay.
+- **closed**: the user confirms in the app (or the coordinator relays the
+  user's OK with `comebye plan close ID --note "<user's words>"` — land-style;
+  not an `agent_origin` refusal, and the note is recorded either way).
+  Closed-plan members that are still marked stay visible in the sweep /
+  ready-to-remove views until confirmed or removed — closing a plan never
+  hides a removal that needs the user. On close the hub runs the wrap-up,
+  in order:
+  1. Any still-marked member sessions go through the normal mark/sweep
+     path — the close does **not** remove anything by itself; it lists
+     them in the card with their checks, and the user confirms removals
+     as usual (the existing per-session confirmation is unchanged).
+  2. Any `ready_to_remove` member not yet confirmed is surfaced with its
+     warnings; nothing is auto-removed by a plan close.
+  3. Stale remote branches of members whose work landed are filed as a
+     to-do for the user (or checked by the existing sweep-loop branch
+     cleanup, which deletes provably stale branches and keeps restore
+     refs). A list buried in a closed plan's record would never be
+     acted on; it goes where the user works items.
+  4. The plan card collapses to a one-line summary ("closed: LWLP-7108,
+     3 members, all landed") kept in the ledger with its history; the
+     app hides it behind "Closed plans".
+- **dropped**: a draft dropped before release. The steps are sub-records
+  on the plan (§1); dropping deletes them in one ledger write — there are
+  no entries to cancel, no branch reservations to free, and the plan can
+  never reach `complete_candidate`. `dropped` is excluded from settling
+  and from member outcome math entirely, is a terminal state, and is
+  pruned by `MaxPlans` on reaching a terminal state (see below).
+
+Partial plans: `partial` remains the outcome when a member failed. A
+`partial` plan can still be declared `complete` (the user looked, the
+failure is understood, cleanup is wanted) or stay open while the failed
+member is retried — exactly today's behavior, now with an explicit
+wrap-up at the end.
+
+How this ties into mark/sweep/removal: none of those change semantics.
+The plan is the *grouping lens and the wrap-up checklist*; marking,
+sweeping and removing remain per-session, user-confirmed. What the plan
+adds is (a) visibility — an open plan with finished members is the
+"work not yet landed/propagated" signal the user asked for, on the board
+and in `comebye board` / `comebye plan list --open`; (b) a single
+cleanup checklist at close, so wrap-up is one review instead of N; (c) a
+place for `partial` to be acknowledged rather than linger.
+
+### Topics vs plans: the honest comparison (D4)
+
+The user asked the right question — isn't a plan's grouping just a
+filter, and is a separate "topic" concept pulling its weight? Short
+answer: **no, and no.** Plans already carry growth, status and closing
+after D3/D2; a topic would be a plan with the lifecycle removed. And
+filtering is a general mechanism that should not be plan-specific.
+Comparison:
+
+| | Plan | Topic (as proposed) | A filter (Jira key, label, branch prefix) |
+| --- | --- | --- | --- |
+| Lifecycle (draft→open→complete→closed) | Yes | No | No |
+| Members, size target, settling push | Yes | No | No |
+| Cleanup checklist at close | Yes | No | No |
+| Groups unrelated repos under one change | Yes | Yes | Yes (by convention) |
+| Survives after the work is done | Closed/kept as record | Forever | Forever, as long as the key is on the entry |
+| Needs new state, new records, new API | Yes (already exists) | Yes (new record + chip) | No — an entry field + a list filter |
+
+So: **topics are dropped as a separate concept.** What survives is the
+general mechanism, of which plan membership is one instance:
+
+- Every ledger entry already carries `branch`, `purpose`, `plan_id`,
+  `after`, host and repo. Add one free-text, optional **`label`**
+  (default: derived from a Jira key **in the branch name only** by regex,
+  e.g. `LWLP-7108`; never parsed from the brief, which is agent-written;
+  the derivation is echoed in the handoff output and in the ledger view
+  so it can be corrected; overridable with `--label`). One field, one
+  chip, no lifecycle; per-entry, never inherited silently by children.
+- The app and `comebye ledger` gain a **filter bar**: by plan, by label,
+  by Jira key (label is the Jira key in practice), by repository, by
+  purpose. Filtering is the general tool; "plan" is one filter value, not
+  a separate grouping implementation. The tree view (below) is the "by
+  plan" grouping; "by label" is the same tree over entries that share a
+  label but no plan.
+- `LWLP-7108` then appears as: one plan (the three repo fixes) and one
+  label (the plan's members plus the diagnosis entry plus any stray work),
+  without a third concept.
+
+Implementation cost drops accordingly (no `topics.json`, no topic routes):
+one Entry field, one filter parameter, one chip in the app.
 
 ### The tree in app and CLI
 
 One grouping, everywhere:
 
 ```
-plan  p3f2a1  LWLP-7108: konflux_import stuck in releasing   [open, 2/3]
+plan  p3f2a1  LWLP-7108: konflux_import stuck in releasing   [open, 3 members, target 2]
 ├─ balor-fianna        feat/ct-konflux-import-timeout   running   (worker bialy/w5:p1)
 ├─ konflux-release-data fix/distribution-target-permitted  finished ✓
-│   └─ (its sub-worker, §3)   review/release-path-check    finished ✓
+│   └─ review/release-path-check    finished ✓   (sub-worker of the fix)
 └─ lightwell-konflux-orchestrator  fix/release-watcher     waiting (after balor-fianna)
 ```
 
 - **App**: the plan card becomes the tree root; members indent;
-  sub-workers (§3) indent under their parent member. The ledger list gets a
-  "group by plan" toggle alongside lanes/by-project; grouped entries under a
-  plan collapse to the plan header with counts. The board gains nothing new
-  — a plan is a lens, not a lane.
-- **CLI**: `comebye ledger --by plan`, `comebye plan show ID` prints the
-  same tree; `comebye board` keeps lanes but annotates each line with its
-  plan (`plan p3f2a1`) as it already prints `plan …` notes.
-- **Agents**: `comebye read --report`, `comebye inspect` are unchanged;
-  `comebye plan show` is the one command a worker or coordinator needs to
-  see the whole shape.
+  sub-workers (§3) indent under their parent. The ledger list gets the
+  filter bar and a "group: lanes / project / plan / label" toggle;
+  grouped entries collapse to the group header with counts. The board
+  gains nothing new — a plan is a lens, not a lane — but plan lines
+  already printed on the board keep working, and open plans with
+  finished members are listed under Waiting on others as "plan
+  awaiting close".
+- **CLI**: `comebye ledger --by plan|label|repo`, `comebye plan show ID`
+  prints the same tree (same depth-2 cap; `--full` expands); `comebye
+  board` annotates plan lines as today. App and CLI render the same
+  capped tree.
+- **Agents**: `comebye plan show` is the one command that shows the whole
+  shape.
 
-### A lighter tag: topics
+## 3. Workers requesting sub-workers under their plan (D1)
 
-Some related work is not one change and never will be: "everything touching
-LWLP-7108", "all remediation for the Dec CT fleet". A plan is the wrong
-container (it settles, it has size, it pushes the user). Add a flat
-`--topic KEY` on handoffs (`POST /api/handoffs {topic}`), stored on the
-entry, shown as a chip and a filter in the app and `comebye ledger --topic
-LWLP-7108`, with no lifecycle, no cap, no push. Topics are how the LWLP-7108
-diagnosis, the three repo fixes, and the follow-up Jira comments all appear
-as one list. Plans may carry a topic (default: the Jira key from the
-branch or brief when it parses). Topics are data, never instructions, and
-follow the same scope/side read rules as the ledger.
+The question: may a worker hand off its own sub-worker, or only ask for
+one? The user confirmed **request and approve**.
 
-## 3. Workers starting sub-workers under their plan
-
-The question: may a worker hand off its own sub-worker, or only ask for one?
-
-### Recommendation
+### Recommendation (confirmed by D1)
 
 **A worker may request a sub-worker; it may never start one directly. The
-request is a proposal that the coordinator (default) or the user (for
-anything touching approval-gated ground) approves; on approval the hub
-hands off through the ordinary path, and on refusal the worker is told why.
-Harness-local subagents stay the right tool for quick, in-context fan-out.**
+request is a proposal that the coordinator (default) or the user approves;
+on approval the hub hands off through the ordinary path, and on refusal
+the worker is told why. Harness-local subagents stay the right tool for
+quick, in-context fan-out.**
 
-Reasoned out:
-
-- **Accountability.** Today exactly one role schedules fleet work: the
-  coordinator, which the user started, scoped and can see. Every handoff
-  flows through one place that enforces the worker cap, the side/scope
-  rules, the send guard (`needs_approval` for force-push / filter-delete
-  wording), one-worker-per-branch, and the host's allowed kinds. A worker
-  starting workers directly distributes that enforcement across N agents
-  that each see one repo and part of one task, and none of which the user
-  chose. The user approves landings and removals one at a time; nothing
-  about that changes by letting workers schedule.
-- **Cost and blast radius.** A sub-worker is a real worktree, branch and
-  herdr pane — minutes of setup, potentially hours of tokens, and a branch
-  someone expects to land. The failure mode to avoid is a worker
-  fanning out speculatively ("let me also check the other 40 CTs") without
-  anyone choosing that spend. Requests keep a human/coordinator judgment
-  in the loop at the exact point of no return: starting a session.
-- **But the round-trip is the pain the user felt in LWLP-7108.** The
-  diagnosis worker found the follow-up work in two sibling repos; today the
-  only path is: report → coordinator reads → coordinator hands off → user
-  OK. Approving end-to-end in chat is fine when the user is watching, and
-  invisible-work-shaped otherwise. A structured request is cheap to
-  review (one card: repo, branch, one-paragraph brief, why, expected
-  output) and can be approved in one tap.
+Why not direct start: exactly one role schedules fleet work today — the
+coordinator, which the user started, scoped and can see. Every handoff
+flows through one place enforcing the worker cap, side/scope rules, the
+send guard (`needs_approval` for force-push / filter-delete wording),
+one-worker-per-branch and hosts' allowed kinds. Distributing that to N
+agents that each see one repo breaks accountability; and a sub-worker is a
+real worktree, branch and herdr pane — real spend the user should not get
+as a side effect of a worker's initiative. But the LWLP-7108 round-trip is
+the pain: a structured request card (repo, branch, one-paragraph brief,
+why) is cheap to review and can be approved in one tap.
 
 ### The mechanism
 
@@ -245,195 +406,339 @@ Reasoned out:
 --brief-file F --why TEXT` (agent role; from a pane whose entry is a
 member of that plan):
 
-1. The hub records a **sub-worker request** on the plan (`requests` on the
+1. The hub records a **sub-worker request** on the plan (`requests` in the
    plan view) and files a decision to-do: kind `decision`, waiting on the
-   coordinator (or the user, if the request asks for it, or touches
-   approval-gated text), with options Approve / Approve with edits /
-   Refuse. The worker keeps working; the request does not block its turn.
-2. On **Approve**, the hub performs the handoff itself through the normal
-   `queueHandoff` path: the sub-worker joins the parent's plan as a
-   member, `after` the parent's current step when the brief says it builds
-   on the parent's commits, else independent. The brief is the worker's
-   text, wrapped in a fixed template ("requested by worker X on plan P;
-   the report of step Y is attached") — worker-written text stays data,
-   fenced, exactly like `--after` injection. The send guard runs on it; a
-   `needs_approval` refusal parks the approval on the user instead.
+   coordinator (or the user when the request asks for it or trips the
+   send guard), options Approve / Approve with edits / Refuse. The worker
+   keeps working; the request does not block its turn.
+2. On **Approve**, the hub executes the **same pipeline `handleHandoff`
+   runs**, minus the user role: side/scope check against the **child
+   repository's project** (with the requesting coordinator's scope as the
+   ceiling — the parent's project does not launder a cross-repo request,
+   and a child outside every scope the parent may reach is refused), the
+   send guard on the brief, the host's allowed kinds and the repository
+   worker cap (`overCap` → held with a note), one-worker-per-branch.
+   `queueHandoff` alone is not sufficient — it enforces none of those —
+   so the approval executor is specified as the full pipeline, serialized
+   in one ledger transaction that re-checks depth 1, the per-worker and
+   per-plan caps, the repo cap and branch availability atomically. The
+   sub-worker joins the parent's plan as a member, `after` the parent's
+   current step when the brief says it builds on the parent's commits
+   (auto-set `after=[parent]` in that case), else independent. **The
+   brief is the work order, shown verbatim in the approval to-do** — it
+   is never presented to the sub-worker as "data, not instructions" (that
+   rule exists for predecessor *reports*, which are not tasks). It is
+   fenced only against hub-message spoofing (a worker brief may not open
+   with `Comebye (hub`), exactly like any agent-sent text. The send
+   guard runs on it; a `needs_approval` refusal parks the approval on the
+   user instead.
 3. On **Refuse**, the worker gets one fixed-text notice with the reason.
-4. **Limits, all enforced at request time and again at approval:** depth
-   1 (a sub-worker may not request its own); at most 2 open requests per
-   worker and 4 per plan; the sub-worker counts against the repository's
-   worker cap and the host's allowed kinds; scope/side rules apply to the
-   *parent's* project or the request is refused (a worker cannot widen
-   what its coordinator may touch — its ceiling is its coordinator's
-   scope, unchanged); branch namespace `<parent-branch>/sub/<slug>` or a
-   name the approver edits; no `--loop`, no `purpose` beyond the parent's.
+4. **Limits, enforced at request and again atomically at approval**
+   (single serialized ledger transaction — duplicate approvals, approvals
+   racing a cap that filled since the request, and depth checks on the
+   not-yet-created child are impossible by construction): depth 1 (depth
+   counted from `ParentEntryID` on the child at creation; a sub-worker
+   may not request its own); at most 2 open requests per worker and 4
+   per plan; the sub-worker counts against the repository's worker cap
+   and the host's allowed kinds; scope/side rules apply to the **child's
+   project** with the parent's coordinator scope as ceiling (the headline
+   cross-repo case stays legal; a child in a project the parent may not
+   touch is refused); branch names as the approver edits them,
+   defaulting to `<parent-branch>/sub/<slug>`; no `--loop`.
 5. **Report flow.** The sub-worker's report goes to its requester — the
-   parent worker — fenced and appended to the parent's next turn, like
-   `--after` injection, *and* recorded on the plan. The parent stays the
-   single author of its own final report; it cites the sub-worker's. If
-   the parent is gone by then, the report goes to the coordinator like any
-   callback.
-6. **Branch and worktree base.** Default `base = parent branch` when the
-   sub-worker's work depends on the parent's unlanded commits (the prompt
-   says so), else `origin/<default>`. Worktree root unchanged. Landing
-   order falls out of the base: a sub-worker based on the parent branch
-   lands *into* that branch or after it; the land queue already orders
-   per-repo landings, and a cross-repo sub-worker has no merge-order with
-   the parent at all — the plan is what carries the ordering, not git.
+   parent worker — with delivery states `pending|delivered|expired`, on
+   the same schedule and fallback ladder as entry callbacks: when the
+   parent is `idle`/`finished` the hub sends it a one-line prompt naming
+   the sub-worker's report (`comebye read ID --report`); when the parent
+   is working, blocked or waiting on a draft/decision set, the item
+   stays pending and retries (15 s spacing, fencing against dialogs);
+   when the parent is removed from the fleet the notice falls back to
+   the coordinator (like a callback whose requester vanished); after 2 h
+   undelivered it expires with a fixed-text note to the coordinator. A
+   sub-worker reporting while its parent is waiting on a decision set is
+   queued, not injected into a turn that does not exist yet. The parent
+   stays the single author of its own final report and cites the
+   sub-worker's.
+6. **Branch and worktree base.** Default `base = parent branch` only when
+   the sub-worker's work depends on the parent's unlanded commits (the
+   brief says so); else `origin/<default>`. Landing order falls out of the
+   base; cross-repo sub-workers have no git merge order — the plan carries
+   it (`--after`), not the branches.
 7. **Landing and removal.** Unchanged: the user OKs each landing; the
-   sub-worker is an ordinary member member of the plan for sweep, mark and
-   archive purposes. The plan cannot settle while a sub-worker is pending,
-   which is the correct semantics (its "done" includes its children).
+   sub-worker is an ordinary plan member for sweep, mark, archive and
+   close. The plan cannot reach `complete` while a sub-worker is pending —
+   its "done" includes its children.
 
 ### What is deliberately not proposed
 
-- **No direct start by a worker**, even behind a flag, in v1. If field use
-  shows the approval step is always rubber-stamped within seconds, a
-  later `policy: auto-approve-within-limits` per plan (owner: the user) is
-  the escape hatch — but it should be earned with data, not shipped on
-  day one.
-- **No recursive sub-workers.** Depth 1 only. Depth >1 turns the tree into
-  an org chart nobody can review.
-- **No sub-worker from a harness subagent pretending to be a fleet
-  member.** A Claude Code Task/subagent or a pi subagent inside one pane is
-  cheaper, inviscid to the hub, and the right choice for fan-out that
-  shares one context and one working tree (search, summarize, draft). The
-  comebye sub-worker exists for what a harness subagent cannot do: a
-  separate worktree, a separate branch, another repository, another host,
-  its own report the user reads, and its own lifecycle (land, mark,
-  remove). Rule of thumb: if the work could finish inside the parent's
-  context window and doesn't need to land separately, use a harness
-  subagent; if it needs its own branch, review or repo, request a
+- **No direct start by a worker**, even behind a flag, in v1. If field
+  use shows approvals are rubber-stamped within seconds, a later
+  per-plan `auto_approve_within_limits` (user-set, off by default) is the
+  escape hatch — earned with data, not shipped on day one.
+- **No recursive sub-workers.** Depth 1 only.
+- **No comebye sub-worker for what a harness subagent does better.** A
+  Claude Code Task/subagent or a pi subagent inside one pane is cheaper,
+  invisible to the hub, and right for fan-out sharing one context and one
+  working tree (search, summarize, draft). The comebye sub-worker exists
+  for what a harness subagent cannot do: a separate worktree, a separate
+  branch, another repository, another host, its own report the user
+  reads, and its own lifecycle (land, mark, remove). Rule of thumb: if it
+  fits in the parent's context and doesn't need to land separately, use a
+  harness subagent; if it needs its own branch, review or repo, request a
   sub-worker.
 
 ### The LWLP-7108 shape in this design
 
 Diagnosis worker (existing, balor-fianna) gets the plan drafted around it:
-attach it as member 1. It requests two sub-workers from inside its run: one
-in `konflux-release-data` (stage rule) and one in
-`lightwell-konflux-orchestrator` (release watcher) — both cross-repo, both
-needing own branches. Coordinator approves both (one tap each), they join
-the plan, the plan settles when all three report, the user lands all three
-in whatever order the repos allow, and the topic `LWLP-7108` collects the
-surrounding Jira chatter. Today none of that is visible as one thing.
+attach it as member 1. It requests two sub-workers from inside its run:
+one in `konflux-release-data` (stage rule) and one in
+`lightwell-konflux-orchestrator` (release watcher) — cross-repo, both
+needing own branches. The coordinator approves both (one tap each); they
+join the plan; the plan goes `complete` when all three report and the user
+agrees; close runs the wrap-up (removals confirmed per session, stale
+branches listed); label `LWLP-7108` collects the surrounding Jira work
+with no lifecycle attached.
 
 ## 4. Data model, hub API, CLI, app, lifecycle
 
 ### Ledger (`internal/ledger`)
 
-- `Plan` gains `State` (`draft|open|dropped`), `Topic`, `CloseReason`,
-  `RequestedBy` stays, and `Size` becomes optional (0 = unset; settling
-  driven by `complete`/`close`). Plans keep `MaxPlans` retention.
-- `Entry` gains `Topic`, `ParentEntryID` (sub-worker → its requesting
-  parent), `SubRequestID`. `Entry.PlanID` is unchanged.
-- New record `SubWorkerRequest {id, plan, parent_entry, host, repo, branch,
-  base, kind, brief, why, state: pending|approved|refused|expired, decided
-  by/at, note}` in `plans.json` or its own `subworkers.json`; pruned with
-  the plan.
-- Settling: `EvalPlans` unchanged for `open` plans with size; new rule —
-  a `draft` plan never settles; an unsized `open` plan settles on explicit
-  close. `Members()` includes sub-workers automatically (they carry
-  `PlanID`).
+- `Plan` gains `State` (`draft|open|complete|closed|dropped`) in addition
+  to `Outcome` (`done|partial`, unchanged semantics: the result of the
+  last settling), `Target` (renamed from `Size`; optional, advisory),
+  `Label`, `ClosedAt`, `CloseNote`, `CompleteProposedAt`. `MaxPlans`
+  retention stays; closed plans are kept like settled ones.
+- `Entry` gains `Label` (Jira key, optional, derived or explicit),
+  `ParentEntryID` (sub-worker → requesting parent), `SubRequestID`.
+  `Entry.PlanID` unchanged.
+- New record `SubWorkerRequest {id, plan, parent_entry, host, repo,
+  branch, base, kind, brief, why, state: pending|approved|refused|
+  expired, decided_by/at, note}` on the plan record (`plans.json`), pruned
+  with the plan.
+- `MaxPlans` prunes on terminal **State** (`dropped|closed` or
+  `Outcome != ""`), not on `Outcome` alone — an unsized complete/closed
+  plan never gets `Outcome` backfilled, so pruning on `Outcome` would
+  leak.
+- Settling, rewritten: `EvalPlans` no longer keys off size.
+  - `draft` plans never settle.
+  - `open` plans: when every member is terminal, the hub sets a
+    `complete_candidate` flag on the plan view (not a state change),
+    shows the wrap-up card hint in the app and `comebye plan list
+    --open`, and fires one "Plan ready to complete" push (kind `plan`,
+    once per candidate). `outcome` (`done`/`partial`) is computed and
+    shown as before.
+  - `complete`: coordinator `comebye plan complete` (with user OK, or the
+    user in the app) declares it; the plan card becomes the wrap-up
+    checklist.
+  - `closed`: land-style `comebye plan close --note "<user's words>"`
+    (§2); runs §2's wrap-up ordering.
+- `plan_full` removed; the target check becomes a non-blocking note.
 
 ### Hub API (`docs/api.md` additions)
 
-- `POST /api/plans {title, size?, draft?, topic?}` and
-  `POST /api/plans/{id}/steps` (draft-only: add/edit/remove steps; each
-  step carries host/repo/branch/base/kind/model/brief/after).
-- `POST /api/plans/{id}/release` — **user only** (`agent_origin` applies);
-  flips draft → open and enqueues the steps through `queueHandoff`.
-  `POST /api/plans/{id}/drop` — user only, drops the draft.
+- `POST /api/plans {title, target?, draft?, label?}`;
+  `POST /api/plans/{id}/steps` (draft-only add/edit/remove; each step:
+  host/repo/branch/base/kind/model/purpose/brief/after/label).
+- `POST /api/plans/{id}/release {note?}` — the user, or the coordinator
+  when every step is low-risk (§1); else `403 not_low_risk` naming the
+  failing step. Release validates and starts all steps in one ledger
+  transaction through the full `handleHandoff` pipeline (guard, side,
+  scope, cap, one-worker-per-branch); a step that trips the send guard
+  is parked for the user, one over cap is held with a note — neither
+  starts. `POST /api/plans/{id}/drop` — user-only; deletes the draft
+  sub-records; nothing to cancel.
 - `POST /api/plans/{id}/members {entry}` — attach an existing handoff
-  (coordinator or user; agent only for itself's plan, else scope-checked).
-- `POST /api/plans/{id}/grow {by}` — coordinator, needs user OK relayed
-  (or user directly).
-- `POST /api/plans/{id}/close` — coordinator with user OK / user: settle
-  an unsized plan.
+  (coordinator or user; an agent only for its own entry's plan, else
+  scope-checked).
+- `POST /api/plans/{id}/grow {target}` — coordinator with user OK, or
+  user; records the event, never blocks.
+- `POST /api/plans/{id}/complete {note}` / `POST /api/plans/{id}/close
+  {note}` — **both take `note` (the user's words) and are land-style, not
+  `agent_origin` refusals**: the coordinator relays, the app passes the
+  words directly. The note is recorded on the plan either way. There is
+  no user-only variant that an agent cannot reach by relay; parity with
+  `comebye land` is the rule, and the ambiguity that suggested otherwise
+  is resolved here.
 - `POST /api/subworkers {plan, repo, branch, base?, kind?, brief, why}` —
   agent role; creates the request + decision to-do.
   `POST /api/subworkers/{id}/approve|refuse {note?}` — coordinator or
-  user; approve performs the handoff (send guard applies; `approval` from
-  the to-do when it parked there).
-- Draft steps appear in `GET /api/ledger` as `plans[].steps` (redacted
-  briefs until released? No — the reviewer is the user or the coordinator;
-  show briefs, they are the point of review).
-- Scope/side: drafting is a write on the plan's (future) project; the
-  existing creator-scope rule applies (a read-only coordinator may not
-  draft). Release is user-only. Sub-worker requests inherit the parent's
-  project for scope checks.
+  user; approve runs the full `handleHandoff` pipeline atomically
+  (scope checked against the child's project under the requesting
+  coordinator's ceiling; guard; cap; depth and per-worker/per-plan
+  caps re-checked in the same transaction; one-worker-per-branch).
+  The approval to-do shows the brief verbatim. `approval` for a parked
+  send guard comes from the to-do when it parked there.
+- `GET /api/ledger` plan views gain `state`, `target`, `label`,
+  `complete_candidate`, and for drafts `steps`. `size` is renamed to
+  `target` in the same commit as the `plan_full` removal (one breaking
+  change, documented in docs/api.md), so no intermediate shape exists.
+- Scope/side: drafting is a write on the plan's (future) project —
+  creator-scope rules apply (read-only coordinators may not draft).
+  Release is low-risk-gated as in §1; complete and close are land-style
+  (note = the user's words) as decided in §2. Sub-worker requests are
+  scope-checked against the child repository's project, with the
+  requesting coordinator's scope as the ceiling; the cross-repo case is
+  legal exactly when the coordinator's scope covers the child.
+- Filters: `GET /api/ledger?label=LWLP-7108`, `?repo=…`, `?plan=…`
+  (repo/plan/purpose exist implicitly today as views; this makes them
+  query parameters on the one endpoint).
 
 ### CLI (`internal/cli`)
 
 - `comebye plan draft [--title T] [--file plan.json|-]`,
-  `comebye plan steps PLAN`, `comebye plan release PLAN` (refused for
-  agents: `agent_origin`), `comebye plan attach PLAN --entry E`,
-  `comebye plan grow PLAN --by N`, `comebye plan close PLAN`,
-  `comebye plan drop PLAN`, `comebye plan show` prints the tree.
-- `comebye handoff --topic KEY`, `comebye ledger --topic KEY`,
-  `comebye ledger --by plan`.
+  `comebye plan steps PLAN`, `comebye plan release PLAN`
+  (`agent_origin` refusal for agents except the low-risk path),
+  `comebye plan attach PLAN --entry E`,
+  `comebye plan grow PLAN --target N`, `comebye plan complete PLAN`,
+  `comebye plan close PLAN --note "<user's words>"`,
+  `comebye plan drop PLAN`, `comebye plan show` prints the tree,
+  `comebye plan list [--open|--closed]`.
+- `comebye handoff [--label KEY]`, `comebye ledger --by plan|label|repo`,
+  `comebye ledger --label KEY`.
 - `comebye subworker request|approve|refuse|list`.
 - `--after`, `--plan`, report injection, callbacks: unchanged.
 
 ### App (`web/`)
 
 - Draft card on the board / To do page: "Plan draft: <title> — N steps,
-  review and release" with the Release/Drop actions; the review screen is
-  the decision-set renderer with briefs as bodies and per-step base/branch
-  selectors.
-- Ledger grouping toggle (lanes / by project / by plan); plan card renders
-  the recursive tree (depth ≤ 2).
-- Topics: chip filter next to project filter.
+  review and release"; the review screen **reuses the decision-set
+  renderer** (not a third review UI) with briefs as bodies and per-step
+  base/branch selectors; low-risk drafts show a "Coordinator may release
+  (low-risk)" hint; a draft step whose branch is already in use shows a
+  conflict marker so the reviewer decides (nothing is reserved silently).
+- Ledger filter bar (plan / label / repo / purpose) + "group:
+  lanes / project / plan / label" toggle; plan card renders the recursive
+  tree (depth ≤ 2); closed plans collapse to a one-line summary behind
+  "Closed plans".
+- Open plan with all members terminal: a wrap-up card ("Plan ready to
+  complete: members, landed?, cleanup remaining") — the D3 visibility the
+  user asked for.
+- Close checklist card: removals (per-session confirm, unchanged),
+  stale-branch list, unreleased draft steps.
 
 ### Lifecycle and ledger impacts (docs/lifecycle.md)
 
-- New pre-`running` state visible to humans only: `draft` lives on the
-  plan, not on entries; entries stay `waiting`. No new entry states.
-- `waiting` gains a reason: `wait_kind: draft` (held by an unreleased
-  draft) vs `after` / `cap` / `set` (existing). `comebye board` shows
-  draft steps under Waiting on others with the reason.
-- Settling with sub-workers: the plan's push body names sub-workers that
-  failed separately from ordinary members.
-- Removal/archive: unchanged; a plan with live members cannot be dropped,
-  only closed empty.
+- New human-visible plan states only; entries gain no new states.
+  `waiting` gains `wait_kind: draft` (held by an unreleased draft),
+  alongside `after` / `cap` / `set`. The board shows draft steps under
+  Waiting on others with that reason.
+- Settling: plan push happens at `complete`, not at "size members
+  terminal" — the push says "Plan ready to complete", and the actual
+  user-facing close is the confirmation. `partial` outcome and its
+  failed-member naming are unchanged.
+- Mark/sweep/removal: semantics unchanged; close adds the checklist and
+  the visibility, never an automatic removal. Members of a `closed` plan
+  that are still marked remain in the sweep and ready-to-remove views
+  until confirmed or removed — closing a plan never hides pending
+  removals. Unreleased draft steps are plan sub-records, never
+  `waiting` entries, so `releaseQueued` and the sweep never see them.
 
 ### Phased rollout
 
-1. **Phase 1 (small, ships alone):** tree view (group by plan) in app +
-   `comebye ledger --by plan`; `plan attach`; `--topic` on handoffs +
-   ledger filter. No new states. Solves the "one change, three repos"
-   visibility for work already started.
-2. **Phase 2:** draft plans — `draft` state, steps, review screen in the
-   app, user-only release; coordinator playbook teaches "draft, don't
-   hand off, when the user asked for a plan". `plan grow`, optional size.
-3. **Phase 3:** sub-worker requests — record, to-do, approve/refuse,
-   depth 1, caps; report injection into the parent; send-guard integration.
-   Auto-approve policy deliberately absent.
-4. **Phase 4 (optional):** user-started drafts from the app ("New plan…"),
-   plan ↔ decision-set unification, and only then a per-plan
-   auto-approve-within-limits setting, if the data says the approval is
-   always granted.
+Every phase ends with **explicit adversarial review**: one or more
+fresh-context reviewer subagents (no prior conversation, given the phase's
+diff and this proposal) looking for inconsistencies, incompatibilities
+with existing behavior, maintenance burden, and shared logic that should
+be pulled out rather than duplicated. Findings are folded in before the
+phase is called done; blockers stop the phase. Per-phase:
 
-Each phase is flag-gated by its settings/routes; phase 1 is read-path
-additive.
+1. **Phase 1 (small, ships alone):** filter bar (`--label` on handoffs,
+   Jira key derived from the branch only, derivation echoed),
+   `group: plan|label`, tree view in app + `comebye ledger --by`;
+   `plan attach`; **`size` → `target` rename and the `plan_full` removal
+   land together in this phase** with `docs/api.md` updated in the same
+   commit (breaking change, one phase, never an intermediate doubled
+   limit). *Review focus:* filter semantics vs existing scope filtering;
+   tree depth cap; nothing about this may change settling.
+2. **Phase 2:** plan status lifecycle (`draft`, `open`,
+   complete-candidate, `complete`, `closed`, `dropped`), review screen,
+   release with the D2 low-risk gate, wrap-up checklist, optional target.
+   `plan_full` removed. *Review focus:* the state machine against
+   `EvalPlans`, partial-retry interplay, cleanup ordering vs mark/sweep,
+   the low-risk predicate for holes (send-guard drift, purpose
+   normalization, base defaulting).
+3. **Phase 3:** sub-worker requests (D1) — record, to-do, approve/refuse,
+   depth 1, caps, report injection into the parent, send-guard
+   integration. *Review focus:* prompt-injection paths (worker-written
+   brief wrapped as data), cap-counting races, parent-gone callback
+   routing, scope escape via inherited project.
+4. **Phase 4 (optional):** user-started drafts from the app ("New
+   plan…"). Build the draft review screen only after Phase 2 usage
+   justifies it, and reuse the decision-set renderer for it rather than
+   growing a third review surface; then plan ↔ decision-set unification,
+   and per-plan auto-approve-within-limits if phase-3 data justifies it.
+   *Review focus:* unify or delete duplicated review UI; confirm no new
+   authority leaks to agents.
 
-### Open questions
+Each phase is flag-gated by its routes/settings; phase 1 is read-path
+additive. Each phase's review findings are recorded in the phase's PR
+description (or a follow-up note here), not silently dropped.
 
-1. Should a draft step's `brief` be editable by the coordinator after the
-   user edits it (turn-taking), or is user edit final until re-draft? (Lean:
-   user edit wins; coordinator re-drafts by dropping the step.)
-2. Release semantics for `--after` steps whose predecessor is in another
-   *repo*: inject reports cross-repo as today (fine) — but should the
-   reviewer see that dependency explicitly? (Lean: yes, the review screen
-   draws arrows.)
-3. Auto-approve within limits: ever, or is the coordinator tap cheap
-   enough? Needs one month of phase-3 data.
-4. Topics vs plan `topic` default: derive from Jira key in brief/branch
-   automatically, or always explicit? (Lean: explicit on handoff, auto
-   prefill in the draft UI.)
-5. Should a sub-worker's worktree branch off the parent's branch by default
-   even when not marked dependent, accepting the merge-order coupling —
-   or always `origin/main` with explicit opt-in? (Lean: explicit opt-in, as
-   §3.)
-6. Plan settling when a sub-worker fails but the parent succeeds: `partial`
-   (whole plan) or a new `partial-child` outcome? (Lean: `partial`; the
-   push names the failed member, which is already the rule.)
+### Adversarial review of this proposal (D5, done)
+
+A fresh-context reviewer subagent (no prior conversation, given the file
+and the referenced code) was run on this revision before commit. It
+returned 2 blockers, 12 majors and nits; all were folded in:
+
+- **Draft steps are plan sub-records until release, never ledger
+  entries** (fixes the data-model contradiction and the branch-reservation
+  and `releaseQueued` hazards); release creates `waiting` entries in one
+  atomic transaction.
+- **Release re-runs the full `handleHandoff` pipeline** (send guard with
+  needs_approval parked on the user, side/scope, worker cap → held,
+  one-worker-per-branch → conflict shown to the reviewer). `queueHandoff`
+  alone was never sufficient.
+- **D2 low-risk predicate de-self-certified**: disposable purpose minus
+  `plan` **and** an objective branch-prefix marker; the unenforced
+  "read-only repo" OR-branch was dropped.
+- **complete and close are land-style** (`--note` = the user's words);
+  the `agent_origin` user-only vs relayed contradiction is resolved.
+- **A "Plan ready to complete" push fires when `complete_candidate` first
+  sets** (no notification livelock when every member terminates).
+- **MaxPlans prunes on terminal `State`**, not `Outcome`.
+- **Sub-worker approval executes the full pipeline atomically** (child's
+  project scope-checked under the parent's coordinator scope as ceiling;
+  guard, cap, depth and per-plan caps re-checked in one serialized
+  transaction).
+- **Sub-worker report routing uses the callback machinery** (pending /
+  delivered / expired; one-line prompt to an idle or finished parent;
+  coordinator fallback; expiry notice) — no silent black-hole; a parent
+  waiting on a decision set gets the notice queued, not injected into a
+  nonexistent turn.
+- **The sub-worker brief is shown verbatim in the approval to-do** and is
+  never framed as "data, not instructions" (it is the work order); only hub-
+  message spoofing is refused.
+- **Close wrap-up emits the stale-branch list as a to-do for the user**
+  (or the sweep's branch cleanup), not a buried record field; members of
+  a closed plan stay visible in sweep/removal views until confirmed.
+- **Label derivation from branch regex only**, echoed for correction;
+  attach refused on `complete`/`closed` (`409 plan_closed`) and on drafts;
+  `size`→`target` rename and the `plan_full` removal land in one phase;
+  tree depth cap identical in app and CLI (`--full` expands); decision-set
+  renderer reused for the draft screen (no third review UI); Phase 4
+  deferred until Phase 2 usage data.
+
+## Open questions
+
+1. Complete confirmation: resolved in the revision — land-style
+   (`--note` = the user's words) for both `complete` and `close`; the
+   app path passes the words without a relay.
+2. Low-risk predicate: should "read-only repo" be a per-repo hub setting
+   only, or also accept a branch-prefix rule (`research/*`)? (Lean:
+   per-repo setting + purpose, no prefix magic.)
+3. Attach after complete: resolved — refused with `409 plan_closed`;
+   the plan must be reopened to `open` first.
+4. Label derivation: auto-derive Jira key from branch/brief silently, or
+   show the derivation in the handoff output for correction? (Lean:
+   show it; silent derivation mis-groups.)
+5. Closed-plan retention: keep closed plans in the ledger forever
+   (MaxPlans 100 already bounds this) or archive to a file? (Lean:
+   MaxPlans is fine.)
+6. Sub-worker base default: keep explicit opt-in for parent-branch base,
+   or default to parent branch when the parent is unlanded and the brief
+   marks the dependency? (Lean: keep explicit opt-in; implicit coupling
+   of branches is the failure mode this avoids.)
+7. Should the wrap-up checklist include a "propagate" step (tag bump,
+   Jira sync, pagerelease) or stay repo-cleanup only? (Lean: repo
+   cleanup only; propagation is per-repo release policy, not plan
+   policy.)
