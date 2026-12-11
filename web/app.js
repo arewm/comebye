@@ -10195,8 +10195,8 @@ function boardHtml() {
   const needs = narrow(lanes.find((l) => l.key === "needs_you") || { count: 0, items: [] });
   const rest = lanes.filter((l) => l.key !== "needs_you").map(narrow);
   const total = rest.reduce((n, l) => n + l.count, 0);
-  const modeName = { status: "By status", project: "By project", plan: "By plan", ticket: "By ticket" };
-  const sw = BOARD_MODES.map((m) => `<button type="button" data-bd-mode="${m}" aria-pressed="${board.mode === m}">${modeName[m]}</button>`).join("");
+  const modeName = { status: "status", project: "project", plan: "plan", ticket: "ticket" }; // "By " hides on a phone
+  const sw = BOARD_MODES.map((m) => `<button type="button" data-bd-mode="${m}" aria-pressed="${board.mode === m}"><span class="bd-by">By </span>${modeName[m]}</button>`).join("");
   let body = "";
   if (board.mode === "status") {
     body = rest.map((l) => boardLaneHtml(l.key, l.name, l.count, l.items, board.open.has(l.key), false)).join("");
